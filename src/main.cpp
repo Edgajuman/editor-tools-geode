@@ -1,14 +1,26 @@
 #include <Geode/Geode.hpp>
+#include <Geode/modify/ArtTriggerGameObject.hpp>
+#include <Geode/modify/CameraTriggerGameObject.hpp>
 #include <Geode/modify/CCEGLView.hpp>
 #include <Geode/modify/CCMouseDispatcher.hpp>
+#include <Geode/modify/CheckpointGameObject.hpp>
+#include <Geode/modify/CountTriggerGameObject.hpp>
 #include <Geode/modify/DrawGridLayer.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/EditorUI.hpp>
+#include <Geode/modify/EndTriggerGameObject.hpp>
+#include <Geode/modify/EventLinkTrigger.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/ItemTriggerGameObject.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
+#include <Geode/modify/RandTriggerGameObject.hpp>
+#include <Geode/modify/SequenceTriggerGameObject.hpp>
 #include <Geode/modify/SpawnTriggerGameObject.hpp>
+#include <Geode/modify/TimerTriggerGameObject.hpp>
+#include <Geode/modify/TransformTriggerGameObject.hpp>
+#include <Geode/modify/TriggerControlGameObject.hpp>
 #include <Geode/loader/GameEvent.hpp>
 #include <Geode/binding/Slider.hpp>
 #include <Geode/ui/Popup.hpp>
@@ -924,22 +936,35 @@ using TraceRemapKeys=gd::vector<int>;
 #else
 using TraceRemapKeys=std::vector<int>;
 #endif
-class $modify(EditorToolsTraceEffects,EffectGameObject) {
-    void triggerObject(GJBaseGameLayer* game,int uniqueID,TraceRemapKeys const* keys) {
-        auto editor=LevelEditorLayer::get();
-        if (editor && static_cast<GJBaseGameLayer*>(editor)==game)
-            if (auto t=picker::studio::Transport::from(editor)) t->remember(this);
-        EffectGameObject::triggerObject(game,uniqueID,keys);
-    }
-};
-class $modify(EditorToolsTraceSpawn,SpawnTriggerGameObject) {
-    void triggerObject(GJBaseGameLayer* game,int uniqueID,TraceRemapKeys const* keys) {
-        auto editor=LevelEditorLayer::get();
-        if (editor && static_cast<GJBaseGameLayer*>(editor)==game)
-            if (auto t=picker::studio::Transport::from(editor)) t->remember(this);
-        SpawnTriggerGameObject::triggerObject(game,uniqueID,keys);
-    }
-};
+namespace {
+void traceEditorTrigger(GJBaseGameLayer* game,EffectGameObject* object) {
+    auto editor=LevelEditorLayer::get();
+    if (editor && static_cast<GJBaseGameLayer*>(editor)==game)
+        if (auto t=picker::studio::Transport::from(editor)) t->remember(object);
+}
+}
+#define ED_TRACE_TRIGGER(Name,Base) \
+    class $modify(Name,Base) { \
+        void triggerObject(GJBaseGameLayer* game,int uniqueID,TraceRemapKeys const* keys) { \
+            traceEditorTrigger(game,this); \
+            Base::triggerObject(game,uniqueID,keys); \
+        } \
+    };
+ED_TRACE_TRIGGER(EditorToolsTraceEffects,EffectGameObject)
+ED_TRACE_TRIGGER(EditorToolsTraceArt,ArtTriggerGameObject)
+ED_TRACE_TRIGGER(EditorToolsTraceCamera,CameraTriggerGameObject)
+ED_TRACE_TRIGGER(EditorToolsTraceCheckpoint,CheckpointGameObject)
+ED_TRACE_TRIGGER(EditorToolsTraceCount,CountTriggerGameObject)
+ED_TRACE_TRIGGER(EditorToolsTraceEnd,EndTriggerGameObject)
+ED_TRACE_TRIGGER(EditorToolsTraceEvent,EventLinkTrigger)
+ED_TRACE_TRIGGER(EditorToolsTraceItems,ItemTriggerGameObject)
+ED_TRACE_TRIGGER(EditorToolsTraceRandom,RandTriggerGameObject)
+ED_TRACE_TRIGGER(EditorToolsTraceSequence,SequenceTriggerGameObject)
+ED_TRACE_TRIGGER(EditorToolsTraceSpawn,SpawnTriggerGameObject)
+ED_TRACE_TRIGGER(EditorToolsTraceTimer,TimerTriggerGameObject)
+ED_TRACE_TRIGGER(EditorToolsTraceTransform,TransformTriggerGameObject)
+ED_TRACE_TRIGGER(EditorToolsTraceControl,TriggerControlGameObject)
+#undef ED_TRACE_TRIGGER
 
 class $modify(EditorToolsPlayer,PlayerObject) {
     void playerDestroyed(bool noEffects) {
@@ -966,6 +991,11 @@ class $modify(EditorToolsLayer,LevelEditorLayer) {
         if (auto t=picker::studio::Transport::from(this);t && t->locked()) {
             t->visibilityFromCamera([&]{LevelEditorLayer::updateVisibility(dt);});
         } else LevelEditorLayer::updateVisibility(dt);
+    }
+    void updateDebugDraw() {
+        if (auto t=picker::studio::Transport::from(this);t && t->locked()) {
+            t->visibilityFromCamera([&]{LevelEditorLayer::updateDebugDraw();},false);
+        } else LevelEditorLayer::updateDebugDraw();
     }
     CCArray* createObjectsFromString(picker::studio::NativeString const& text,bool noUndo,bool noLimit) {
         auto objects=LevelEditorLayer::createObjectsFromString(text,noUndo,noLimit);

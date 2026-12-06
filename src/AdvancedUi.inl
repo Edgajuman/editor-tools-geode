@@ -24,7 +24,7 @@ class PatternPanel final : public WorkspacePopup {
         out=center(poses);
         return !chosen.empty();
     }
-    std::vector<Anchor> calculate(bool baking=false) {
+    std::vector<picker::timeline::Anchor> calculate(bool baking=false) {
         if (options.curve) {
             auto points=pathPoints(*recorder);
             return repeat(points,options.count,options.spin,recorder->loop);

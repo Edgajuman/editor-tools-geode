@@ -156,7 +156,7 @@ inline Inserted bake(LevelEditorLayer* layer,std::span<GameObject* const> actors
         for (std::size_t i=0;i<keys.size();++i) {
             auto const& k=keys[i];
             auto p=k.pose.p+*origin;
-            double duration=i+1<keys.size()?keys[i+1].at-k.at:loop?keys[1].at:0.;
+            double duration=i+1<keys.size()?keys[i+1].at-k.at:loop?.025:0.;
             auto rotation=std::fmod(std::fmod(k.pose.angle,360.)+360.,360.);
             data+=fmt::format("1,3032,2,{:.9g},3,{:.9g},6,{:.9g},10,{:.7g},30,{:d},51,{},57,{},71,{},373,{},374,{},376,{},379,0,128,{:.8g},129,{:.8g};",
                 p.x,p.y,rotation,duration,easing,track.target,track.animation,track.parent,track.animation,i,loop && i+1==keys.size()?1:0,k.pose.sx,k.pose.sy);

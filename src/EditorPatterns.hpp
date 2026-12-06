@@ -3,7 +3,7 @@
 #include "EditorRecorder.hpp"
 
 namespace picker::studio {
-inline Inserted copyPattern(LevelEditorLayer* layer,std::span<Anchor const> anchors,bool groups) {
+inline Inserted copyPattern(LevelEditorLayer* layer,std::span<picker::timeline::Anchor const> anchors,bool groups) {
     auto chosen=selection(layer);
     if (!layer || layer->m_playbackMode!=PlaybackMode::Not || chosen.empty() || anchors.empty())
         return {0,0,"Selecciona objetos y prepara una trayectoria en el editor."};
@@ -23,8 +23,13 @@ inline Inserted copyPattern(LevelEditorLayer* layer,std::span<Anchor const> anch
     auto origin=center(poses);
     std::string native;
     unsigned count=0;
+    std::vector<picker::timeline::Anchor> placed;
     for (auto const& at:anchors) {
         if (norm(at.p-origin)<.01 && std::abs(shortest(at.angle))<.01) continue;
+        if (std::ranges::any_of(placed,[&](auto const& p) {
+            return norm(at.p-p.p)<.01 && std::abs(shortest(at.angle-p.angle))<.01;
+        })) continue;
+        placed.push_back(at);
         for (std::size_t i=0;i<records.size();++i) {
             auto const& original=records[i];
             auto p=at.p+rotate(original.pose.p-origin,at.angle)+original.bias;
@@ -93,7 +98,8 @@ class Takes {
         return a?a.unwrap():std::vector<matjson::Value>{};
     }
     static std::vector<matjson::Value> arr(matjson::Value const& row,char const* field) {
-        return arr(row.get(field).unwrapOrDefault());
+        auto value=row.get(field);
+        return value?arr(value.unwrap()):std::vector<matjson::Value>{};
     }
     static std::optional<double> decimal(matjson::Value const& v) {
         auto n=v.asDouble();

@@ -36,6 +36,7 @@ private:
     struct PreviewState {
         View view;
         bool mode,shaders,particles,animations,hideGrid;
+        std::optional<View> background;
     };
     std::optional<PreviewState> m_previewState;
     CCDrawNode* m_previewLine=nullptr;
@@ -169,7 +170,7 @@ private:
         auto channel=editor->m_gameState.m_rotateChannel;
         auto t=editor->timeForPos(p,0,0,false,0);
         editor->m_gameState.m_rotateChannel=channel;
-        return std::isfinite(t)?std::max(0.f,t):0.f;
+        return std::isfinite(t)?std::clamp(t,0.f,86400.f):0.f;
     }
     void finishSeek() {
         auto editor=layer();
@@ -208,6 +209,11 @@ private:
         m_zoom=std::clamp(std::abs(node->getScaleX()),.08f,6.f);
         m_position=CCPoint{canvas.x-center.x*m_zoom,canvas.y-center.y*m_zoom};
         return true;
+    }
+    static View viewOf(CCNode* node) {return {node->getPosition(),node->getScaleX(),node->getScaleY(),node->getRotationX(),node->getRotationY()};}
+    static void applyView(CCNode* node,View const& view) {
+        node->setPosition(view.position);node->setScaleX(view.sx);node->setScaleY(view.sy);
+        node->setRotationX(view.rx);node->setRotationY(view.ry);
     }
     void hidePreviewPlayers() {
         if (!m_preview || !layer()) return;
@@ -395,8 +401,9 @@ public:
         }
         if (testing() || !captureCameraTransform()) return false;
         auto node=editor->m_objectLayer;
-        m_previewState=PreviewState{{node->getPosition(),node->getScaleX(),node->getScaleY(),node->getRotationX(),node->getRotationY()},
-            editor->m_previewMode,editor->m_previewShaders,editor->m_previewParticles,editor->m_previewAnimations,editor->m_hideGridOnPlay};
+        m_previewState=PreviewState{viewOf(node),editor->m_previewMode,editor->m_previewShaders,editor->m_previewParticles,
+            editor->m_previewAnimations,editor->m_hideGridOnPlay,
+            editor->m_background?std::optional(viewOf(editor->m_background)):std::nullopt};
         resetMusic(true);
         m_preview=true;m_previewY.reset();m_previewTail=0.f;m_clock.reset();m_clockSound=nullptr;
         m_trace.clear();
@@ -427,6 +434,7 @@ public:
         m_songStart=timeAt(editor->m_player1->getPosition());
         m_duration=std::clamp(timeAt({m_previewEnd,0.f})-m_songStart,0.,3600.);
         if (editor->m_isPlatformer) editor->m_player1->pushButton(PlayerButton::Right);
+        if (editor->m_background && m_previewState->background) applyView(editor->m_background,*m_previewState->background);
         m_previewLine=CCDrawNode::create();
         if (m_previewLine) {m_previewLine->setID("akiomae.color-picker/preview-playhead");addChild(m_previewLine);}
         m_locked=true;showSlider();bindWheel();paintCamera();hidePreviewPlayers();createSeekBar();

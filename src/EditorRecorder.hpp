@@ -163,8 +163,8 @@ public:
     bool beginCurve(CCPoint world) {
         if (!curveEditing || physical || !mount() || layer()->m_playbackMode!=PlaybackMode::Not || frames.size()<2) return false;
         auto node=layer()->m_objectLayer;
-        auto near=node->convertToNodeSpace(world);
-        Vec point{near.x,near.y};
+        auto local=node->convertToNodeSpace(world);
+        Vec point{local.x,local.y};
         auto radius=10./std::max(.08f,std::abs(node->getScaleX()));
         m_curve=-1;m_handle=0;
         double best=radius;
@@ -344,7 +344,7 @@ public:
         auto spawn=center(frames.front().poses);
         spawn.x=std::max(15.,spawn.x+offset);
         spawn.y=std::min(1990000.,spawn.y+60.);
-        auto keys=resolved();
+        auto keys=resolved(true);
         if (keys.empty()) return {0,0,"La ruta excede el maximo de keyframes; reduce curvas o vueltas."};
         auto result=bake(layer(),actors,keys,spawn,loop,0);
         if (result.error.empty()) clear();
