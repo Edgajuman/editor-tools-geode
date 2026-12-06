@@ -312,18 +312,22 @@ inline Collider nativeRamp(GameObject* obj,Rect r) {
     }
     return ramp(midpoint(r),w,h,angle,obj->isFlipX(),obj->isFlipY());
 }
-inline bool freelyRotates(GameObject* obj) {
-    return obj && (obj->canRotateFree() || obj->m_canRotateFree);
-}
 inline PhysicalPath buildPhysics(LevelEditorLayer* layer,std::span<GameObject* const> actors,
     Physics physics,bool floor,bool solids,bool ramps,std::string& error) {
     if (!layer || !layer->m_objects || actors.empty()) return {};
     Rect body;
+    Vec weightedCenter{};
+    double totalWeight=0.;
     for (auto obj:actors) {
         auto r=hitbox(obj);
-        if (r.valid()) body=combine(body,r);
+        if (!r.valid()) continue;
+        body=combine(body,r);
+        auto weight=(r.r-r.l)*(r.t-r.b);
+        weightedCenter=weightedCenter+midpoint(r)*weight;
+        totalWeight+=weight;
     }
     if (!body.valid()) { error="La seleccion no tiene limites utilizables."; return {}; }
+    if (totalWeight>0.) physics.massOffset=weightedCenter*(1./totalWeight)-midpoint(body);
     std::vector<Collider> candidates;
     if (solids || ramps) candidates.reserve(256);
     if (floor) {

@@ -85,6 +85,8 @@ int main() {
     auto bridge=simulate({-15,36,15,54},{0,45},supports,{280,0,0,0,.27,1.3,false,true});
     assert(!bridge.tipped && bridge.contacts>0 && bridge.keys.back().pose.p.y>8.9 &&
         std::abs(bridge.keys.back().pose.angle)<.001);
+    auto counterweighted=simulate(overhang,{12,45},ledge,{280,0,0,0,.27,1.3,false,true,{-14,0}});
+    assert(!counterweighted.tipped && counterweighted.keys.back().pose.p.y>8.9);
     auto plainBounce=simulate(overhang,{12,45},ledge,{280,0,0,.6,.2,.7,false,false});
     auto spinBounce=simulate(overhang,{12,45},ledge,{280,0,0,.6,.2,.7,true,false});
     assert(std::abs(value(plainBounce.keys,.63).p.y-value(spinBounce.keys,.63).p.y)>.08);

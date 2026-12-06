@@ -204,6 +204,7 @@ inline Vec separation(Collider const& moving,Collider const& wall,double margin=
 struct Physics {
     double gravity=980,velocityX=0,velocityY=0,bounce=.32,friction=.22,seconds=3.;
     bool rotateOnContact=false,tipOnEdge=false;
+    Vec massOffset{};
 };
 struct PhysicalPath { Track keys; unsigned contacts=0; bool obstructed=false,touchedRamp=false,tipped=false; };
 struct RotationStep {double at,duration,degrees;};
@@ -332,7 +333,7 @@ inline PhysicalPath simulate(Rect body,Vec origin,std::span<Collider const> obst
                         if (l<=h+.025) {low=std::min(low,l);high=std::max(high,h);}
                     }
                     if (low>high) low=high=(low+high)*.5;
-                    auto mass=dot(origin+offset,across);
+                    auto mass=dot(origin+offset+rotate(input.massOffset,angle),across);
                     auto edge=std::clamp(mass,low,high);
                     lever=edge-mass;
                     if (input.tipOnEdge && up>.68 && std::abs(lever)>.10 && (speed<28. || bounce*speed<18.)) {
