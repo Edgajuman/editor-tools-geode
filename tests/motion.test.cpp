@@ -111,7 +111,8 @@ int main() {
     assert(!fitObjectLine(std::array{pieces.front(),pieces.front()}));
     auto stamps=sampleCurve(a,b,arch,12.,true);
     assert(stamps.size()>=8 && stamps.front().p.x==0. && stamps.back().p.x==90.);
-    assert(std::abs(stamps.front().angle)<.01 && std::abs(stamps.back().angle)<.01);
+    auto endAngle=shortest(bearing(curveTangent(a,b,arch,1.))-bearing(curveTangent(a,b,arch,0.)));
+    assert(std::abs(stamps.front().angle)<.01 && std::abs(stamps.back().angle-endAngle)<.01);
     auto spread=distributeAxis(pieces,0,40.);
     assert(spread.size()==3 && spread[0].p.x==-40. && spread[1].p.x==0. && spread[2].p.x==40.);
     auto alignedX=alignCenters(pieces,0);
