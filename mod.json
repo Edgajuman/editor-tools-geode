@@ -3,7 +3,7 @@
   "gd": { "win": "2.2091" },
   "id": "akiomae.color-picker",
   "name": "Editor Tools",
-  "version": "v2.2.2",
+  "version": "v2.2.3",
   "developer": "Akiomae",
   "description": "A creative workspace with pixel eyedroppers, geometry optimization, keyframe curves, physics, patterns, and a synchronized editor preview.",
   "links": {

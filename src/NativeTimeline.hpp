@@ -4,6 +4,7 @@
 #include "Timeline.hpp"
 #include <Geode/binding/KeyframeAnimTriggerObject.hpp>
 #include <Geode/binding/KeyframeGameObject.hpp>
+#include <Geode/binding/SpawnTriggerGameObject.hpp>
 #include <bitset>
 
 namespace picker::studio {
@@ -130,57 +131,119 @@ inline void rollback(LevelEditorLayer* layer,CCArray* created) {
     layer->dirtifyTriggers();
 }
 inline Inserted bake(LevelEditorLayer* layer,std::span<GameObject* const> actors,
-    std::vector<Frame> const& frames,Vec launch,bool loop,int easing) {
-    auto plan=prepare(frames);
+    std::vector<Frame> const& frames,Vec launch,bool loop,int easing,Track const* bodyPath=nullptr) {
+    NativePlan plan;
+    if (bodyPath && bodyPath->size()>1 && moving(*bodyPath)) {
+        std::vector<std::size_t> members;
+        for (std::size_t i=0;i<actors.size();++i) members.push_back(i);
+        plan.count=static_cast<unsigned>(bodyPath->size()+1);
+        plan.tracks.push_back({*bodyPath,std::move(members)});
+    } else plan=prepare(frames);
     if (!plan.error.empty()) return {0,0,std::move(plan.error)};
     if (!layer || !layer->m_editorUI || !layer->m_objects || actors.size()!=frames.front().poses.size() ||
         !std::isfinite(launch.x) || !std::isfinite(launch.y) || std::abs(launch.x)>1999900. || std::abs(launch.y)>1999900.)
         return {0,0,"El editor o la seleccion cambiaron."};
     for (auto obj:actors) if (!obj || !layer->m_objects->containsObject(obj)) return {0,0,"Falta un objeto de la toma."};
-    for (auto const& track:plan.tracks) for (auto i:track.objects) {
-        int count=1+(track.objects.size()>1 && i==track.objects.front()?1:0);
+    std::vector<std::vector<RotationStep>> rotations;
+    rotations.reserve(plan.tracks.size());
+    for (auto const& track:plan.tracks) rotations.push_back(rotationSteps(track.keys));
+    for (std::size_t lane=0;lane<plan.tracks.size();++lane) {
+      auto const& track=plan.tracks[lane];
+      for (auto i:track.objects) {
+        int count=1+(!rotations[lane].empty() || (track.objects.size()>1 && i==track.objects.front())?1:0);
         if (actors[i]->m_groupCount>groupLimit-count)
             return {0,0,"Un objeto ya tiene el maximo de grupos. Libera uno o dos y vuelve a intentar."};
+      }
     }
     auto origin=saveOrigin(actors.front(),layer);
     if (!origin) return {0,0,"No se pudo convertir la posicion al formato de Geometry Dash."};
     GroupSlots slots(layer);
     std::string data;
+    std::vector<int> rotateGroups(plan.tracks.size()),starts;
+    unsigned expectedRotates=0,expectedPivots=0,expectedAlphas=0,expectedSpawns=0;
     for (std::size_t lane=0;lane<plan.tracks.size();++lane) {
         auto& track=plan.tracks[lane];
+        auto const& turns=rotations[lane];
+        bool rotating=!turns.empty();
         track.animation=slots.take();
         track.target=slots.take();
-        track.parent=track.objects.size()>1?slots.take():track.target;
+        track.parent=rotating || track.objects.size()>1?slots.take():track.target;
         if (!track.parent || !track.animation || !track.target) return {0,0,"No quedan suficientes IDs de grupo."};
         auto const& keys=track.keys;
+        auto p=launch+*origin;
+        p.y+=10.*static_cast<double>(lane%12);
+        if (rotating) {
+            auto rotateGroup=slots.take(),root=slots.take();
+            if (!rotateGroup || !root) return {0,0,"No quedan grupos para separar el giro del desplazamiento."};
+            rotateGroups[lane]=rotateGroup;starts.push_back(root);
+            auto center=keys.front().pose.p+*origin;
+            data+=fmt::format("1,3092,2,{:.9g},3,{:.9g},32,0.08,96,1,57,{}.{};",center.x,center.y,track.target,track.parent);
+            data+=fmt::format("1,1268,2,{:.9g},3,{:.9g},51,{},63,0,87,1;",p.x,p.y,root);
+            data+=fmt::format("1,1007,2,{:.9g},3,{:.9g},10,0,35,0,51,{},57,{},62,1,87,1;",
+                p.x+1,p.y+18,track.parent,root);
+            data+=fmt::format("1,3033,2,{:.9g},3,{:.9g},51,{},71,{},76,{},520,1,521,1,545,1,522,0,523,1,546,1,57,{},62,1,87,1;",
+                p.x+2,p.y+18,track.target,track.parent,track.animation,root);
+            ++expectedPivots;++expectedAlphas;++expectedSpawns;
+            plan.count+=3;
+            for (std::size_t i=0;i<turns.size();++i) {
+                auto const& turn=turns[i];
+                auto dispatch=slots.take();
+                if (!dispatch) return {0,0,"No quedan IDs libres para todos los giros."};
+                auto x=p.x+3.+double(i%32)*2.;
+                auto y=p.y+32.+double(i/32)*12.;
+                data+=fmt::format("1,1268,2,{:.9g},3,{:.9g},51,{},57,{},62,1,63,{:.8g},87,1;",
+                    x,y,dispatch,root,turn.at);
+                data+=fmt::format("1,1346,2,{:.9g},3,{:.9g},10,{:.8g},30,0,51,{},57,{},62,1,68,{:.8g},70,0,71,{},87,1;",
+                    x,y+6.,turn.duration,rotateGroup,dispatch,turn.degrees,track.parent);
+                ++expectedSpawns;++expectedRotates;plan.count+=2;
+            }
+            if (loop) {
+                data+=fmt::format("1,1268,2,{:.9g},3,{:.9g},51,{},57,{},62,1,63,{:.8g},87,1;",
+                    p.x+72.,p.y+24.,root,root,keys.back().at+.025);
+                ++expectedSpawns;++plan.count;
+            }
+        } else {
+            starts.push_back(0);
+            data+=fmt::format("1,3033,2,{:.9g},3,{:.9g},51,{},71,{},76,{},520,1,521,1,545,1,522,0,523,1,546,1;",
+                p.x,p.y,track.target,track.parent,track.animation);
+        }
         for (std::size_t i=0;i<keys.size();++i) {
             auto const& k=keys[i];
             auto p=k.pose.p+*origin;
             double duration=i+1<keys.size()?keys[i+1].at-k.at:loop?.025:0.;
-            auto rotation=std::fmod(std::fmod(k.pose.angle,360.)+360.,360.);
+            auto rotation=0.;
             data+=fmt::format("1,3032,2,{:.9g},3,{:.9g},6,{:.9g},10,{:.7g},30,{:d},51,{},57,{},71,{},373,{},374,{},376,{},379,0,128,{:.8g},129,{:.8g};",
-                p.x,p.y,rotation,duration,easing,track.target,track.animation,track.parent,track.animation,i,loop && i+1==keys.size()?1:0,k.pose.sx,k.pose.sy);
+                p.x,p.y,rotation,duration,easing,track.target,track.animation,track.parent,track.animation,i,loop && !rotating && i+1==keys.size()?1:0,k.pose.sx,k.pose.sy);
         }
-        auto p=launch+*origin;
-        data+=fmt::format("1,3033,2,{:.9g},3,{:.9g},51,{},71,{},76,{},520,1,521,1,545,1,522,1,523,1,546,1;",
-            p.x,p.y+10.*static_cast<double>(lane%12),track.target,track.parent,track.animation);
     }
+    if (plan.count>1800) return {0,0,"La toma supera 1.800 objetos al separar el giro. Reduce su duracion o divide la toma."};
     auto created=layer->createObjectsFromString(NativeString(data.c_str()),true,true);
     if (!created || created->count()!=plan.count) {
         rollback(layer,created);
         return {0,0,"GD no pudo insertar todos los triggers. No se modificaron las poses."};
     }
-    unsigned seenFrames=0,seenTriggers=0;
+    unsigned seenFrames=0,seenTriggers=0,seenRotates=0,seenPivots=0,seenAlphas=0,seenSpawns=0;
     for (unsigned i=0;i<created->count();++i) {
         auto obj=static_cast<GameObject*>(created->objectAtIndex(i));
         if (auto key=typeinfo_cast<KeyframeGameObject*>(obj)) {
             if (key->m_keyframeGroup>0 && member(key,key->m_keyframeGroup)) ++seenFrames;
         } else if (auto play=typeinfo_cast<KeyframeAnimTriggerObject*>(obj)) {
-            if (play->m_animationID>0 && play->m_targetGroupID>0) ++seenTriggers;
+            if (play->m_animationID>0 && play->m_targetGroupID>0 && std::abs(play->m_rotationMod)<.0001f) ++seenTriggers;
+        } else if (obj->m_objectID==3092) {
+            for (std::size_t lane=0;lane<plan.tracks.size();++lane) if (rotateGroups[lane] &&
+                member(obj,plan.tracks[lane].target) && member(obj,plan.tracks[lane].parent)) {++seenPivots;break;}
+        } else if (auto effect=typeinfo_cast<EffectGameObject*>(obj)) {
+            if (obj->m_objectID==1346 && effect->m_isSpawnTriggered && effect->m_targetGroupID>0 &&
+                effect->m_centerGroupID>0 && std::abs(effect->m_rotationDegrees)>.0001f) ++seenRotates;
+            if (obj->m_objectID==1007 && effect->m_isSpawnTriggered && effect->m_targetGroupID>0 &&
+                effect->m_opacity==0.f) ++seenAlphas;
+            if (obj->m_objectID==1268 && effect->m_targetGroupID>0) ++seenSpawns;
         }
     }
     auto undo=UndoObject::createWithArray(created,UndoCommand::Paste);
-    if (!undo || seenFrames+seenTriggers!=created->count() || seenTriggers!=plan.tracks.size()) {
+    if (!undo || seenFrames+seenTriggers+seenRotates+seenPivots+seenAlphas+seenSpawns!=created->count() ||
+        seenTriggers!=plan.tracks.size() || seenRotates!=expectedRotates || seenPivots!=expectedPivots ||
+        seenAlphas!=expectedAlphas || seenSpawns!=expectedSpawns) {
         rollback(layer,created);
         return {0,0,"Los triggers no conservaron sus grupos nativos. Se cancelo el cambio."};
     }
@@ -197,9 +260,12 @@ inline Inserted bake(LevelEditorLayer* layer,std::span<GameObject* const> actors
         rollback(layer,created);
         return Inserted{0,0,"GD no pudo asignar los nuevos grupos. No se modificaron las poses."};
     };
-    for (auto const& track:plan.tracks) {
+    for (std::size_t lane=0;lane<plan.tracks.size();++lane) {
+        auto const& track=plan.tracks[lane];
         for (auto index:track.objects) if (!assign(actors[index],track.target)) return failGroups();
-        if (track.parent!=track.target && !assign(actors[track.objects.front()],track.parent)) return failGroups();
+        if (rotateGroups[lane]) {
+            for (auto index:track.objects) if (!assign(actors[index],rotateGroups[lane])) return failGroups();
+        } else if (track.parent!=track.target && !assign(actors[track.objects.front()],track.parent)) return failGroups();
     }
     auto original=CCArray::create();
     for (auto obj:actors) original->addObject(obj);
@@ -215,7 +281,11 @@ inline Inserted bake(LevelEditorLayer* layer,std::span<GameObject* const> actors
     auto playTriggers=CCArray::create();
     for (unsigned i=0;i<created->count();++i) {
         auto obj=static_cast<GameObject*>(created->objectAtIndex(i));
-        if (obj->m_objectID==3033) playTriggers->addObject(obj);
+        if (auto effect=typeinfo_cast<EffectGameObject*>(obj)) {
+            if ((obj->m_objectID==3033 && !effect->m_isSpawnTriggered) ||
+                (obj->m_objectID==1268 && !effect->m_isSpawnTriggered &&
+                    std::ranges::find(starts,effect->m_targetGroupID)!=starts.end())) playTriggers->addObject(obj);
+        }
     }
     if (playTriggers->count()) ui->selectObjects(playTriggers,true);
     return {plan.count,static_cast<unsigned>(plan.tracks.size()),{}};
@@ -254,7 +324,6 @@ inline PhysicalPath buildPhysics(LevelEditorLayer* layer,std::span<GameObject* c
         if (r.valid()) body=combine(body,r);
     }
     if (!body.valid()) { error="La seleccion no tiene limites utilizables."; return {}; }
-    physics.rotateOnContact=physics.rotateOnContact && std::ranges::all_of(actors,freelyRotates);
     std::vector<Collider> candidates;
     if (solids || ramps) candidates.reserve(256);
     if (floor) {

@@ -203,9 +203,39 @@ inline Vec separation(Collider const& moving,Collider const& wall,double margin=
 }
 struct Physics {
     double gravity=980,velocityX=0,velocityY=0,bounce=.32,friction=.22,seconds=3.;
-    bool rotateOnContact=false;
+    bool rotateOnContact=false,tipOnEdge=false;
 };
-struct PhysicalPath { Track keys; unsigned contacts=0; bool obstructed=false,touchedRamp=false; };
+struct PhysicalPath { Track keys; unsigned contacts=0; bool obstructed=false,touchedRamp=false,tipped=false; };
+struct RotationStep {double at,duration,degrees;};
+inline std::vector<RotationStep> rotationSteps(Track const& track) {
+    std::vector<RotationStep> out;
+    double sent=0.;
+    for (std::size_t i=1;i<track.size();++i) {
+        auto const& a=track[i-1];
+        auto const& b=track[i];
+        auto angle=std::round((b.pose.angle-track.front().pose.angle)*1000.)/1000.;
+        auto delta=angle-sent;
+        auto dt=b.at-a.at;
+        if (std::abs(delta)<.0005 || dt<=0.) continue;
+        if (!out.empty()) {
+            auto& prev=out.back();
+            if (std::abs(prev.at+prev.duration-a.at)<.00001 &&
+                std::abs(prev.degrees*dt/prev.duration-delta)<.004) {
+                prev.duration+=dt;prev.degrees+=delta;sent=angle;continue;
+            }
+        }
+        out.push_back({a.at,dt,delta});sent=angle;
+    }
+    return out;
+}
+inline std::pair<double,double> supportFace(Collider const& shape,Vec normal,Vec tangent,double edge) {
+    double low=1.e30,high=-1.e30;
+    for (std::size_t i=0;i<shape.size;++i) if (std::abs(dot(shape.points[i],normal)-edge)<.055) {
+        auto x=dot(shape.points[i],tangent);
+        low=std::min(low,x);high=std::max(high,x);
+    }
+    return {low,high};
+}
 inline Track simplify(Track const& points,double epsilon=.43) {
     if (points.size()<3) return points;
     std::vector<bool> keep(points.size());
@@ -251,6 +281,8 @@ inline PhysicalPath simulate(Rect body,Vec origin,std::span<Collider const> obst
     Vec offset {};
     double angle=0.,spin=0.;
     double radius=std::max(1.,((body.r-body.l)+(body.t-body.b))*.25);
+    double inertia=(std::pow(body.r-body.l,2)+std::pow(body.t-body.b,2))/12.;
+    bool angular=input.rotateOnContact || input.tipOnEdge;
     auto emit=[&](double time) {
         if (run.keys.empty() || time-run.keys.back().at>.00001) run.keys.push_back({{origin+offset,angle,1,1},time});
     };
@@ -260,6 +292,8 @@ inline PhysicalPath simulate(Rect body,Vec origin,std::span<Collider const> obst
         auto left=step;
         bool impact=false;
         std::optional<double> rolling;
+        std::optional<Vec> tipAnchor;
+        double tipTorque=0.,impactSpin=0.;
         double supportStrength=0.;
         for (int j=0;j<4 && left>1.e-7;++j) {
             auto delta=velocity*left;
@@ -278,23 +312,62 @@ inline PhysicalPath simulate(Rect body,Vec origin,std::span<Collider const> obst
             if (speed>12.) {++run.contacts;impact=true;}
             run.touchedRamp|=support->ramp;
             offset=offset+delta*closest.time+normal*.001;
-            auto rebound=speed<18.?0.:speed*bounce;
+            auto up=gravity<0.?-normal.y:normal.y;
+            double lever=0.;
+            if (angular && up>.15) {
+                auto impactShape=oriented(body.translated(offset),origin+offset,angle);
+                auto across=Vec{normal.y,-normal.x};
+                auto bottom=project(impactShape,normal).first;
+                auto surface=project(*support,normal).second;
+                auto [footL,footR]=supportFace(impactShape,normal,across,bottom);
+                auto [supportL,supportR]=supportFace(*support,normal,across,surface);
+                auto low=std::max(footL,supportL),high=std::min(footR,supportR);
+                if (low<=high+.025) {
+                    if (input.tipOnEdge && up>.68) for (auto const& wall:obstacles) {
+                        if (&wall==support || !overlap(impactShape.bounds,wall.bounds,-.07)) continue;
+                        auto top=project(wall,normal).second;
+                        if (std::abs(top-bottom)>.065) continue;
+                        auto [l,h]=supportFace(wall,normal,across,top);
+                        l=std::max(l,footL);h=std::min(h,footR);
+                        if (l<=h+.025) {low=std::min(low,l);high=std::max(high,h);}
+                    }
+                    if (low>high) low=high=(low+high)*.5;
+                    auto mass=dot(origin+offset,across);
+                    auto edge=std::clamp(mass,low,high);
+                    lever=edge-mass;
+                    if (input.tipOnEdge && up>.68 && std::abs(lever)>.10 && speed<28.) {
+                        tipAnchor=normal*surface+across*edge;
+                        tipTorque=-std::abs(gravity)*up*lever/(inertia+lever*lever)*180./std::numbers::pi;
+                        run.tipped=true;
+                    }
+                }
+            }
+            auto massFactor=1.+lever*lever/std::max(1.,inertia);
+            auto rebound=speed<18.?0.:speed*bounce*(angular?.94/massFactor:1.);
+            if (angular && speed>12.) impactSpin-=lever*(speed+rebound)/std::max(1.,inertia)*180./std::numbers::pi;
             auto tangent=velocity+normal*speed;
             auto tangentSpeed=norm(tangent);
             if (tangentSpeed>1.e-8) tangent=tangent*std::max(0.,1.-friction*(speed+rebound)/tangentSpeed);
             velocity=tangent+normal*rebound;
-            auto supportUp=gravity<0.?-normal.y:normal.y;
+            auto supportUp=up;
             if (input.rotateOnContact && supportUp>.15 && supportUp>supportStrength) {
                 rolling=std::clamp(dot(tangent,{normal.y,-normal.x})/radius*180./std::numbers::pi,-900.,900.);
                 supportStrength=supportUp;
             }
             left*=1.-closest.time;
         }
-        if (rolling) spin=std::lerp(spin,*rolling,1.-std::exp(-step*(impact?32.:17.)));
+        if (tipAnchor) spin+=tipTorque*step;
+        else if (rolling) spin=std::lerp(spin,*rolling,1.-std::exp(-step*(impact?32.:17.)));
         else spin*=std::exp(-step*1.8);
-        if (input.rotateOnContact && std::abs(spin)>.08) {
+        spin=std::clamp(spin+impactSpin,-900.,900.);
+        if (angular && std::abs(spin)>.08) {
             auto next=angle+spin*step;
-            Vec correction{};
+            Vec pivotShift{};
+            if (tipAnchor) {
+                auto arm=origin+offset-*tipAnchor;
+                pivotShift=rotate(arm,next-angle)-arm;
+            }
+            Vec correction=pivotShift;
             auto limit=std::hypot(body.r-body.l,body.t-body.b)*.5*std::abs(next-angle)*std::numbers::pi/180.+.025;
             bool accepted=false;
             for (int j=0;j<5;++j) {
@@ -307,7 +380,7 @@ inline PhysicalPath simulate(Rect body,Vec origin,std::span<Collider const> obst
                 auto depth=norm(push);
                 if (depth<1.e-7) {angle=next;offset=offset+correction;accepted=true;break;}
                 correction=correction+push*(1.+.001/depth);
-                if (norm(correction)>limit) break;
+                if (norm(correction-pivotShift)>limit) break;
             }
             if (!accepted) spin*=.58;
         }

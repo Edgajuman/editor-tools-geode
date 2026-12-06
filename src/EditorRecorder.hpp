@@ -13,6 +13,7 @@ class Recorder final : public CCNode {
     Ref<CCNode> m_poseLayer;
     std::vector<Ghost> m_ghosts;
     std::vector<Frame> m_rendered;
+    Track m_physicsPivot;
     std::size_t m_focused=0;
     int m_curve=-1;
     std::optional<CurveHit> m_grab;
@@ -275,7 +276,6 @@ public:
         auto items=locked();
         std::vector<GameObject*> actors;
         for (auto const& ref:items) actors.push_back(ref.data());
-        bool fixed=physics.rotateOnContact && !std::ranges::all_of(actors,freelyRotates);
         std::string error;
         auto path=buildPhysics(layer(),actors,physics,floor,solids,ramps,error);
         if (!error.empty() || !moving(path.keys) || path.keys.size()>360) {
@@ -286,6 +286,7 @@ public:
             return false;
         }
         auto origin=path.keys.front().pose.p;
+        if (!rotationSteps(path.keys).empty()) m_physicsPivot=path.keys;
         for (std::size_t i=1;i<path.keys.size();++i) {
             auto const& key=path.keys[i];
             Frame f{start,key.at};
@@ -299,7 +300,7 @@ public:
         loop=false;
         focus(0);
         status=fmt::format("{} poses / {} impactos{}{}",frames.size(),path.contacts,
-            path.touchedRamp?" / contacto con rampa":"",fixed?" / giro no admitido por la seleccion":"");
+            path.touchedRamp?" / rampa":"",path.tipped?" / vuelco":"");
         return true;
     }
     bool previewAnimation() {
@@ -348,7 +349,7 @@ public:
         spawn.y=std::min(1990000.,spawn.y+60.);
         auto keys=resolved(true);
         if (keys.empty()) return {0,0,"La ruta excede el maximo de keyframes; reduce curvas o vueltas."};
-        auto result=bake(layer(),actors,keys,spawn,loop,0);
+        auto result=bake(layer(),actors,keys,spawn,loop,0,physical && !m_physicsPivot.empty()?&m_physicsPivot:nullptr);
         if (result.error.empty()) clear();
         return result;
     }
@@ -357,7 +358,7 @@ public:
         clearOnions();
         if (m_path.data()) m_path->removeFromParent();
         m_path=nullptr;
-        m_actors.clear(); frames.clear();curves.clear(); status.clear();m_curve=-1;m_focused=0;m_grab.reset();m_dragBefore={};
+        m_actors.clear(); frames.clear();curves.clear();m_physicsPivot.clear();status.clear();m_curve=-1;m_focused=0;m_grab.reset();m_dragBefore={};
         curveEditing=false;
         physical=false;
     }

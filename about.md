@@ -12,4 +12,6 @@ One workspace for the Geometry Dash editor. Use **F7** or the Editor Tools butto
 
 Use the lock during a playtest to drag and zoom the camera independently. The amber preview button runs the level with an invisible player and visible editor controls. Classic levels have a separate timeline to seek and rebuild trigger state; the music preview still has its own pause and resume controls.
 
+Physics Studio separates translation from rotation at export. Enable **Vuelco** to tip structures off a ledge when their center of mass is outside the support. Regenerate older rotating exports from the original selection.
+
 Open a trigger's settings and click **Probar trigger** to preview its effect on its own, with pause, resume and stop. Tap **?** for short guides. The optional **Pulsometro del titulo** setting has adjustable strength and sensitivity and keeps pulsing through steady audio passages. It is off by default.

@@ -61,4 +61,26 @@ int main() {
     for (unsigned i=0;i<9;++i) spinning.push_back({{{0,0},45.*i,1,1},i*.1});
     auto kept=simplify(spinning);
     assert(kept.size()>2 && std::abs(kept.back().pose.angle-360.)<.001);
+    auto rotation=rotationSteps(spinning);
+    assert(rotation.size()==1 && std::abs(rotation.front().degrees-360.)<.001 &&
+        std::abs(rotation.front().duration-.8)<.001 && rotation.front().at==0.);
+    auto degrees=[](Vec p,double degree,double at){return Key{{p,degree,1,1},at};};
+    auto alternating=rotationSteps({degrees({0,0},0,0),degrees({0,10},52,.2),
+        degrees({0,20},52,.5),degrees({0,30},-13,.75)});
+    assert(alternating.size()==2 && alternating[1].at==.5 && alternating[1].degrees==-65.);
+
+    std::array ledge{box({-50,-36,0,0})};
+    Rect overhang{-3,36,27,54};
+    auto stable=simulate(overhang,{12,45},ledge,{280,0,0,0,.27,1.7,false,false});
+    auto unstable=simulate(overhang,{12,45},ledge,{280,0,0,0,.27,1.7,true,true});
+    assert(stable.contacts>0 && !stable.tipped && stable.keys.back().pose.p.y>8.9);
+    assert(unstable.contacts>0 && unstable.tipped && unstable.keys.back().pose.p.y<0. &&
+        unstable.keys.back().pose.angle>15.);
+    std::array supports{box({-50,-20,-7,0}),box({7,-20,50,0})};
+    auto bridge=simulate({-15,36,15,54},{0,45},supports,{280,0,0,0,.27,1.3,false,true});
+    assert(!bridge.tipped && bridge.contacts>0 && bridge.keys.back().pose.p.y>8.9 &&
+        std::abs(bridge.keys.back().pose.angle)<.001);
+    auto plainBounce=simulate(overhang,{12,45},ledge,{280,0,0,.6,.2,.7,false,false});
+    auto spinBounce=simulate(overhang,{12,45},ledge,{280,0,0,.6,.2,.7,true,false});
+    assert(std::abs(value(plainBounce.keys,.63).p.y-value(spinBounce.keys,.63).p.y)>.08);
 }

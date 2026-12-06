@@ -224,9 +224,9 @@ class PhysicsPanel final : public WorkspacePopup {
     static constexpr float W=500,H=297;
     Recorder* recorder=nullptr;
     std::array<TextInput*,6> fields {};
-    Chip floor,solid,ramps,rotation;
+    Chip floor,solid,ramps,rotation,tip;
     CCLabelTTF* status=nullptr;
-    bool hitFloor=true,hitSolid=true,hitRamps=true,spin=true;
+    bool hitFloor=true,hitSolid=true,hitRamps=true,spin=true,overhang=false;
     void refresh() {
         auto flag=[](Chip const& button,char const* title,bool on) {
             button.text->setString(fmt::format("{}: {}",title,on?"si":"no").c_str());
@@ -234,6 +234,7 @@ class PhysicsPanel final : public WorkspacePopup {
         };
         flag(floor,"Suelo",hitFloor);flag(solid,"Bloques",hitSolid);
         flag(ramps,"Rampas",hitRamps);flag(rotation,"Giro",spin);
+        flag(tip,"Vuelco",overhang);
         bounded(status,recorder->physical && !recorder->status.empty()?recorder->status:
             "Activa Rampas para que la seleccion choque y se deslice por pendientes.",453);
     }
@@ -241,6 +242,7 @@ class PhysicsPanel final : public WorkspacePopup {
     void toggleSolid(CCObject*) {hitSolid=!hitSolid;refresh();}
     void toggleRamps(CCObject*) {hitRamps=!hitRamps;Mod::get()->setSavedValue("physics-ramps",hitRamps);refresh();}
     void toggleSpin(CCObject*) {spin=!spin;Mod::get()->setSavedValue("physics-spin",spin);refresh();}
+    void toggleTip(CCObject*) {overhang=!overhang;Mod::get()->setSavedValue("physics-overhang",overhang);refresh();}
     void calculate(bool exportNow) {
         Physics p;
         p.gravity=number(fields[0],980,-6000,6000);
@@ -250,13 +252,14 @@ class PhysicsPanel final : public WorkspacePopup {
         p.friction=number(fields[4],22,0,100)*.01;
         p.seconds=number(fields[5],3,.1,12);
         p.rotateOnContact=spin;
+        p.tipOnEdge=overhang;
         if (!recorder->simulateNow(p,hitFloor,hitSolid,hitRamps)) {
             bounded(status,recorder->status,453);return;
         }
         if (exportNow) {
             auto out=recorder->publish(-90);
             if (!out.error.empty()) {recorder->status=std::move(out.error);refresh();return;}
-            Notification::create(fmt::format("{} triggers de fisica creados.",out.objects),NotificationIcon::Success,3.f)->show();
+            Notification::create(fmt::format("{} elementos de fisica creados.",out.objects),NotificationIcon::Success,3.f)->show();
         } else recorder->previewAnimation();
         onClose(nullptr);
     }
@@ -267,6 +270,7 @@ class PhysicsPanel final : public WorkspacePopup {
         if (!surface(W,H,"Physics Studio","SIMULACION PRECALCULADA   /   SIN FISICA EXTRA AL PUBLICAR",hues[3])) return false;
         hitRamps=Mod::get()->getSavedValue<bool>("physics-ramps",true);
         spin=Mod::get()->getSavedValue<bool>("physics-spin",true);
+        overhang=Mod::get()->getSavedValue<bool>("physics-overhang",false);
         skin::round(m_background,12,45,476,191,9,skin::panel,skin::border,.4f);
         constexpr std::array titles {"Gravedad (u/s2)","Velocidad X (u/s)","Velocidad Y (u/s)","Rebote (%)","Friccion (%)","Duracion (s)"};
         constexpr std::array initial {"980","0","0","32","22","3"};
@@ -276,13 +280,14 @@ class PhysicsPanel final : public WorkspacePopup {
             label(titles[i],x,y,9.5f,skin::dim,true);
             fields[i]=input(x+151,y,87,initial[i]);
         }
-        floor=chip("",77,118,104,21,menu_selector(PhysicsPanel::toggleFloor));
-        solid=chip("",192,118,104,21,menu_selector(PhysicsPanel::toggleSolid));
-        ramps=chip("",307,118,104,21,menu_selector(PhysicsPanel::toggleRamps));
-        rotation=chip("",422,118,104,21,menu_selector(PhysicsPanel::toggleSpin));
-        label("La seleccion se mueve como un cuerpo. El giro respeta los objetos con rotacion limitada.",25,92,7.7f,skin::dim,true);
+        floor=chip("",66,118,86,21,menu_selector(PhysicsPanel::toggleFloor));
+        solid=chip("",158,118,86,21,menu_selector(PhysicsPanel::toggleSolid));
+        ramps=chip("",250,118,86,21,menu_selector(PhysicsPanel::toggleRamps));
+        rotation=chip("",342,118,86,21,menu_selector(PhysicsPanel::toggleSpin));
+        tip=chip("",434,118,86,21,menu_selector(PhysicsPanel::toggleTip));
+        label("Vuelco: deja caer la estructura si su centro de masa queda fuera del apoyo.",25,92,7.8f,skin::dim,true);
         chip("Simular / ver",101,65,145,24,menu_selector(PhysicsPanel::simulate));
-        primary(chip("Generar keyframes",363,65,206,24,menu_selector(PhysicsPanel::bakePhysics)),hues[3]);
+        primary(chip("Generar triggers nativos",363,65,206,24,menu_selector(PhysicsPanel::bakePhysics)),hues[3]);
         status=label("",24,25,9.f,skin::dim,true);
         refresh();
         return true;
