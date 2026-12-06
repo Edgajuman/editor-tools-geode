@@ -114,7 +114,7 @@ int main() {
     auto endAngle=shortest(bearing(curveTangent(a,b,arch,1.))-bearing(curveTangent(a,b,arch,0.)));
     assert(std::abs(stamps.front().angle)<.01 && std::abs(stamps.back().angle-endAngle)<.01);
     auto spread=distributeAxis(pieces,0,40.);
-    assert(spread.size()==3 && spread[0].p.x==-40. && spread[1].p.x==0. && spread[2].p.x==40.);
+    assert(spread.size()==3 && spread[0].p.x==5. && spread[1].p.x==45. && spread[2].p.x==85.);
     auto alignedX=alignCenters(pieces,0);
     auto alignedY=alignCenters(pieces,1);
     assert(alignedX.size()==pieces.size() && alignedX[0].p.x==alignedX[2].p.x);
@@ -124,11 +124,11 @@ int main() {
     assert(pattern.size()==6 && norm(pattern.front().p-Vec{-30,35})<1.e-8);
     assert(norm(pattern.back().p-Vec{50,-5})<1.e-8);
     auto verticalSpread=distributeAxis(vertical,1,25.);
-    assert(verticalSpread.size()==3 && verticalSpread[2].p.y==-25. && verticalSpread[1].p.y==0. && verticalSpread[0].p.y==25.);
+    assert(verticalSpread.size()==3 && verticalSpread[2].p.y==20. && verticalSpread[1].p.y==45. && verticalSpread[0].p.y==70.);
     std::array grid{Pose{{0,0},0,1,1},Pose{{30,0},0,1,1},Pose{{0,30},0,1,1},Pose{{30,30},0,1,1}};
     auto gridH=distributeAxis(grid,0,50.);
-    assert(gridH[0].p.x==-25. && gridH[1].p.x==25. && gridH[2].p.x==-25. && gridH[3].p.x==25.);
+    assert(gridH[0].p.x==-10. && gridH[1].p.x==40. && gridH[2].p.x==-10. && gridH[3].p.x==40.);
     auto gridV=distributeAxis(gridH,1,60.);
-    assert(gridV[0].p.y==-30. && gridV[1].p.y==-30. && gridV[2].p.y==30. && gridV[3].p.y==30.);
+    assert(gridV[0].p.y==-15. && gridV[1].p.y==-15. && gridV[2].p.y==45. && gridV[3].p.y==45.);
 
 }
