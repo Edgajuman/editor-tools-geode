@@ -1,7 +1,7 @@
 #pragma once
 
 #include "NativeTimeline.hpp"
-#include "MotionCraft.hpp"
+#include "CurveCanvas.hpp"
 
 namespace picker::studio {
 class Recorder final : public CCNode {
@@ -14,8 +14,10 @@ class Recorder final : public CCNode {
     std::vector<Ghost> m_ghosts;
     std::vector<Frame> m_rendered;
     std::size_t m_focused=0;
-    int m_curve=-1,m_handle=0;
-    Vec m_dragStart{},m_dragIn{},m_dragOut{};
+    int m_curve=-1;
+    std::optional<CurveHit> m_grab;
+    Curve m_dragBefore;
+    Vec m_dragStart{};
     double m_playhead=0.;
     bool m_playing=false;
 
@@ -25,28 +27,21 @@ class Recorder final : public CCNode {
         auto base=ccc4f(.76f,.60f,1.f,.9f);
         auto end=ccc4f(.50f,1.f,.8f,1.f);
         auto shade=ccc4f(.09f,.07f,.15f,.95f);
-        auto resolved=expand(frames,curves,easing==1,loop);
-        for (std::size_t i=1;i<resolved.size();++i) {
-            auto a=center(resolved[i-1].poses),b=center(resolved[i].poses);
-            m_path->drawSegment({float(a.x),float(a.y)},{float(b.x),float(b.y)},1.55f,shade);
-            m_path->drawSegment({float(a.x),float(a.y)},{float(b.x),float(b.y)},.78f,base);
+        auto zoom=std::max(.08f,std::abs(layer()->m_objectLayer->getScaleX()));
+        static Curve const straight;
+        for (std::size_t i=1;i<frames.size();++i) {
+            auto a=center(frames[i-1].poses),b=center(frames[i].poses);
+            auto const& curve=i-1<curves.size()?curves[i-1]:straight;
+            bool editable=curveEditing && !physical &&
+                (i==m_focused || !curve.knots.empty() || norm(curve.in)+norm(curve.out)>.1);
+            drawCurve(m_path.data(),a,b,curve,zoom,base,editable);
         }
+        if (loop && frames.size()>1) drawCurve(m_path.data(),center(frames.back().poses),center(frames.front().poses),straight,zoom,base,false);
         for (std::size_t i=0;i<frames.size();++i) {
             auto point=center(frames[i].poses);
             CCPoint p{float(point.x),float(point.y)};
-            m_path->drawDot(p,5.8f,shade);
-            m_path->drawDot(p,4.f,i==m_focused?end:base);
-        }
-        if (curveEditing && !physical) for (std::size_t i=0;i<curves.size() && i+1<frames.size();++i) {
-            if (i+1!=m_focused && norm(curves[i].in)+norm(curves[i].out)<.1) continue;
-            auto a=center(frames[i].poses),b=center(frames[i+1].poses);
-            auto handles=std::array{lerp(a,b,1./3.)+curves[i].out,lerp(a,b,2./3.)+curves[i].in};
-            std::array<Vec,2> edges{a,b};
-            for (int j=0;j<2;++j) {
-                CCPoint p{float(handles[j].x),float(handles[j].y)};
-                m_path->drawSegment(p,{float(edges[j].x),float(edges[j].y)},.48f,end);
-                m_path->drawDot(p,2.5f,end);
-            }
+            m_path->drawDot(p,4.95f/zoom,shade);
+            m_path->drawDot(p,3.3f/zoom,i==m_focused?end:base);
         }
     }
     bool mount() {
@@ -160,48 +155,55 @@ public:
     void focus(std::size_t at) {m_focused=at;paint();onions();}
     void refreshPath() {paint();onions();}
     std::vector<Frame> resolved(bool close=false) const {return expand(frames,curves,easing==1,close && loop);}
-    bool beginCurve(CCPoint world) {
+    bool beginCurve(CCPoint world,bool shift,bool ctrl) {
         if (!curveEditing || physical || !mount() || layer()->m_playbackMode!=PlaybackMode::Not || frames.size()<2) return false;
         auto node=layer()->m_objectLayer;
         auto local=node->convertToNodeSpace(world);
         Vec point{local.x,local.y};
         auto radius=10./std::max(.08f,std::abs(node->getScaleX()));
-        m_curve=-1;m_handle=0;
-        double best=radius;
-        for (std::size_t i=0;i<curves.size();++i) {
+        m_curve=-1;m_grab.reset();
+        std::optional<CurveHit> best;
+        std::size_t segment=0;
+        for (std::size_t i=0;i<curves.size() && i+1<frames.size();++i) {
             auto a=center(frames[i].poses),b=center(frames[i+1].poses);
             auto const& curve=curves[i];
-            if (i+1==m_focused || norm(curve.in)+norm(curve.out)>.1) {
-                auto h1=norm(point-(lerp(a,b,1./3.)+curve.out));
-                auto h2=norm(point-(lerp(a,b,2./3.)+curve.in));
-                if (std::min(h1,h2)<best) {best=std::min(h1,h2);m_curve=int(i);m_handle=h1<h2?1:2;}
-            }
-            if (m_handle) continue;
-            auto last=a;
-            for (int j=1;j<=24;++j) {
-                auto next=bezier(a,b,curve,j/24.);
-                auto distance=distanceToSegment(point,last,next);
-                if (distance<best) {best=distance;m_curve=int(i);}
-                last=next;
+            auto handles=i+1==m_focused || !curve.knots.empty() || norm(curve.in)+norm(curve.out)>.1;
+            auto candidate=ctrl?hitCurve(a,b,curve,point,radius,shift,!shift,shift):
+                hitCurve(a,b,curve,point,radius,handles,shift);
+            if (candidate && (!best || candidate->distance<best->distance)) {
+                best=candidate;segment=i;
             }
         }
-        if (m_curve<0) return false;
+        if (!best) return false;
         stopGhosts();
-        m_focused=std::size_t(m_curve)+1;
-        m_dragStart=point;m_dragIn=curves[m_curve].in;m_dragOut=curves[m_curve].out;
+        m_focused=segment+1;
+        if (ctrl) {
+            auto a=center(frames[segment].poses),b=center(frames[segment+1].poses);
+            auto& curve=curves[segment];
+            auto ok=shift?joinCurve(a,b,curve,best->index):splitCurve(a,b,curve,best->index,best->t);
+            if (ok) status=fmt::format("{} subtramos hacia la pose {}.",curve.knots.size()+1,segment+2);
+            else {
+                status="Elige un lugar separado de los extremos. Maximo: 24 divisiones por tramo.";
+                Notification::create(status,NotificationIcon::Info,2.1f)->show();
+            }
+            paint();onions();
+            return true;
+        }
+        m_curve=int(segment);m_grab=best;
+        m_dragStart=point;m_dragBefore=curves[segment];
         return true;
     }
     bool dragCurve(CCPoint world) {
-        if (m_curve<0 || std::size_t(m_curve)>=curves.size() || !layer()) return false;
+        if (!m_grab || m_curve<0 || std::size_t(m_curve)>=curves.size() || !layer()) return false;
         auto xy=layer()->m_objectLayer->convertToNodeSpace(world);
         auto delta=Vec{xy.x,xy.y}-m_dragStart;
         auto& curve=curves[m_curve];
-        if (m_handle!=2) curve.out=m_dragOut+delta*(m_handle?1.:4./3.);
-        if (m_handle!=1) curve.in=m_dragIn+delta*(m_handle?1.:4./3.);
+        curve=m_dragBefore;
+        dragOnCurve(curve,*m_grab,delta);
         paint();
         return true;
     }
-    bool endCurve() {if (std::exchange(m_curve,-1)<0) return false;paint();onions();return true;}
+    bool endCurve() {m_grab.reset();if (std::exchange(m_curve,-1)<0) return false;paint();onions();return true;}
     unsigned objects() const { return static_cast<unsigned>(m_actors.size()); }
     std::vector<Ref<GameObject>> locked() const {
         std::vector<Ref<GameObject>> out;
@@ -355,7 +357,7 @@ public:
         clearOnions();
         if (m_path.data()) m_path->removeFromParent();
         m_path=nullptr;
-        m_actors.clear(); frames.clear();curves.clear(); status.clear();m_curve=-1;m_focused=0;
+        m_actors.clear(); frames.clear();curves.clear(); status.clear();m_curve=-1;m_focused=0;m_grab.reset();m_dragBefore={};
         curveEditing=false;
         physical=false;
     }

@@ -18,7 +18,7 @@ template<class T> using ComPtr=std::unique_ptr<T,ReleaseCom>;
 class SessionMeter {
     std::vector<ComPtr<IAudioMeterInformation>> meters;
     bool initialized=false,uninitialize=false;
-    void collect(IMMDevice* device) {
+    static void collect(IMMDevice* device,std::vector<ComPtr<IAudioMeterInformation>>& found) {
         IAudioSessionManager2* raw=nullptr;
         if (FAILED(device->Activate(__uuidof(IAudioSessionManager2),CLSCTX_INPROC_SERVER,nullptr,
             reinterpret_cast<void**>(&raw))) || !raw) return;
@@ -29,7 +29,7 @@ class SessionMeter {
         int count=0;
         if (FAILED(sessions->GetCount(&count))) return;
         auto pid=GetCurrentProcessId();
-        for (int i=0;i<std::min(count,384) && meters.size()<16;++i) {
+        for (int i=0;i<std::min(count,384) && found.size()<16;++i) {
             IAudioSessionControl* cursor=nullptr;
             if (FAILED(sessions->GetSession(i,&cursor)) || !cursor) continue;
             ComPtr<IAudioSessionControl> control(cursor);
@@ -42,7 +42,7 @@ class SessionMeter {
             if (info->GetProcessId(&owner)!=S_OK || owner!=pid) continue;
             IAudioMeterInformation* meter=nullptr;
             if (SUCCEEDED(control->QueryInterface(__uuidof(IAudioMeterInformation),reinterpret_cast<void**>(&meter))) && meter)
-                meters.emplace_back(meter);
+                found.emplace_back(meter);
         }
     }
 public:
@@ -52,7 +52,6 @@ public:
             if (FAILED(result) && result!=RPC_E_CHANGED_MODE) return;
             initialized=true;uninitialize=SUCCEEDED(result);
         }
-        meters.clear();
         IMMDeviceEnumerator* raw=nullptr;
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,
             __uuidof(IMMDeviceEnumerator),reinterpret_cast<void**>(&raw))) || !raw) return;
@@ -62,12 +61,14 @@ public:
         ComPtr<IMMDeviceCollection> endpoints(list);
         UINT count=0;
         if (FAILED(endpoints->GetCount(&count))) return;
+        std::vector<ComPtr<IAudioMeterInformation>> found;
         for (UINT i=0;i<std::min(count,12u);++i) {
             IMMDevice* entry=nullptr;
             if (SUCCEEDED(endpoints->Item(i,&entry)) && entry) {
-                ComPtr<IMMDevice> device(entry);collect(device.get());
+                ComPtr<IMMDevice> device(entry);collect(device.get(),found);
             }
         }
+        if (!found.empty()) meters=std::move(found);
     }
     float peak() {
         float value=0.f;
@@ -94,6 +95,7 @@ class MenuTitlePulse final : public CCNode {
     SessionMeter meter;
     TitleBeat beat;
     float elapsed=3.f,query=1.f,signal=0.f,lastX=0.f,lastY=0.f,baseX=1.f,baseY=1.f;
+    float strength=1.f,sensitivity=.65f,quiet=0.f;
     bool enabled=false,controlled=false;
 
     static bool same(float lhs,float rhs) {return std::abs(lhs-rhs)<.002f;}
@@ -128,10 +130,11 @@ class MenuTitlePulse final : public CCNode {
             if (!found) {elapsed=0.f;return;}
             sprite.emplace(found);image=sprite->lock();
         }
-        if (elapsed>=(meter.empty()?1.0f:4.f)) {meter.refresh();elapsed=0.f;}
         query+=dt;
-        if (query>.025f) {query=0.f;signal=meter.peak();}
-        auto scale=beat.advance(signal,dt);
+        if (query>=.025f) {query=std::fmod(query,.025f);signal=meter.peak();}
+        quiet=signal>.0005f?0.f:quiet+dt;
+        if (elapsed>=(meter.empty() || quiet>.80f?1.1f:5.f)) {meter.refresh();elapsed=0.f;}
+        auto scale=beat.advance(signal,dt,strength,sensitivity);
         auto x=image->getScaleX(),y=image->getScaleY();
         if (!controlled || !same(x,lastX)) baseX=x;
         if (!controlled || !same(y,lastY)) baseY=y;
@@ -139,10 +142,15 @@ class MenuTitlePulse final : public CCNode {
         lastX=baseX*scale;lastY=baseY*scale;controlled=true;
         image->setScaleX(lastX);image->setScaleY(lastY);
     }
+    void applyTuning() {
+        auto mod=Mod::get();
+        strength=std::clamp<float>(float(mod->getSettingValue<int64_t>("title-pulse-strength"))*.01f,0.f,2.f);
+        sensitivity=std::clamp<float>(float(mod->getSettingValue<int64_t>("title-pulse-sensitivity"))*.01f,.1f,1.f);
+    }
     void applySetting(bool active) {
         if (std::exchange(enabled,active)==active) return;
         if (active) {
-            elapsed=5.f;query=1.f;
+            elapsed=5.f;query=1.f;quiet=0.f;applyTuning();
             schedule(schedule_selector(MenuTitlePulse::step),0.f);
         } else {
             unschedule(schedule_selector(MenuTitlePulse::step));
@@ -160,6 +168,7 @@ public:
         node->release();
     }
     static void updateOption(bool value) {if (instance) instance->applySetting(value);}
+    static void updateTuning() {if (instance) instance->applyTuning();}
     void onExit() override {
         if (instance==this) instance=nullptr;
         applySetting(false);

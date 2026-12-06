@@ -161,6 +161,20 @@ public:
                     static_cast<int>(std::clamp((*p)[4],-12.,12.))});
             }
             take.curves.resize(take.frames.size()-1);
+            auto sets=arr(item,"curveKnots");
+            auto bound=[](double v){return std::clamp(v,-500000.,500000.);};
+            for (std::size_t i=0;i<sets.size() && i<take.curves.size();++i) {
+                auto& knots=take.curves[i].knots;
+                double previous=0.;
+                for (auto const& row:arr(sets[i])) {
+                    auto parsed=tuple<7>(row);
+                    if (!parsed || knots.size()>=Curve::maxKnots) break;
+                    auto const& k=*parsed;
+                    if (k[0]-previous<.00049 || k[0]>.99951) break;
+                    knots.push_back({k[0],{bound(k[1]),bound(k[2])},{bound(k[3]),bound(k[4])},{bound(k[5]),bound(k[6])}});
+                    previous=k[0];
+                }
+            }
             out.push_back(std::move(take));
             if (out.size()==24) break;
         }
@@ -169,7 +183,7 @@ public:
     static bool write(std::span<SavedTake const> list) {
         std::vector<matjson::Value> entries;
         for (auto const& take:list) {
-            std::vector<matjson::Value> frames,curves;
+            std::vector<matjson::Value> frames,curves,knotSets;
             for (auto const& frame:take.frames) {
                 auto row=matjson::Value::object();
                 std::vector<matjson::Value> poses;
@@ -177,10 +191,18 @@ public:
                 row["at"]=frame.at;row["objects"]=std::move(poses);
                 frames.push_back(std::move(row));
             }
-            for (auto const& c:take.curves) curves.push_back(array({c.in.x,c.in.y,c.out.x,c.out.y,double(c.turns)}));
+            bool hasKnots=false;
+            for (auto const& c:take.curves) {
+                curves.push_back(array({c.in.x,c.in.y,c.out.x,c.out.y,double(c.turns)}));
+                std::vector<matjson::Value> knots;
+                for (auto const& k:c.knots) knots.push_back(array({k.at,k.offset.x,k.offset.y,k.in.x,k.in.y,k.out.x,k.out.y}));
+                hasKnots=hasKnots || !knots.empty();
+                knotSets.emplace_back(std::move(knots));
+            }
             auto row=matjson::Value::object();
             row["name"]=take.name;row["loop"]=take.loop;row["smooth"]=take.smooth;
             row["frames"]=std::move(frames);row["curves"]=std::move(curves);
+            if (hasKnots) row["curveKnots"]=std::move(knotSets);
             entries.push_back(std::move(row));
         }
         auto raw=matjson::Value(std::move(entries)).dump();

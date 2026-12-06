@@ -2,6 +2,7 @@
 
 #include "NativeTimeline.hpp"
 #include "ObjectCurve.hpp"
+#include "CurveCanvas.hpp"
 
 namespace picker::studio {
 class ObjectCurveDraft final : public CCNode {
@@ -13,18 +14,16 @@ class ObjectCurveDraft final : public CCNode {
     Ref<CCNode> view;
     CCDrawNode* guide=nullptr;
     std::vector<CCNode*> art;
-    Vec dragOrigin{},initialIn{},initialOut{};
+    Vec dragOrigin{};
+    Curve originalCurve;
+    std::optional<CurveHit> grabbed;
     bool editing=false;
-    int handle=-1;
 
     LevelEditorLayer* layer() const {return ui?ui->m_editorLayer:nullptr;}
     static CCPoint point(Vec p) {return {float(p.x),float(p.y)};}
     Vec local(CCPoint p) const {
         auto value=layer()->m_objectLayer->convertToNodeSpace(p);
         return {value.x,value.y};
-    }
-    std::array<Vec,2> anchors() const {
-        return {lerp(line->a,line->b,1./3.)+curve.out,lerp(line->a,line->b,2./3.)+curve.in};
     }
     void ensureArt() {
         if (view.data() || !layer() || !layer()->m_objectLayer || !line) return;
@@ -47,24 +46,9 @@ class ObjectCurveDraft final : public CCNode {
         guide->clear();
         auto zoom=std::max(.08f,std::abs(layer()->m_objectLayer->getScaleX()));
         auto ink=ccc4f(.40f,1.f,.82f,.95f);
-        auto shadow=ccc4f(.08f,.07f,.13f,.9f);
-        auto prev=line->a;
         guide->drawSegment(point(line->a),point(line->b),.48f/zoom,ccc4f(.67f,.52f,1.f,.42f));
-        for (int i=1;i<=48;++i) {
-            auto p=bezier(line->a,line->b,curve,i/48.);
-            guide->drawSegment(point(prev),point(p),1.6f/zoom,shadow);
-            guide->drawSegment(point(prev),point(p),.75f/zoom,ink);
-            prev=p;
-        }
-        auto ends=std::array{line->a,line->b};
-        auto hands=anchors();
-        for (int i=0;i<2;++i) {
-            guide->drawSegment(point(ends[i]),point(hands[i]),.44f/zoom,ink);
-            guide->drawDot(point(ends[i]),3.8f/zoom,shadow);
-            guide->drawDot(point(ends[i]),2.5f/zoom,ink);
-            guide->drawDot(point(hands[i]),5.f/zoom,shadow);
-            guide->drawDot(point(hands[i]),3.3f/zoom,ink);
-        }
+        drawCurve(guide,line->a,line->b,curve,zoom,ink,true);
+        for (auto p:{line->a,line->b}) guide->drawDot(point(p),3.2f/zoom,ink);
         auto poses=bendObjects(original,*line,curve,orient,even);
         for (std::size_t i=0;i<art.size() && i<poses.size();++i) if (auto image=art[i]) {
             image->setPosition(point(poses[i].p));
@@ -89,6 +73,7 @@ public:
     }
     bool active() const {return line.has_value();}
     std::size_t count() const {return actors.size();}
+    std::size_t segments() const {return curve.knots.size()+1;}
     bool begin() {
         auto editor=layer();
         if (!editor || editor->m_playbackMode!=PlaybackMode::Not) {note="Deten la prueba antes de curvar los objetos.";return false;}
@@ -105,45 +90,46 @@ public:
         for (auto obj:selected) actors.emplace_back(obj);
         line=baseline;editing=true;
         paint();
-        note="Arrastra los tiradores o usa Mayus + arrastrar sobre la linea.";
+        note="Ctrl + clic divide la linea. Arrastra un punto dorado o un tirador verde.";
         return true;
     }
     void setEditing(bool value) {editing=value && active();paint();}
-    bool beginDrag(CCPoint world,bool shift) {
+    bool beginDrag(CCPoint world,bool shift,bool ctrl) {
         auto editor=layer();
         if (!editing || !line || !editor || editor->m_playbackMode!=PlaybackMode::Not || !editor->m_objectLayer) return false;
         auto p=local(world);
         auto radius=9./std::max(.08f,std::abs(editor->m_objectLayer->getScaleX()));
-        auto hands=anchors();
-        auto a=norm(p-hands[0]),b=norm(p-hands[1]);
-        handle=-1;
-        if (std::min(a,b)<radius) handle=a<b?1:2;
-        else if (shift) {
-            auto previous=line->a;
-            for (int i=1;i<=24;++i) {
-                auto next=bezier(line->a,line->b,curve,i/24.);
-                if (distanceToSegment(p,previous,next)<radius) {handle=0;break;}
-                previous=next;
+        grabbed.reset();
+        if (ctrl) {
+            auto at=hitCurve(line->a,line->b,curve,p,radius,shift,!shift,shift);
+            if (!at) return false;
+            auto ok=shift?joinCurve(line->a,line->b,curve,at->index):splitCurve(line->a,line->b,curve,at->index,at->t);
+            if (ok) {
+                note=fmt::format("{} tramos. Los puntos dorados separan la curva.",segments());
+                paint();
+            } else {
+                note="Elige un lugar separado de los extremos. Maximo: 24 divisiones.";
+                Notification::create(note,NotificationIcon::Info,2.1f)->show();
             }
+            return true;
         }
-        if (handle<0) return false;
-        dragOrigin=p;initialIn=curve.in;initialOut=curve.out;
+        grabbed=hitCurve(line->a,line->b,curve,p,radius,true,shift);
+        if (!grabbed) return false;
+        dragOrigin=p;originalCurve=curve;
         return true;
     }
     void drag(CCPoint world) {
-        if (handle<0 || !line || !layer() || !layer()->m_objectLayer) return;
-        auto delta=local(world)-dragOrigin;
-        delta={std::clamp(delta.x,-50000.,50000.),std::clamp(delta.y,-50000.,50000.)};
-        if (handle!=2) curve.out=initialOut+delta*(handle?1.:4./3.);
-        if (handle!=1) curve.in=initialIn+delta*(handle?1.:4./3.);
+        if (!grabbed || !line || !layer() || !layer()->m_objectLayer) return;
+        curve=originalCurve;
+        dragOnCurve(curve,*grabbed,local(world)-dragOrigin);
         paint();
     }
-    void endDrag() {handle=-1;}
-    void resetCurve() {curve={};paint();}
+    void endDrag() {grabbed.reset();}
+    void resetCurve() {grabbed.reset();curve={};note="Linea recta restaurada.";paint();}
     void refresh() {paint();}
     void testing(bool active) {
         if (view.data()) view->setVisible(!active);
-        handle=-1;
+        grabbed.reset();
     }
     bool apply() {
         auto editor=layer();
@@ -191,7 +177,7 @@ public:
     void clear() {
         if (view.data()) view->removeFromParent();
         view=nullptr;guide=nullptr;art.clear();actors.clear();original.clear();
-        line.reset();curve={};editing=false;handle=-1;
+        line.reset();curve={};originalCurve={};editing=false;grabbed.reset();
     }
     void onExit() override {clear();CCNode::onExit();}
 };

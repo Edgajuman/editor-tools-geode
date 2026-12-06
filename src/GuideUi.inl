@@ -14,12 +14,12 @@ class QuickGuide final : public WorkspacePopup {
         }}},
         {"Curva tus objetos", {{
             {"Selecciona una fila", "Elige dos o mas bloques, pinchos o piezas y pulsa Tomar seleccion.", "La linea verde se ajusta a la direccion de la fila, incluso en diagonal."},
-            {"Dale forma en el lienzo", "Arrastra cualquiera de los dos tiradores verdes para curvar un tramo.", "Mayus + arrastrar sobre la linea mueve ambos tiradores juntos."},
+            {"Divide y dale forma", "Ctrl + clic sobre la linea crea un punto dorado y dos tramos editables.", "Arrastra sus tiradores. Ctrl + Mayus + clic en el punto une los tramos."},
             {"Revisa y aplica", "Abre otra vez Curvar objetos. Activa Orientar si las piezas deben girar.", "Aplica para mover los originales. Ctrl+Z deshace la curva de una vez."}
         }}},
         {"Anima con keyframes", {{
             {"Graba poses", "Selecciona objetos y pulsa F6. Mueve, escala o rota y pulsa F6 otra vez.", "En Keyframe Studio, selecciona la pose de destino para editar ese tramo."},
-            {"Ajusta trayectoria y giro", "Activa Editar curvas. En el lienzo usa Mayus + arrastrar o los tiradores.", "Usa Vueltas para giros completos. Las poses fantasma son opcionales."},
+            {"Ajusta trayectoria y giro", "Activa Editar curvas. Divide un tramo con Ctrl + clic sin crear otra pose.", "Arrastra los puntos y tiradores. Vueltas ajusta los giros completos."},
             {"Previsualiza y exporta", "Ver recorrido no altera el nivel. Crear triggers agrega keyframes nativos.", "Las herramientas de fisica y orbita tambien preparan una toma editable."}
         }}},
         {"Copia patrones", {{
@@ -87,7 +87,7 @@ class ObjectCurvePanel final : public WorkspacePopup {
     Chip edit,orient,spacing,apply;
     void refresh() {
         auto available=draft->active();
-        header->setString(available?fmt::format("{} objetos en el borrador",draft->count()).c_str():
+        header->setString(available?fmt::format("{} objetos / {} tramos",draft->count(),draft->segments()).c_str():
             "Selecciona bloques, pinchos o decoracion");
         for (auto button:{edit.item,apply.item}) button->setEnabled(available);
         orient.text->setString(draft->orient?"Orientar con la curva: SI":"Orientar con la curva: NO");
@@ -103,7 +103,7 @@ class ObjectCurvePanel final : public WorkspacePopup {
     void canvas(CCObject*) {
         if (!draft->active()) return;
         draft->setEditing(true);onClose(nullptr);
-        Notification::create("Arrastra los tiradores verdes. Vuelve a Curvar objetos para aplicar.",NotificationIcon::Info,4.f)->show();
+        Notification::create("Ctrl + clic divide. Arrastra los tiradores y vuelve al panel para aplicar.",NotificationIcon::Info,4.f)->show();
     }
     void toggleAngle(CCObject*) {draft->orient=!draft->orient;draft->refresh();refresh();}
     void toggleGap(CCObject*) {draft->even=!draft->even;draft->refresh();refresh();}
@@ -119,7 +119,7 @@ class ObjectCurvePanel final : public WorkspacePopup {
         help(GuidePage::Bend,Tool::ObjectBend);
         skin::round(m_background,12,53,481,156,8,skin::panel,skin::border,.5f);
         header=label("",25,192,11.f,skin::bright,true);
-        label("1. Toma la seleccion.  2. Arrastra los tiradores.  3. Abre este panel y aplica.",24,173,8.8f,skin::dim,true);
+        label("Toma la seleccion. Divide con Ctrl + clic o arrastra los tiradores. Luego aplica.",24,173,8.8f,skin::dim,true);
         primary(chip("Tomar seleccion",130,147,212,22,menu_selector(ObjectCurvePanel::take)),hues[9]);
         edit=chip("Volver a editar en lienzo",367,147,217,22,menu_selector(ObjectCurvePanel::canvas));
         orient=chip("",130,118,212,20,menu_selector(ObjectCurvePanel::toggleAngle));

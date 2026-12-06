@@ -3,7 +3,7 @@
   "gd": { "win": "2.2091" },
   "id": "akiomae.color-picker",
   "name": "Editor Tools",
-  "version": "v2.2.1",
+  "version": "v2.2.2",
   "developer": "Akiomae",
   "description": "A creative workspace with pixel eyedroppers, geometry optimization, keyframe curves, physics, patterns, and a synchronized editor preview.",
   "links": {
@@ -30,6 +30,24 @@
       "description": "Hace palpitar el titulo de Geometry Dash al ritmo del audio del juego en el menu principal.",
       "type": "bool",
       "default": false
+    },
+    "title-pulse-strength": {
+      "name": "Intensidad del pulso (%)",
+      "description": "Cuanto se agranda el titulo en cada golpe. 0 desactiva el movimiento y 200 duplica la intensidad.",
+      "type": "int",
+      "default": 100,
+      "min": 0,
+      "max": 200,
+      "control": { "slider": true, "slider-step": 5 }
+    },
+    "title-pulse-sensitivity": {
+      "name": "Sensibilidad al ritmo (%)",
+      "description": "Sube este valor si el audio es suave o quieres detectar golpes menos marcados.",
+      "type": "int",
+      "default": 65,
+      "min": 10,
+      "max": 100,
+      "control": { "slider": true, "slider-step": 5 }
     },
     "quick-colors": { "name": "Pin Color Picker", "type": "bool", "default": true },
     "quick-optimize": { "name": "Pin optimizer", "type": "bool", "default": true },

@@ -820,11 +820,12 @@ class $modify(PickerEditorHook,EditorUI) {
             auto p=touch->getLocation();
             auto r=picker::studio::Recorder::from(m_editorLayer);
             bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0;
+            bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
             if (t->canvas(p)) {
-                if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer);bend && bend->beginDrag(p,shift)) {
+                if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer);bend && bend->beginDrag(p,shift,ctrl)) {
                     m_fields->pointer=touch;m_fields->mode=2;return true;
                 }
-                if (r && shift && r->beginCurve(p)) {
+                if (r && r->beginCurve(p,shift,ctrl)) {
                     m_fields->pointer=touch;m_fields->mode=1;return true;
                 }
             }
@@ -1111,6 +1112,8 @@ class $modify(EditorToolsLocalPlay,PlayLayer) {
 
 $on_mod(Loaded) {
     listenForSettingChanges<bool>("title-pulse",[](bool active) {picker::audio::MenuTitlePulse::updateOption(active);});
+    listenForSettingChanges<int64_t>("title-pulse-strength",[](int64_t) {picker::audio::MenuTitlePulse::updateTuning();});
+    listenForSettingChanges<int64_t>("title-pulse-sensitivity",[](int64_t) {picker::audio::MenuTitlePulse::updateTuning();});
     listenForKeybindSettingPresses("open-picker",[](Keybind const&,bool down,bool repeat,double) {
         if (!down || repeat) return false;
         return tools_ui::Hub::toggle();

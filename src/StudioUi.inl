@@ -138,7 +138,7 @@ class AnimationPanel final : public WorkspacePopup {
         recorder->focus(index?index:1);
         if (!recorder->curveEditing) {refresh();return;}
         onClose(nullptr);
-        Notification::create("Mayus + arrastrar la linea o los tiradores verdes para curvar.",NotificationIcon::Info,4.f)->show();
+        Notification::create("Ctrl + clic divide el tramo. Arrastra el punto dorado o los tiradores verdes.",NotificationIcon::Info,4.f)->show();
     }
     void saveTurns(CCObject*) {
         if (!index || index>recorder->curves.size() || recorder->physical) {
@@ -151,7 +151,7 @@ class AnimationPanel final : public WorkspacePopup {
     }
     void resetCurve(CCObject*) {
         if (!index || index>recorder->curves.size()) return;
-        auto& curve=recorder->curves[index-1];curve.in={};curve.out={};
+        auto& curve=recorder->curves[index-1];curve.in={};curve.out={};curve.knots.clear();
         recorder->refreshPath();recorder->status="Tramo recto restaurado.";refresh();
     }
     void previewRun(CCObject*) {readSettings();if (recorder->previewAnimation()) onClose(nullptr);else refresh();}

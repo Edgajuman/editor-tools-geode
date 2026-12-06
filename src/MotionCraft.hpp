@@ -3,15 +3,88 @@
 #include "Timeline.hpp"
 
 namespace picker::timeline {
+struct CurveKnot {
+    double at=0.;
+    Vec offset{},in{},out{};
+};
 struct Curve {
+    static constexpr std::size_t maxKnots=24;
     Vec in{},out{};
     int turns=0;
+    std::vector<CurveKnot> knots;
+    Curve(Vec incoming={},Vec outgoing={},int rotations=0):in(incoming),out(outgoing),turns(rotations){}
 };
 inline Vec lerp(Vec a,Vec b,double t) {return a+(b-a)*t;}
+struct Cubic {
+    Vec a,p,q,b;
+    double first=0.,last=1.;
+    Vec at(double t) const {
+        auto u=lerp(a,p,t),v=lerp(p,q,t),w=lerp(q,b,t);
+        return lerp(lerp(u,v,t),lerp(v,w,t),t);
+    }
+    Vec tangent(double t) const {
+        auto result=lerp(lerp(p-a,q-p,t),lerp(q-p,b-q,t),t);
+        return norm(result)>.00001?result:b-a;
+    }
+};
+inline Vec knotPoint(Vec a,Vec b,CurveKnot const& knot) {
+    return lerp(a,b,knot.at)+knot.offset;
+}
+inline Cubic curvePiece(Vec a,Vec b,Curve const& curve,std::size_t index) {
+    auto start=index?knotPoint(a,b,curve.knots[index-1]):a;
+    auto finish=index<curve.knots.size()?knotPoint(a,b,curve.knots[index]):b;
+    auto out=index?curve.knots[index-1].out:curve.out;
+    auto in=index<curve.knots.size()?curve.knots[index].in:curve.in;
+    return {start,lerp(start,finish,1./3.)+out,lerp(start,finish,2./3.)+in,finish,
+        index?curve.knots[index-1].at:0.,index<curve.knots.size()?curve.knots[index].at:1.};
+}
+inline Cubic curvePieceAt(Vec a,Vec b,Curve const& curve,double t) {
+    auto it=std::upper_bound(curve.knots.begin(),curve.knots.end(),t,[](double at,auto const& k){return at<k.at;});
+    return curvePiece(a,b,curve,std::size_t(it-curve.knots.begin()));
+}
+inline double pieceTime(Cubic const& piece,double t) {
+    return std::clamp((t-piece.first)/(piece.last-piece.first),0.,1.);
+}
 inline Vec bezier(Vec a,Vec b,Curve const& curve,double t) {
-    auto p=lerp(a,b,1./3.)+curve.out;
-    auto q=lerp(a,b,2./3.)+curve.in;
-    return lerp(lerp(lerp(a,p,t),lerp(p,q,t),t),lerp(lerp(p,q,t),lerp(q,b,t),t),t);
+    auto piece=curvePieceAt(a,b,curve,t);
+    return piece.at(pieceTime(piece,t));
+}
+inline Vec curveTangent(Vec a,Vec b,Curve const& curve,double t) {
+    auto piece=curvePieceAt(a,b,curve,t);
+    return piece.tangent(pieceTime(piece,t));
+}
+inline Vec& outgoing(Curve& curve,std::size_t segment) {
+    return segment?curve.knots[segment-1].out:curve.out;
+}
+inline Vec& incoming(Curve& curve,std::size_t segment) {
+    return segment<curve.knots.size()?curve.knots[segment].in:curve.in;
+}
+inline bool splitCurve(Vec a,Vec b,Curve& curve,std::size_t index,double t) {
+    if (index>curve.knots.size() || curve.knots.size()>=Curve::maxKnots ||
+        !std::isfinite(t) || t<.025 || t>.975) return false;
+    auto old=curvePiece(a,b,curve,index);
+    auto at=std::lerp(old.first,old.last,t);
+    if (at-old.first<.0005 || old.last-at<.0005) return false;
+    auto p=lerp(old.a,old.p,t),q=lerp(old.p,old.q,t),r=lerp(old.q,old.b,t);
+    auto s=lerp(p,q,t),h=lerp(q,r,t);
+    auto point=lerp(s,h,t);
+    if (norm(point-old.a)<.01 || norm(point-old.b)<.01) return false;
+    outgoing(curve,index)=p-lerp(old.a,point,1./3.);
+    incoming(curve,index)=r-lerp(point,old.b,2./3.);
+    curve.knots.insert(curve.knots.begin()+static_cast<std::ptrdiff_t>(index),
+        {at,point-lerp(a,b,at),s-lerp(old.a,point,2./3.),h-lerp(point,old.b,1./3.)});
+    return true;
+}
+inline bool joinCurve(Vec a,Vec b,Curve& curve,std::size_t knot) {
+    if (knot>=curve.knots.size()) return false;
+    auto left=curvePiece(a,b,curve,knot),right=curvePiece(a,b,curve,knot+1);
+    auto ratio=std::clamp((left.last-left.first)/(right.last-left.first),.002,.998);
+    auto p=left.a+(left.p-left.a)*(1./ratio);
+    auto q=right.b+(right.q-right.b)*(1./(1.-ratio));
+    outgoing(curve,knot)=p-lerp(left.a,right.b,1./3.);
+    incoming(curve,knot+1)=q-lerp(left.a,right.b,2./3.);
+    curve.knots.erase(curve.knots.begin()+static_cast<std::ptrdiff_t>(knot));
+    return true;
 }
 inline double distanceToSegment(Vec p,Vec a,Vec b,double* t=nullptr) {
     auto v=b-a;
@@ -19,6 +92,71 @@ inline double distanceToSegment(Vec p,Vec a,Vec b,double* t=nullptr) {
     auto fraction=size>1.e-8?std::clamp(dot(p-a,v)/size,0.,1.):0.;
     if (t) *t=fraction;
     return norm(p-(a+v*fraction));
+}
+enum class CurvePart { Out,In,Knot,Stroke };
+struct CurveHit {CurvePart part;std::size_t index;double t,distance;};
+inline std::optional<CurveHit> hitCurve(Vec a,Vec b,Curve const& curve,Vec point,double radius,
+    bool controls,bool stroke,bool onlyKnots=false) {
+    std::optional<CurveHit> found;
+    auto offer=[&](CurvePart part,std::size_t i,double t,double distance) {
+        if (distance<radius && (!found || distance<found->distance)) found=CurveHit{part,i,t,distance};
+    };
+    if (controls) {
+        for (std::size_t i=0;i<curve.knots.size();++i)
+            offer(CurvePart::Knot,i,0.,norm(point-knotPoint(a,b,curve.knots[i])));
+        if (!onlyKnots) for (std::size_t i=0;i<=curve.knots.size();++i) {
+            auto c=curvePiece(a,b,curve,i);
+            offer(CurvePart::Out,i,0.,norm(point-c.p));
+            offer(CurvePart::In,i,0.,norm(point-c.q));
+        }
+    }
+    if (found || !stroke) return found;
+    for (std::size_t i=0;i<=curve.knots.size();++i) {
+        auto c=curvePiece(a,b,curve,i);
+        auto previous=c.a;
+        for (int j=1;j<=24;++j) {
+            auto next=c.at(j/24.);
+            double nearT=0.;
+            auto distance=distanceToSegment(point,previous,next,&nearT);
+            offer(CurvePart::Stroke,i,(j-1+nearT)/24.,distance);
+            previous=next;
+        }
+    }
+    return found;
+}
+inline void dragOnCurve(Curve& curve,CurveHit hit,Vec delta) {
+    delta={std::clamp(delta.x,-50000.,50000.),std::clamp(delta.y,-50000.,50000.)};
+    if (hit.part==CurvePart::Knot) {
+        if (hit.index>=curve.knots.size()) return;
+        auto& knot=curve.knots[hit.index];
+        auto shift=delta*(1./3.);
+        knot.offset=knot.offset+delta;
+        knot.in=knot.in+shift;knot.out=knot.out+shift;
+        auto& left=outgoing(curve,hit.index);
+        auto& right=incoming(curve,hit.index+1);
+        left=left-shift;right=right-shift;
+        return;
+    }
+    if (hit.index>curve.knots.size()) return;
+    if (hit.part==CurvePart::Stroke) delta=delta*(4./3.);
+    if (hit.part!=CurvePart::In) {
+        auto& handle=outgoing(curve,hit.index);
+        handle=handle+delta;
+    }
+    if (hit.part!=CurvePart::Out) {
+        auto& handle=incoming(curve,hit.index);
+        handle=handle+delta;
+    }
+}
+inline double smoothPhase(double t) {return t*t*(3.-2.*t);}
+inline double timeForPhase(double t) {
+    if (t<=0. || t>=1.) return t;
+    double a=0.,b=1.;
+    for (int i=0;i<24;++i) {
+        auto middle=(a+b)*.5;
+        if (smoothPhase(middle)<t) a=middle;else b=middle;
+    }
+    return (a+b)*.5;
 }
 inline double snapBeat(double seconds,double bpm,unsigned division,double offset) {
     auto step=60./(std::clamp(bpm,20.,400.)*std::clamp(division,1u,8u));
@@ -29,6 +167,7 @@ inline std::vector<Frame> expand(std::span<Frame const> frames,std::span<Curve c
     if (frames.empty() || frames.front().poses.empty() || (closed && frames.size()<2)) return {};
     auto count=frames.size()+(closed?1:0);
     auto out=std::vector<Frame>{frames.front()};
+    static Curve const straight;
     for (std::size_t i=1;i<count;++i) {
         auto const& authored=frames[(i-1)%frames.size()];
         auto const& target=frames[i%frames.size()];
@@ -36,7 +175,7 @@ inline std::vector<Frame> expand(std::span<Frame const> frames,std::span<Curve c
         auto end=target;
         if (end.poses.size()!=begin.poses.size()) return {};
         if (i==frames.size()) end.at=authored.at+frames[1].at-frames[0].at;
-        auto curve=i-1<curves.size()?curves[i-1]:Curve{};
+        auto const& curve=i-1<curves.size()?curves[i-1]:straight;
         auto a=center(begin.poses),b=center(end.poses);
         auto reach=std::max(norm(curve.in),norm(curve.out));
         auto bend=reach>.05;
@@ -64,16 +203,33 @@ inline std::vector<Frame> expand(std::span<Frame const> frames,std::span<Curve c
             samples=std::max(samples,static_cast<int>(std::ceil(std::abs(delta+turn)/angleStep)));
         }
         if (out.size()+static_cast<std::size_t>(samples)>limit) return {};
-        for (int j=1;j<=samples;++j) {
-            auto fraction=double(j)/samples;
-            auto t=smooth?fraction*fraction*(3.-2.*fraction):fraction;
+        std::vector<double> fractions;
+        fractions.reserve(samples+curve.knots.size()*6);
+        for (int j=1;j<=samples;++j) fractions.push_back(double(j)/samples);
+        if (!curve.knots.empty()) {
+            for (std::size_t j=0;j<=curve.knots.size();++j) {
+                auto c=curvePiece(a,b,curve,j);
+                auto bend=std::max(norm(c.p-lerp(c.a,c.b,1./3.)),norm(c.q-lerp(c.a,c.b,2./3.)));
+                auto n=std::clamp(2+static_cast<int>(std::sqrt(bend)*1.55),2,38);
+                for (int k=1;k<=n;++k) {
+                    auto t=std::lerp(c.first,c.last,double(k)/n);
+                    fractions.push_back(smooth?timeForPhase(t):t);
+                }
+            }
+            std::sort(fractions.begin(),fractions.end());
+            fractions.erase(std::unique(fractions.begin(),fractions.end(),[](double x,double y){return y-x<.00001;}),fractions.end());
+            fractions.back()=1.;
+            if (out.size()+fractions.size()>limit) return {};
+        }
+        for (auto fraction:fractions) {
+            auto t=smooth?smoothPhase(fraction):fraction;
             Frame frame{{},std::lerp(begin.at,end.at,fraction)};
             auto guide=bezier(a,b,curve,t);
             auto linear=lerp(a,b,t);
             frame.poses.reserve(begin.poses.size());
             for (std::size_t k=0;k<begin.poses.size();++k) {
                 auto pose=continuousMix(begin.poses[k],end.poses[k],t);
-                if (rigid && j<samples)
+                if (rigid && fraction<1.)
                     pose.p=guide+rotate((begin.poses[k].p-a)*std::lerp(1.,ratio,t),(delta+turn)*t);
                 else pose.p=pose.p+(guide-linear);
                 frame.poses.push_back(pose);

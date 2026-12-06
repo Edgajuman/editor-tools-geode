@@ -15,6 +15,33 @@ int main() {
     assert(norm(bezier(a,b,arch,.5)-Vec{45,24})<1.e-8);
     assert(std::abs(distanceToSegment({45,20},a,b)-20.)<1.e-8);
     assert(std::abs(snapBeat(1.27,120.,2,.03)-1.28)<1.e-8);
+    auto segmented=arch;
+    assert(splitCurve(a,b,segmented,0,.32));
+    assert(splitCurve(a,b,segmented,1,.57));
+    assert(segmented.knots.size()==2);
+    assert(!splitCurve(a,b,segmented,1,.011));
+    for (int i=0;i<=120;++i) {
+        auto t=i/120.;
+        assert(norm(bezier(a,b,segmented,t)-bezier(a,b,arch,t))<.000001);
+    }
+    auto found=hitCurve(a,b,segmented,bezier(a,b,arch,.86),1.,false,true);
+    assert(found && found->index==2 && found->part==CurvePart::Stroke);
+    auto joined=segmented;
+    assert(joinCurve(a,b,joined,1) && joinCurve(a,b,joined,0));
+    assert(joined.knots.empty());
+    assert(norm(bezier(a,b,joined,.49)-bezier(a,b,arch,.49))<.000001);
+    auto shaped=segmented;
+    auto fixedLeft=curvePiece(a,b,shaped,0).p;
+    auto fixedRight=curvePiece(a,b,shaped,1).q;
+    auto knot=knotPoint(a,b,shaped.knots[0]);
+    dragOnCurve(shaped,{CurvePart::Knot,0,0.,0.},{8,15});
+    assert(norm(knotPoint(a,b,shaped.knots[0])-knot-Vec{8,15})<.000001);
+    assert(norm(curvePiece(a,b,shaped,0).p-fixedLeft)<.000001);
+    assert(norm(curvePiece(a,b,shaped,1).q-fixedRight)<.000001);
+    auto edited=shaped;
+    dragOnCurve(edited,{CurvePart::In,2,0.,0.},{2,-28});
+    assert(norm(bezier(a,b,edited,.10)-bezier(a,b,shaped,.10))<.000001);
+    assert(norm(bezier(a,b,edited,.91)-bezier(a,b,shaped,.91))>1.);
 
     std::vector<Frame> positions={{{{{-10,0},350,1,1},{{10,0},350,1,1}},0.},
         {{{{80,0},350,1,1},{{100,0},350,1,1}},2.}};
@@ -35,6 +62,15 @@ int main() {
     assert(close.back().at==4. && norm(center(close.back().poses)-a)<.001);
     assert(moving(Track{{{{0,0},0,1,1},0.},{{{0,0},360,1,1},1.}}));
     assert(sharedPath(expanded) && std::abs(sharedPath(expanded)->back().pose.angle+720.)<.1);
+    segmented.turns=arch.turns;
+    auto splitTake=expand(positions,std::span(&segmented,1),true);
+    assert(splitTake.size()>expanded.size() && splitTake.back().at==expanded.back().at &&
+        splitTake.back().poses[0].angle==expanded.back().poses[0].angle);
+    for (auto const& t:segmented.knots) {
+        auto at=timeForPhase(t.at)*2.;
+        auto foundPose=std::ranges::find_if(splitTake,[&](Frame const& f){return std::abs(f.at-at)<.00003;});
+        assert(foundPose!=splitTake.end() && norm(center(foundPose->poses)-knotPoint(a,b,t))<.008);
+    }
 
     std::array points{Vec{0,0},Vec{10,0},Vec{10,0},Vec{10,30}};
     auto copies=repeat(points,5,true);
@@ -61,7 +97,9 @@ int main() {
     auto unchanged=bendObjects(pieces,*fit,{},true,true);
     for (std::size_t i=0;i<pieces.size();++i) assert(equal(unchanged[i],pieces[i]));
     auto bent=bendObjects(pieces,*fit,arch,false,true);
+    auto splitPieces=bendObjects(pieces,*fit,segmented,false,true);
     assert(norm(bent[1].p-Vec{45,24})<.01 && bent[1].angle==24.);
+    for (std::size_t i=0;i<pieces.size();++i) assert(norm(splitPieces[i].p-bent[i].p)<.012);
     assert(bent[0].sx==pieces[0].sx && bent[0].sy==pieces[0].sy);
     assert(equal(bent.back(),pieces.back()));
     auto aligned=bendObjects(pieces,*fit,arch,true,true);
@@ -76,10 +114,27 @@ int main() {
     picker::audio::TitleBeat title;
     for (int i=0;i<60;++i) assert(title.advance(0.f,dt)==1.f);
     float peak=1.f;
-    for (int i=0;i<8;++i) peak=std::max(peak,title.advance(.75f,dt));
-    assert(peak>1.02f && peak<=1.084f);
-    for (int i=0;i<400;++i) title.advance(.27f,dt);
-    assert(title.advance(.27f,dt)<1.001f);
+    for (int i=0;i<15;++i) peak=std::max(peak,title.advance(.75f,dt));
+    assert(peak>1.06f && peak<=1.155f);
+    for (int i=0;i<240;++i) title.advance(.27f,dt);
+    int pulses=0;
+    bool high=false;
+    for (int i=0;i<480;++i) {
+        auto next=title.advance(.27f,dt)>1.049f;
+        if (next && !high) ++pulses;
+        high=next;
+    }
+    assert(pulses>=13 && pulses<=19); // A sustained mix must not stop after the startup transient.
+    picker::audio::TitleBeat mild,strong;
+    for (int i=0;i<240;++i) {
+        auto p=(i%32)<5?.64f:.12f;
+        auto low=mild.advance(p,dt,.5f),big=strong.advance(p,dt,2.f);
+        assert(std::abs((big-1.f)-4.f*(low-1.f))<.00001f);
+    }
     for (int i=0;i<180;++i) title.advance(0.f,dt);
     assert(title.advance(0.f,dt)==1.f);
+    peak=1.f;
+    for (int i=0;i<30;++i) peak=std::max(peak,title.advance(.29f,dt));
+    assert(peak>1.05f);
+    assert(title.advance(.29f,dt,0.f)==1.f);
 }
