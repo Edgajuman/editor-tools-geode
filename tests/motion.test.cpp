@@ -1,5 +1,7 @@
 #include "../src/MotionCraft.hpp"
+#include "../src/ObjectCurve.hpp"
 #include "../src/PreviewClock.hpp"
+#include "../src/TitleBeat.hpp"
 
 #include <cassert>
 
@@ -52,4 +54,32 @@ int main() {
     assert(clock.tick(dt,.21,14.)==dt); // native song trigger seeks without catching up to the old song.
     assert(clock.tick(dt,.26,{})==dt);
     assert(clock.tick(dt,.29,19.)==dt);
+
+    std::array pieces{Pose{{0,0},12,1,.75},Pose{{45,0},24,1,1},Pose{{90,0},45,.8,1}};
+    auto fit=fitObjectLine(pieces);
+    assert(fit && norm(fit->a-a)<1.e-8 && norm(fit->b-b)<1.e-8);
+    auto unchanged=bendObjects(pieces,*fit,{},true,true);
+    for (std::size_t i=0;i<pieces.size();++i) assert(equal(unchanged[i],pieces[i]));
+    auto bent=bendObjects(pieces,*fit,arch,false,true);
+    assert(norm(bent[1].p-Vec{45,24})<.01 && bent[1].angle==24.);
+    assert(bent[0].sx==pieces[0].sx && bent[0].sy==pieces[0].sy);
+    assert(equal(bent.back(),pieces.back()));
+    auto aligned=bendObjects(pieces,*fit,arch,true,true);
+    assert(aligned.front().angle<pieces.front().angle && aligned.back().angle>pieces.back().angle);
+    std::array vertical{Pose{{35,90},11,1,1},Pose{{35,30},0,1,1},Pose{{35,0},0,1,1}};
+    auto verticalLine=fitObjectLine(vertical);
+    assert(verticalLine && std::abs(verticalLine->a.x-35.)<1.e-7 && verticalLine->b.y>verticalLine->a.y);
+    auto skewed=bendObjects(vertical,*verticalLine,{{-20,8},{-35,-2}},true,true);
+    assert(skewed[1].p.x<33. && std::isfinite(skewed[1].angle));
+    assert(!fitObjectLine(std::array{pieces.front(),pieces.front()}));
+
+    picker::audio::TitleBeat title;
+    for (int i=0;i<60;++i) assert(title.advance(0.f,dt)==1.f);
+    float peak=1.f;
+    for (int i=0;i<8;++i) peak=std::max(peak,title.advance(.75f,dt));
+    assert(peak>1.02f && peak<=1.084f);
+    for (int i=0;i<400;++i) title.advance(.27f,dt);
+    assert(title.advance(.27f,dt)<1.001f);
+    for (int i=0;i<180;++i) title.advance(0.f,dt);
+    assert(title.advance(0.f,dt)==1.f);
 }

@@ -13,15 +13,18 @@
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/ItemTriggerGameObject.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
+#include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/RandTriggerGameObject.hpp>
 #include <Geode/modify/SequenceTriggerGameObject.hpp>
+#include <Geode/modify/SetupTriggerPopup.hpp>
 #include <Geode/modify/SpawnTriggerGameObject.hpp>
 #include <Geode/modify/TimerTriggerGameObject.hpp>
 #include <Geode/modify/TransformTriggerGameObject.hpp>
 #include <Geode/modify/TriggerControlGameObject.hpp>
 #include <Geode/loader/GameEvent.hpp>
+#include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/Slider.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
@@ -29,10 +32,12 @@
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/file.hpp>
 #include "EditorOptimize.hpp"
+#include "EditorObjectCurve.hpp"
 #include "EditorRecorder.hpp"
 #include "EditorPatterns.hpp"
 #include "EditorTransport.hpp"
 #include "LocalProps.hpp"
+#include "MenuTitlePulse.hpp"
 #include "Palette.hpp"
 #include "WindowsPick.hpp"
 #include <cstdio>
@@ -766,11 +771,12 @@ class $modify(PickerRenderHook,CCEGLView) {
 };
 
 class $modify(PickerEditorHook,EditorUI) {
-    struct Fields {CCTouch* pointer=nullptr;bool curve=false;};
+    struct Fields {CCTouch* pointer=nullptr;int mode=0;};
     bool init(LevelEditorLayer* layer) {
         if (!EditorUI::init(layer)) return false;
         colorEdit().clear();
         picker::studio::Recorder::install(this);
+        picker::studio::ObjectCurveDraft::install(this);
         picker::studio::Transport::install(this);
         EditorToolsDock::install(this);
         return true;
@@ -797,6 +803,7 @@ class $modify(PickerEditorHook,EditorUI) {
         }
         EditorUI::onPlaytest(sender);
         if (auto r=picker::studio::Recorder::from(m_editorLayer)) r->setTesting(m_editorLayer->m_playbackMode!=PlaybackMode::Not);
+        if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer)) bend->testing(m_editorLayer->m_playbackMode!=PlaybackMode::Not);
     }
     void showUI(bool visible) {
         auto t=picker::studio::Transport::from(m_editorLayer);
@@ -812,23 +819,33 @@ class $modify(PickerEditorHook,EditorUI) {
         if (t && !ChildPopup::isOpen() && !PickerPanel::isOpen() && !m_fields->pointer) {
             auto p=touch->getLocation();
             auto r=picker::studio::Recorder::from(m_editorLayer);
-            if (r && (GetKeyState(VK_SHIFT)&0x8000) && t->canvas(p) && r->beginCurve(p)) {
-                m_fields->pointer=touch;m_fields->curve=true;return true;
+            bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0;
+            if (t->canvas(p)) {
+                if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer);bend && bend->beginDrag(p,shift)) {
+                    m_fields->pointer=touch;m_fields->mode=2;return true;
+                }
+                if (r && shift && r->beginCurve(p)) {
+                    m_fields->pointer=touch;m_fields->mode=1;return true;
+                }
             }
-            if (t->beginDrag(p)) {m_fields->pointer=touch;m_fields->curve=false;return true;}
+            if (t->beginDrag(p)) {m_fields->pointer=touch;m_fields->mode=0;return true;}
         }
         return EditorUI::ccTouchBegan(touch,event);
     }
     void ccTouchMoved(CCTouch* touch,CCEvent* event) {
         if (m_fields->pointer!=touch) {EditorUI::ccTouchMoved(touch,event);return;}
-        if (m_fields->curve) {
+        if (m_fields->mode==2) {
+            if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer)) bend->drag(touch->getLocation());
+        } else if (m_fields->mode==1) {
             if (auto r=picker::studio::Recorder::from(m_editorLayer)) r->dragCurve(touch->getLocation());
         } else if (auto t=picker::studio::Transport::from(m_editorLayer)) t->moveDrag(touch->getLocation());
     }
     bool endDrag(CCTouch* touch) {
         if (m_fields->pointer!=touch) return false;
         m_fields->pointer=nullptr;
-        if (m_fields->curve) {
+        if (m_fields->mode==2) {
+            if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer)) bend->endDrag();
+        } else if (m_fields->mode==1) {
             if (auto r=picker::studio::Recorder::from(m_editorLayer)) r->endCurve();
         } else if (auto t=picker::studio::Transport::from(m_editorLayer)) t->endDrag();
         return true;
@@ -846,6 +863,60 @@ class $modify(PickerEditorHook,EditorUI) {
     void redoLastAction(CCObject* sender) {
         EditorUI::redoLastAction(sender);
         picker::props::Overlay::changed(m_editorLayer);
+    }
+};
+
+class $modify(EditorToolsTriggerPopup,SetupTriggerPopup) {
+    void launchProbe(CCObject*) {
+        auto target=m_gameObject;
+        if (m_gameObjects && m_gameObjects->count()>1) {
+            Notification::create("Selecciona un solo trigger para probarlo.",NotificationIcon::Info)->show();
+            return;
+        }
+        if (!target && m_gameObjects && m_gameObjects->count()==1)
+            target=typeinfo_cast<EffectGameObject*>(m_gameObjects->objectAtIndex(0));
+        auto editor=LevelEditorLayer::get();
+        if (!editor || !target || !target->isTrigger() || target->m_objectID==31 || target->m_objectID==3032 ||
+            typeinfo_cast<CheckpointGameObject*>(target) || typeinfo_cast<EndTriggerGameObject*>(target)) {
+            Notification::create("Este trigger necesita el contexto del nivel. Usa la vista previa naranja.",NotificationIcon::Info,4.f)->show();
+            return;
+        }
+        WeakRef<LevelEditorLayer> scene(editor);
+        WeakRef<EffectGameObject> trigger(target);
+        onClose(nullptr);
+        Loader::get()->queueInMainThread([scene,trigger] {
+            auto level=scene.lock();auto object=trigger.lock();
+            auto t=picker::studio::Transport::from(level.data());
+            if (!t || !object.data() || !t->probe(object.data())) {
+                Notification::create("No se pudo iniciar la prueba de ese trigger.",NotificationIcon::Warning)->show();
+                return;
+            }
+            Notification::create("Prueba de un solo trigger. Los otros no se activaran.",NotificationIcon::Info,3.f)->show();
+        });
+    }
+    void show() {
+        SetupTriggerPopup::show();
+        if (!m_buttonMenu || !LevelEditorLayer::get() || (!m_gameObject && (!m_gameObjects || !m_gameObjects->count())) ||
+            m_buttonMenu->getChildByID("akiomae.color-picker/trigger-test")) return;
+        auto skin=ButtonSprite::create("Probar trigger","goldFont.fnt","GJ_button_04.png",.48f);
+        if (!skin) return;
+        auto it=CCMenuItemSpriteExtra::create(skin,this,menu_selector(EditorToolsTriggerPopup::launchProbe));
+        it->setID("akiomae.color-picker/trigger-test");
+        auto size=CCDirector::sharedDirector()->getWinSize();
+        auto width=std::max(64.f,skin->getContentSize().width+12.f);
+        auto x=std::clamp(size.width*.5f+std::max(0.f,m_width*.5f-width*.5f),width*.5f,size.width-width*.5f);
+        auto y=std::clamp(size.height*.5f+m_height*.5f+13.f,16.f,size.height-14.f);
+        it->setPosition(m_buttonMenu->convertToNodeSpace({x,y}));
+        it->setZOrder(100);
+        m_buttonMenu->addChild(it);
+    }
+};
+
+class $modify(EditorToolsMenuPulse,MenuLayer) {
+    bool init() {
+        if (!MenuLayer::init()) return false;
+        picker::audio::MenuTitlePulse::install(this);
+        return true;
     }
 };
 
@@ -881,6 +952,14 @@ class $modify(EditorToolsCamera,GJBaseGameLayer) {
         if (auto t=editorTransport();t && t->previewing()) t->stepActor();
         GJBaseGameLayer::processCommands(dt,half,last);
     }
+    void checkSpawnObjects() {
+        if (auto t=editorTransport();t && t->isolated()) return;
+        GJBaseGameLayer::checkSpawnObjects();
+    }
+    void processActivatedAudioTriggers(float levelTime) {
+        if (auto t=editorTransport();t && t->isolated() && !t->probeHasStarted()) return;
+        GJBaseGameLayer::processActivatedAudioTriggers(levelTime);
+    }
     void updateCamera(float dt) {
         auto transport=editorTransport();
         if (transport && transport->locked()) transport->forgetOffsets();
@@ -906,6 +985,7 @@ class $modify(EditorToolsCamera,GJBaseGameLayer) {
     int checkCollisions(PlayerObject* player,float dt,bool ignoreDamage) {
         if (auto transport=editorTransport();transport && transport->previewPlayer(player)) {
             transport->constrainPreview(player);
+            if (transport->isolated()) return 0;
             auto result=GJBaseGameLayer::checkCollisions(player,dt,true);
             transport->constrainPreview(player);
             return result;
@@ -937,16 +1017,20 @@ using TraceRemapKeys=gd::vector<int>;
 using TraceRemapKeys=std::vector<int>;
 #endif
 namespace {
-void traceEditorTrigger(GJBaseGameLayer* game,EffectGameObject* object) {
+bool traceEditorTrigger(GJBaseGameLayer* game,EffectGameObject* object) {
     auto editor=LevelEditorLayer::get();
     if (editor && static_cast<GJBaseGameLayer*>(editor)==game)
-        if (auto t=picker::studio::Transport::from(editor)) t->remember(object);
+        if (auto t=picker::studio::Transport::from(editor)) {
+            if (!t->permitTrigger(object)) return false;
+            t->remember(object);
+        }
+    return true;
 }
 }
 #define ED_TRACE_TRIGGER(Name,Base) \
     class $modify(Name,Base) { \
         void triggerObject(GJBaseGameLayer* game,int uniqueID,TraceRemapKeys const* keys) { \
-            traceEditorTrigger(game,this); \
+            if (!traceEditorTrigger(game,this)) return; \
             Base::triggerObject(game,uniqueID,keys); \
         } \
     };
@@ -1008,6 +1092,7 @@ class $modify(EditorToolsLayer,LevelEditorLayer) {
         LevelEditorLayer::onStopPlaytest();
         if (t) t->afterStop();
         if (auto r=picker::studio::Recorder::from(this)) r->setTesting(false);
+        if (auto bend=picker::studio::ObjectCurveDraft::from(this)) bend->testing(false);
     }
 };
 
@@ -1025,6 +1110,7 @@ class $modify(EditorToolsLocalPlay,PlayLayer) {
 };
 
 $on_mod(Loaded) {
+    listenForSettingChanges<bool>("title-pulse",[](bool active) {picker::audio::MenuTitlePulse::updateOption(active);});
     listenForKeybindSettingPresses("open-picker",[](Keybind const&,bool down,bool repeat,double) {
         if (!down || repeat) return false;
         return tools_ui::Hub::toggle();

@@ -3,7 +3,7 @@
   "gd": { "win": "2.2091" },
   "id": "akiomae.color-picker",
   "name": "Editor Tools",
-  "version": "v2.2.0",
+  "version": "v2.3.0",
   "developer": "Akiomae",
   "description": "A creative workspace with pixel eyedroppers, geometry optimization, keyframe curves, physics, patterns, and a synchronized editor preview.",
   "links": {
@@ -25,6 +25,12 @@
     },
     "capture-pose": { "name": "Capture editor pose", "type": "keybind", "default": "F6" },
     "picker-loupe": { "name": "Eyedropper magnifier", "type": "bool", "default": true },
+    "title-pulse": {
+      "name": "Pulsometro del titulo",
+      "description": "Hace palpitar el titulo de Geometry Dash al ritmo del audio del juego en el menu principal.",
+      "type": "bool",
+      "default": false
+    },
     "quick-colors": { "name": "Pin Color Picker", "type": "bool", "default": true },
     "quick-optimize": { "name": "Pin optimizer", "type": "bool", "default": true },
     "quick-keyframes": { "name": "Pin keyframes", "type": "bool", "default": true },
@@ -33,6 +39,7 @@
     "quick-patterns": { "name": "Pin pattern generator", "type": "bool", "default": false },
     "quick-rhythm": { "name": "Pin beat markers", "type": "bool", "default": false },
     "quick-inspector": { "name": "Pin trigger inspector", "type": "bool", "default": false },
-    "quick-templates": { "name": "Pin animation templates", "type": "bool", "default": false }
+    "quick-templates": { "name": "Pin animation templates", "type": "bool", "default": false },
+    "quick-bend": { "name": "Pin object curves", "type": "bool", "default": false }
   }
 }

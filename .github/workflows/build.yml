@@ -25,7 +25,7 @@ jobs:
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/studio.test.cpp src/vendor/paim/StructureOptimizerCore.cpp -o "$RUNNER_TEMP/studio" && "$RUNNER_TEMP/studio"
       - name: Verify keyframes and collision simulation
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/timeline.test.cpp -o "$RUNNER_TEMP/timeline" && "$RUNNER_TEMP/timeline"
-      - name: Verify curves, rotational continuity, radial patterns and audio-clock recovery
+      - name: Verify curved layouts, radial patterns, audio time and title pulse
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/motion.test.cpp -o "$RUNNER_TEMP/motion" && "$RUNNER_TEMP/motion"
   windows:
     name: Windows x64 · 2.2091 / Geode 6

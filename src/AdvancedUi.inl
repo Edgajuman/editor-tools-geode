@@ -108,6 +108,7 @@ class PatternPanel final : public WorkspacePopup {
     bool init(Transport* t,Recorder* r) {
         transport=t;recorder=r;options=prefs();
         if (!surface(560,320,"Generador de patrones","CIRCULAR, ESPIRAL Y REPETICION SOBRE UNA CURVA",hues[5])) return false;
+        help(GuidePage::Patterns,Tool::Patterns);
         circular=chip("Circular / espiral",147,250,266,23,menu_selector(PatternPanel::mode));circular.item->setTag(0);
         path=chip("Repetir sobre una curva",413,250,260,23,menu_selector(PatternPanel::mode));path.item->setTag(1);
         skin::round(m_background,12,49,260,182,8,skin::panel,skin::border,.4f);
@@ -176,6 +177,7 @@ class RhythmPanel final : public WorkspacePopup {
     }
     bool init(Transport* transport) {
         if (!surface(460,248,"Marcadores de ritmo","TEMPO MANUAL   /   GUIAS EN EL LIENZO",hues[6])) return false;
+        help(GuidePage::Studio,Tool::Rhythm);
         auto mod=Mod::get();
         on=mod->getSavedValue<bool>("rhythm-visible",false);
         quantize=mod->getSavedValue<bool>("rhythm-snap",false);
@@ -251,9 +253,20 @@ class InspectorPanel final : public WorkspacePopup {
     void prev(CCObject*) {if (page) --page;refresh();}
     void next(CCObject*) {if ((page+1)*rows.size()<hits.size()) ++page;refresh();}
     void clear(CCObject*) {transport->clearTrace();page=0;refresh();}
+    void testSelected(CCObject*) {
+        auto level=transport->layer();
+        auto chosen=level && level->m_editorUI?level->m_editorUI->getSelectedObjects():nullptr;
+        auto trigger=chosen && chosen->count()==1?typeinfo_cast<EffectGameObject*>(chosen->objectAtIndex(0)):nullptr;
+        if (transport->testing()) {bounded(status,"Deten el playtest antes de probar un trigger aislado.",490);return;}
+        if (!trigger || !trigger->isTrigger()) {bounded(status,"Selecciona un solo trigger en el editor y vuelve al inspector.",490);return;}
+        auto player=transport;
+        if (!player->probe(trigger)) {bounded(status,"Este trigger necesita la prueba del nivel completo.",490);return;}
+        onClose(nullptr);
+    }
     bool init(Transport* t) {
         transport=t;
         if (!surface(529,318,"Inspector de triggers","ACTIVACIONES REALES   /   ULTIMOS 512 EVENTOS",hues[7])) return false;
+        help(GuidePage::Test,Tool::Inspector);
         label("Filtrar por nombre, ID o grupo",24,245,9.f,skin::dim,true);
         filter=input(365,246,232,"",false);
         filter->setFilter("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 #_-");
@@ -262,7 +275,8 @@ class InspectorPanel final : public WorkspacePopup {
             rows[i].item->setTag(static_cast<int>(i));
         }
         chip("<",49,55,55,19,menu_selector(InspectorPanel::prev));
-        chip("Limpiar registro",264,55,171,19,menu_selector(InspectorPanel::clear));
+        chip("Limpiar",144,55,102,19,menu_selector(InspectorPanel::clear));
+        primary(chip("Probar seleccion",324,55,217,19,menu_selector(InspectorPanel::testSelected)),hues[7]);
         chip(">",482,55,55,19,menu_selector(InspectorPanel::next));
         status=label("",24,24,8.5f,skin::dim,true);
         refresh();
@@ -337,6 +351,7 @@ class TemplatePanel final : public WorkspacePopup {
     bool init(Recorder* r) {
         recorder=r;library=Takes::load();
         if (!surface(530,309,"Plantillas reutilizables","BIBLIOTECA LOCAL DE ANIMACIONES   /   SIN IDS DE GRUPO",hues[8])) return false;
+        help(GuidePage::Studio,Tool::Templates);
         field=input(164,235,322,"",false);
         field->setPlaceholder("Nombre de la plantilla");
         primary(chip("Guardar toma actual",419,235,177,22,menu_selector(TemplatePanel::save)),hues[8]);

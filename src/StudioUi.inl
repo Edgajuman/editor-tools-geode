@@ -2,20 +2,25 @@ namespace tools_ui {
 using namespace picker::studio;
 using picker::props::Kind;
 
-enum class Tool : int { Picker, Optimize, Animation, Physics, Objects, Patterns, Rhythm, Inspector, Templates };
-constexpr std::array<char const*,9> names {"Color Picker","Optimizador","Keyframes","Fisicas","Objetos locales",
-    "Generador de patrones","Marcadores de ritmo","Inspector de triggers","Plantillas"};
-constexpr std::array<char const*,9> icons {"RGB","OPT","KEY","PHY","ART","PAT","BPM","LOG","TPL"};
-constexpr std::array<char const*,9> quick {"quick-colors","quick-optimize","quick-keyframes","quick-physics","quick-objects",
-    "quick-patterns","quick-rhythm","quick-inspector","quick-templates"};
-constexpr std::array<unsigned,9> hues {skin::lavender,0xaabffa,skin::mint,0xf8bd90,0xf2acd6,
-    0xd2b4ff,0x7bead0,0xf9bd87,0xaec2ff};
+enum class Tool : int { Picker, Optimize, Animation, Physics, Objects, Patterns, Rhythm, Inspector, Templates, ObjectBend };
+enum class GuidePage : int { Start, Test, Bend, Animation, Patterns, Studio };
+constexpr std::array<char const*,10> names {"Color Picker","Optimizador","Keyframes","Fisicas","Objetos locales",
+    "Generador de patrones","Marcadores de ritmo","Inspector de triggers","Plantillas","Curvar objetos"};
+constexpr std::array<char const*,10> icons {"RGB","OPT","KEY","PHY","ART","PAT","BPM","LOG","TPL","CRV"};
+constexpr std::array<char const*,10> quick {"quick-colors","quick-optimize","quick-keyframes","quick-physics","quick-objects",
+    "quick-patterns","quick-rhythm","quick-inspector","quick-templates","quick-bend"};
+constexpr std::array<unsigned,10> hues {skin::lavender,0xaabffa,skin::mint,0xf8bd90,0xf2acd6,
+    0xd2b4ff,0x7bead0,0xf9bd87,0xaec2ff,0x7fe9c8};
 void open(Tool tool);
+void openGuide(GuidePage page,std::optional<Tool> back={});
+bool toggleHub();
 
 class WorkspacePopup : public ChildPopup {
 protected:
+    float popupWidth=0,popupHeight=0;
     bool surface(float w,float h,char const* title,char const* sub,unsigned accent) {
         if (!prepare(w,h)) return false;
+        popupWidth=w;popupHeight=h;
         skin::round(m_background,12,h-55,w-24,43,9,skin::panel,skin::border,.4f);
         skin::round(m_background,12,10,w-24,30,8,skin::panel,skin::border,.4f);
         label(title,24,h-29,17.f,skin::bright,true);
@@ -40,7 +45,21 @@ protected:
         return r.ec==std::errc{} && r.ptr==text.data()+text.size() && std::isfinite(n)?std::clamp(n,min,max):value;
     }
     static void primary(Chip const& item,unsigned accent=skin::lavender) { paint(item,accent,skin::surface); }
+    void helpTap(CCObject* sender) {
+        auto data=static_cast<CCNode*>(sender)->getTag();
+        auto page=static_cast<GuidePage>(data/16);
+        auto origin=data%16-1;
+        onClose(nullptr);
+        openGuide(page,origin>=0?std::optional(static_cast<Tool>(origin)):std::nullopt);
+    }
+    void help(GuidePage page,std::optional<Tool> origin={}) {
+        auto guide=chip("?",popupWidth-59.f,popupHeight-33.f,21,22,menu_selector(WorkspacePopup::helpTap));
+        paint(guide,0x33264a,skin::lavender,true);
+        guide.item->setTag(static_cast<int>(page)*16+(origin?static_cast<int>(*origin)+1:0));
+    }
 };
+
+#include "GuideUi.inl"
 
 class AnimationPanel final : public WorkspacePopup {
     static constexpr float W=520,H=333;
@@ -112,6 +131,7 @@ class AnimationPanel final : public WorkspacePopup {
     void toggleLoop(CCObject*) {recorder->loop=!recorder->loop;recorder->refreshPath();refresh();}
     void toggleEasing(CCObject*) {recorder->easing=recorder->easing?0:1;recorder->refreshPath();refresh();}
     void toggleGhost(CCObject*) {recorder->toggleOnions();refresh();}
+    void bendSelection(CCObject*) {onClose(nullptr);tools_ui::open(Tool::ObjectBend);}
     void editCurves(CCObject*) {
         if (recorder->physical || recorder->frames.size()<2) {recorder->status="Graba al menos dos poses para editar el tramo.";refresh();return;}
         recorder->curveEditing=!recorder->curveEditing;
@@ -149,6 +169,8 @@ class AnimationPanel final : public WorkspacePopup {
     bool init(Recorder* state) {
         recorder=state;
         if (!surface(W,H,"Keyframe Studio","GRABA POSICION, ROTACION Y ESCALA   /   EXPORTACION NATIVA",skin::mint)) return false;
+        help(GuidePage::Animation,Tool::Animation);
+        chip("Curvar objetos",W-132,H-33,105,21,menu_selector(AnimationPanel::bendSelection));
         skin::round(m_background,12,239,496,33,8,skin::panel,skin::border,.4f);
         curvesButton=chip("",71,255,100,22,menu_selector(AnimationPanel::editCurves));
         chip("Enderezar",164,255,76,21,menu_selector(AnimationPanel::resetCurve));
@@ -465,7 +487,8 @@ class Hub final : public WorkspacePopup {
             "Crea anillos, espirales u objetos sobre una curva.",
             "Coloca pulsos y ajusta capturas a tu tempo.",
             "Consulta que eventos se dispararon en la vista previa.",
-            "Guarda una animacion y vuelvela a aplicar a otra seleccion."};
+            "Guarda una animacion y vuelvela a aplicar a otra seleccion.",
+            "Deforma una fila de bloques o pinchos con tiradores."};
         paint(basics,section==0?0x493268:skin::button,skin::bright,section==0);
         paint(more,section==1?0x493268:skin::button,skin::bright,section==1);
         for (std::size_t i=0;i<rows.size();++i) {
@@ -499,6 +522,7 @@ class Hub final : public WorkspacePopup {
     }
     bool init() override {
         if (!surface(500,327,"Editor Tools","ESTUDIO CREATIVO   /   ATAJOS CONFIGURABLES",skin::lavender)) return false;
+        help(GuidePage::Start);
         basics=chip("Edicion y animacion",131,254,230,23,menu_selector(Hub::tab));basics.item->setTag(0);
         more=chip("Patrones y utilidades",369,254,230,23,menu_selector(Hub::tab));more.item->setTag(1);
         for (std::size_t i=0;i<rows.size();++i) {
@@ -540,6 +564,8 @@ void open(Tool tool) {
         case Tool::Rhythm: RhythmPanel::open();break;
         case Tool::Inspector: InspectorPanel::open();break;
         case Tool::Templates: TemplatePanel::open();break;
+        case Tool::ObjectBend: ObjectCurvePanel::open();break;
     }
 }
+bool toggleHub() {return Hub::toggle();}
 }

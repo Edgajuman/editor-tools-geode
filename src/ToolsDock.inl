@@ -37,6 +37,8 @@ class EditorToolsDock final : public CCNode {
             case 6: line(6,9,6,13);line(10,7,10,17);line(14,9,14,15);line(18,11,18,13);break;
             case 7: line(6,7,13,7);line(6,11,11,11);line(6,15,11,15);d->drawDot({16,14},2.8f,ink);line(16.8f,12,19,9);break;
             case 8: square(7,8,10,10);line(7,14,17,14);line(7,10,17,10);break;
+            case 9: line(6,8,10,15);line(10,15,14,16);line(14,16,19,9);
+                d->drawDot({6,8},1.5f,ink);d->drawDot({19,9},1.5f,ink);break;
             case Lock: case Unlock:
                 square(7.5f,6.5f,9,7);line(9.5f,13.5f,9.5f,17);line(9.5f,17,14.5f,17);
                 if (icon==Lock) line(14.5f,17,14.5f,13.5f);
@@ -161,7 +163,7 @@ class EditorToolsDock final : public CCNode {
         std::optional<CCPoint> previewPlay,previewStop;
         auto playAnchor=shown(m_ui->m_playbackBtn)?m_ui->m_playbackBtn:
             shown(m_ui->m_playtestStopBtn)?m_ui->m_playtestStopBtn:m_ui->m_playtestBtn;
-        if ((!test || preview) && shown(playAnchor)) {
+        if ((!test || (preview && !transport->isolated())) && shown(playAnchor)) {
             auto p=center(playAnchor);
             previewPlay=findSlot({p.x+32,p.y},0,59,57);
             if (previewPlay && preview) {

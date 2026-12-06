@@ -51,6 +51,7 @@ In **Physics Studio**, set gravity, launch velocity, bounce, friction, and durat
 - **Marcadores de ritmo:** enter the BPM, first beat time and subdivisions. Show beat guides at the song positions in a classic level, and optionally quantize new pose timings. The BPM is entered manually.
 - **Plantillas:** save curves, timing, turns and transforms as a named local template. Select matching objects in another level and load it as a new animation draft, without reusing group IDs.
 - **Inspector de triggers:** open the log next to the amber controls or from the tools panel. Filter recent activations by name, ID or group. Select an event to center the editor on it.
+- **Curvar objetos:** select a row of blocks, spikes or decorations, click **Tomar selección**, and drag the green handles. Return to the panel to apply. Use **Orientar con la curva** to turn pieces along the curve, or leave it off to keep their angles. The tool moves the originals; Ctrl+Z undoes the operation.
 
 ## Local objects and editor playback
 
@@ -58,5 +59,7 @@ In **Physics Studio**, set gravity, launch velocity, bounce, friction, and durat
 - During a playtest, click the lock beside the playtest controls for a camera that doesn't follow the player. Drag the canvas with the left mouse button or use the editor's original position slider. Zoom with the wheel, **Ctrl +/−**, or the on-screen **+/−** controls.
 - The amber preview button runs the level with the editor open. It uses the native song time-to-position mapping in classic levels, skips hazards, gravity/vehicle portals and orbs, and supports pause and stop. Use its separate time slider to seek; the preview rebuilds trigger state before resuming. Platformer levels do not have a fixed song route and do not support time seeking. Events that require input or skipped gameplay interactions will not fire.
 - While previewing the song in the editor, click the pause button near the music control. Resume there without starting the song over.
+- To see only one trigger, open its settings and click **Probar trigger**. The isolated test does not activate other triggers. Pause, resume, or stop using the purple bar; stopping restores the editor scene. Use the full preview for dependencies, checkpoints, or end-of-level triggers.
+- Press **?** in Editor Tools for short guides. To make the title react to game audio, enable **Pulsometro del titulo** in the mod settings. It is off by default and reads only Geometry Dash's audio level, not microphone input or audio from other applications.
 
 The eyedropper samples the displayed pixel, including its blending and effects. The applied channel is the exact recorded RGB; a sprite's texture, blending, transparency and level effects can make its final appearance differ. The Windows picker can't sample content hidden behind other windows or protected by Windows. There is no background recording, screenshot storage, network access, or telemetry.

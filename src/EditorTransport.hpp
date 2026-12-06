@@ -3,6 +3,9 @@
 #include "EditorRecorder.hpp"
 #include "PreviewClock.hpp"
 #include <Geode/binding/DrawGridLayer.hpp>
+#include <Geode/binding/CameraTriggerGameObject.hpp>
+#include <Geode/binding/CheckpointGameObject.hpp>
+#include <Geode/binding/EndTriggerGameObject.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/LevelSettingsObject.hpp>
 #include <Geode/binding/StartPosObject.hpp>
@@ -41,6 +44,17 @@ private:
     std::optional<PreviewState> m_previewState;
     CCDrawNode* m_previewLine=nullptr;
     bool m_preview=false;
+    struct Probe {
+        WeakRef<EffectGameObject> target;
+        CCPoint position;
+        double duration,started=-1.;
+        int objectID;
+        bool camera,dispatch=false,loop=false,failed=false;
+    };
+    std::optional<Probe> m_probe;
+    CCNode* m_probeHud=nullptr;
+    CCLabelBMFont *m_probeTime=nullptr,*m_probePause=nullptr;
+    bool m_probeWasPlaying=false;
     std::optional<float> m_previewY;
     float m_previewEnd=0.f,m_previewTail=0.f;
     double m_clockStart=0.,m_songStart=0.,m_duration=0.;
@@ -172,6 +186,58 @@ private:
         editor->m_gameState.m_rotateChannel=channel;
         return std::isfinite(t)?std::clamp(t,0.f,86400.f):0.f;
     }
+    static CCMenuItemSpriteExtra* probeButton(CCNode* owner,char const* title,float width,SEL_MenuHandler action,
+        CCLabelBMFont** label=nullptr) {
+        auto body=CCNode::create();
+        body->setContentSize({width,19.f});
+        auto bg=CCDrawNode::create();
+        CCPoint edge[]={{0,3},{3,0},{width-3,0},{width,3},{width,16},{width-3,19},{3,19},{0,16}};
+        bg->drawPolygon(edge,8,ccc4f(.18f,.12f,.27f,1),.55f,ccc4f(.69f,.53f,.92f,1));
+        body->addChild(bg);
+        auto text=CCLabelBMFont::create(title,"bigFont.fnt");
+        text->setScale(.29f);text->setPosition({width*.5f,9.5f});body->addChild(text);
+        if (label) *label=text;
+        return CCMenuItemSpriteExtra::create(body,owner,action);
+    }
+    void probePause(CCObject*) {if (isolated()) togglePreview();}
+    void probeStop(CCObject*) {if (isolated()) stopPreview();}
+    void showProbe() {
+        auto bar=CCNode::create();
+        auto bg=CCDrawNode::create();
+        CCPoint edge[]={{-119,-16},{119,-16},{123,-12},{123,12},{119,16},{-119,16},{-123,12},{-123,-12}};
+        bg->drawPolygon(edge,8,ccc4f(.075f,.06f,.12f,.96f),.7f,ccc4f(.62f,.48f,.85f,1));
+        bar->addChild(bg);
+        auto menu=CCMenu::create();menu->setPosition({0,0});bar->addChild(menu,2);
+        auto pause=probeButton(this,"Pausa",67,menu_selector(Transport::probePause),&m_probePause);
+        auto stop=probeButton(this,"Detener",66,menu_selector(Transport::probeStop));
+        menu->addChild(pause);menu->addChild(stop);
+        pause->setPosition({13,0});stop->setPosition({83,0});
+        auto tag=CCLabelBMFont::create(fmt::format("TRIGGER #{}",m_probe->objectID).c_str(),"bigFont.fnt");
+        tag->setScale(.29f);tag->setColor(ccc3(255,191,120));tag->setPosition({-70,5});
+        bar->addChild(tag);
+        m_probeTime=CCLabelBMFont::create("PREPARANDO","bigFont.fnt");
+        m_probeTime->setScale(.22f);m_probeTime->setPosition({-70,-6});bar->addChild(m_probeTime);
+        bar->setID("akiomae.color-picker/isolated-trigger");
+        addChild(bar,4);
+        m_probeHud=bar;m_lastTenth=-1;m_probeWasPlaying=true;
+        placeProbeHud();
+    }
+    void placeProbeHud() {
+        auto view=CCDirector::sharedDirector()->getWinSize();
+        m_probeHud->setPosition({view.width*.5f,view.height-58.f});
+    }
+    void dispatchProbe() {
+        auto editor=layer();
+        if (!m_probe || !editor || m_probe->started>=0. || m_probe->failed || !editor->m_started || editor->m_resumeTimer>0) return;
+        auto target=m_probe->target.lock();
+        if (!target.data() || !editor->m_objects || !editor->m_objects->containsObject(target.data())) {
+            m_probe->failed=true;return;
+        }
+        m_probe->started=elapsed();
+        m_probe->dispatch=true;
+        target->triggerObject(editor,0,nullptr);
+        if (m_probe) m_probe->dispatch=false;
+    }
     void finishSeek() {
         auto editor=layer();
         auto time=elapsed();
@@ -241,6 +307,56 @@ public:
     bool testing() const {return layer() && layer()->m_playbackMode!=PlaybackMode::Not;}
     bool musicPaused() const {return m_musicPaused;}
     bool previewing() const {return m_preview;}
+    bool isolated() const {return m_probe.has_value();}
+    bool probeHasStarted() const {return m_probe && m_probe->started>=0.;}
+    bool permitTrigger(EffectGameObject* object) const {
+        if (!m_probe) return true;
+        return m_probe->dispatch && m_probe->target.lock().data()==object;
+    }
+    bool probe(EffectGameObject* object) {
+        auto editor=layer();
+        if (!editor || testing() || !editor->m_objects || !object || !object->isTrigger() ||
+            !editor->m_objects->containsObject(object)) return false;
+        if (object->m_objectID==31 || object->m_objectID==3032 ||
+            typeinfo_cast<CheckpointGameObject*>(object) || typeinfo_cast<EndTriggerGameObject*>(object)) return false;
+        auto durationOf=[](double time) {return std::isfinite(time)?std::clamp(time,0.,600.):0.;};
+        auto duration=durationOf(object->m_duration);
+        bool loop=false;
+        if (object->m_objectID==1006) duration=std::max(duration,durationOf(object->m_fadeInDuration)+
+            durationOf(object->m_holdDuration)+durationOf(object->m_fadeOutDuration));
+        if (object->m_objectID==3033) {
+            double keys=0.;
+            for (unsigned i=0;i<editor->m_objects->count();++i) {
+                if (auto key=typeinfo_cast<KeyframeGameObject*>(editor->m_objects->objectAtIndex(i));
+                    key && key->m_keyframeGroup==object->m_animationID) {
+                    keys+=durationOf(key->m_spawnDelay);loop=loop || key->m_closeLoop;
+                }
+            }
+            duration=std::max(duration,keys);
+        }
+        m_probe=Probe{WeakRef<EffectGameObject>(object),object->getPosition(),
+            std::clamp(duration+.7,2.1,600.),-1.,object->m_objectID,
+            typeinfo_cast<CameraTriggerGameObject*>(object)!=nullptr,false,loop,false};
+        if (!togglePreview() || !m_probe) {m_probe.reset();return false;}
+        if (m_probe->camera) unlock();
+        else if (object->m_targetGroupID>0) {
+            CCPoint target{};
+            unsigned count=0;
+            for (unsigned i=0;i<editor->m_objects->count();++i) {
+                auto candidate=static_cast<GameObject*>(editor->m_objects->objectAtIndex(i));
+                if (!candidate || candidate->isTrigger() || !member(candidate,object->m_targetGroupID)) continue;
+                auto pos=candidate->getPosition();target.x+=pos.x;target.y+=pos.y;++count;
+            }
+            if (count) {
+                target.x/=float(count);target.y/=float(count);
+                auto p=editor->m_objectLayer->convertToWorldSpace(target);
+                auto view=CCDirector::sharedDirector()->getWinSize();
+                if (p.x<35 || p.y<38 || p.x>view.width-35 || p.y>view.height-38) inspectAt(target);
+            }
+        }
+        showProbe();
+        return true;
+    }
     bool seeking() const {return m_seek.has_value();}
     bool canvas(CCPoint p) const {
         auto size=CCDirector::sharedDirector()->getWinSize();
@@ -345,13 +461,15 @@ public:
     }
     void constrainPreview(PlayerObject* player) {
         if (!previewPlayer(player)) return;
-        if (m_previewY) player->setPositionY(*m_previewY);
+        if (m_probe) player->setPosition(m_probe->position);
+        else if (m_previewY) player->setPositionY(*m_previewY);
         player->m_yVelocity=0;
         player->m_isOutOfBounds=false;
         hidePreviewPlayers();
     }
     void stepActor() {
         auto editor=layer();
+        if (m_probe && editor && editor->m_player1) {constrainPreview(editor->m_player1);return;}
         if (!m_preview || !m_previewY || !editor || editor->m_isPlatformer || !editor->m_player1) return;
         auto point=coordinate(m_songStart+elapsed());
         if (std::isfinite(point.x) && std::abs(point.x)<2000000.f && std::isfinite(point.y))
@@ -360,6 +478,11 @@ public:
     template<class Update>
     void advance(float dt,Update update) {
         auto editor=layer();
+        if (m_probe) {
+            update(dt);
+            if (editor && editor->m_playbackMode==PlaybackMode::Playing) dispatchProbe();
+            return;
+        }
         if (!m_preview || !editor || editor->m_playbackMode!=PlaybackMode::Playing || editor->m_isPlatformer) {update(dt);return;}
         if (m_seek) {
             if (m_seekDone) return;
@@ -433,15 +556,16 @@ public:
         m_clockStart=editor->m_gameState.m_levelTime;
         m_songStart=timeAt(editor->m_player1->getPosition());
         m_duration=std::clamp(timeAt({m_previewEnd,0.f})-m_songStart,0.,3600.);
-        if (editor->m_isPlatformer) editor->m_player1->pushButton(PlayerButton::Right);
+        if (editor->m_isPlatformer && !m_probe) editor->m_player1->pushButton(PlayerButton::Right);
         if (editor->m_background && m_previewState->background) applyView(editor->m_background,*m_previewState->background);
-        m_previewLine=CCDrawNode::create();
+        m_previewLine=m_probe?nullptr:CCDrawNode::create();
         if (m_previewLine) {m_previewLine->setID("akiomae.color-picker/preview-playhead");addChild(m_previewLine);}
-        m_locked=true;showSlider();bindWheel();paintCamera();hidePreviewPlayers();createSeekBar();
+        m_locked=true;showSlider();bindWheel();paintCamera();hidePreviewPlayers();
+        if (!m_probe) createSeekBar();
         return true;
     }
     void seekTo(double at) {
-        if (!m_preview || !layer() || layer()->m_isPlatformer || !std::isfinite(at) || m_duration<=0.) return;
+        if (!m_preview || m_probe || !layer() || layer()->m_isPlatformer || !std::isfinite(at) || m_duration<=0.) return;
         auto pause=m_seek?m_seekPaused:layer()->m_playbackMode==PlaybackMode::Paused;
         auto view=m_position;
         auto zoom=m_zoom;
@@ -459,6 +583,31 @@ public:
         auto editor=layer();
         if (!testing() || !editor || !editor->m_player1) {beforeStop();afterStop();return;}
         hidePreviewPlayers();
+        if (m_probe) {
+            if (m_probe->failed) {
+                stopPreview();
+                Notification::create("El trigger ya no existe.",NotificationIcon::Warning)->show();
+                return;
+            }
+            if (!m_probeHud) return;
+            placeProbeHud();
+            auto playing=editor->m_playbackMode==PlaybackMode::Playing;
+            if (std::exchange(m_probeWasPlaying,playing)!=playing) m_probePause->setString(playing?"Pausa":"Reanudar");
+            if (m_probe->started<0.) {
+                if (playing && (m_previewTail+=std::clamp(dt,0.f,.1f))>5.f) {
+                    stopPreview();
+                    Notification::create("El editor no pudo arrancar la prueba.",NotificationIcon::Warning)->show();
+                }
+                return;
+            }
+            auto time=std::max(0.,elapsed()-m_probe->started);
+            auto tenth=int(std::min(time,3600.)*10.);
+            if (std::exchange(m_lastTenth,tenth)!=tenth) {
+                m_probeTime->setString(fmt::format("{:.1f} s{}",time,m_probe->loop?" / BUCLE":"").c_str());
+            }
+            if (playing && !m_probe->loop && time>=m_probe->duration) stopPreview();
+            return;
+        }
         if (m_seekDone && m_seek) finishSeek();
         if (m_pending && !(GetAsyncKeyState(VK_LBUTTON)&0x8000)) {
             auto target=*m_pending;m_pending.reset();
@@ -497,6 +646,8 @@ public:
     void stopPreview() {if (m_preview && testing()) m_ui->onStopPlaytest(nullptr);}
     void beforeStop() {
         muteSeek(false);m_seek.reset();m_pending.reset();m_seekDone=false;
+        if (m_probeHud) m_probeHud->removeFromParent();
+        m_probeHud=nullptr;m_probePause=nullptr;m_probeTime=nullptr;
         if (m_preview) {
             auto editor=layer();
             if (editor && editor->m_player1 && editor->m_isPlatformer) editor->m_player1->releaseButton(PlayerButton::Right);
@@ -515,6 +666,7 @@ public:
         unlock();
     }
     void afterStop() {
+        m_probe.reset();
         if (!m_previewState) return;
         if (auto editor=layer();editor && editor->m_objectLayer) {
             auto node=editor->m_objectLayer;
@@ -670,6 +822,7 @@ public:
         m_hasOriginal=false;
         m_locked=false;
         m_preview=false;m_previewState.reset();m_previewLine=nullptr;
+        m_probe.reset();
         muteSeek(false);
         unbindWheel();
         resetMusic(true);
