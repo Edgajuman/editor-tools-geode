@@ -1,17 +1,25 @@
 #pragma once
 
 #include "EditorRecorder.hpp"
+#include "PreviewClock.hpp"
 #include <Geode/binding/DrawGridLayer.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/LevelSettingsObject.hpp>
 #include <Geode/binding/StartPosObject.hpp>
+#include <Geode/binding/Slider.hpp>
+#include <Geode/binding/SliderThumb.hpp>
 #include <Geode/fmod/fmod.hpp>
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
+#include <chrono>
+#include <deque>
 
 namespace picker::studio {
 class Transport final : public CCNode {
+public:
+    struct Trigger {double at;int id,unique,group;CCPoint point;};
+private:
     EditorUI* m_ui=nullptr;
     bool m_locked=false,m_musicPaused=false,m_dragging=false;
     HWND m_wheelWindow=nullptr;
@@ -27,13 +35,29 @@ class Transport final : public CCNode {
     bool m_hasOriginal=false;
     struct PreviewState {
         View view;
-        bool mode,shaders,particles,animations;
+        bool mode,shaders,particles,animations,hideGrid;
     };
     std::optional<PreviewState> m_previewState;
     CCDrawNode* m_previewLine=nullptr;
     bool m_preview=false;
     std::optional<float> m_previewY;
     float m_previewEnd=0.f,m_previewTail=0.f;
+    double m_clockStart=0.,m_songStart=0.,m_duration=0.;
+    PreviewClock m_clock;
+    FMOD::Sound* m_clockSound=nullptr;
+    std::deque<Trigger> m_trace;
+    std::optional<double> m_seek,m_pending;
+    bool m_seekPaused=false,m_seekDone=false,m_viewSlider=false,m_showViewSlider=false;
+    double m_lastSeekTime=0.;
+    unsigned m_stalled=0;
+    std::array<FMOD::ChannelGroup*,3> m_muted{};
+    Slider* m_seekBar=nullptr;
+    CCLabelBMFont* m_timeLabel=nullptr;
+    CCDrawNode* m_beats=nullptr;
+    bool m_leftDrag=false,m_pivotPicking=false;
+    std::optional<Vec> m_pivot;
+    float m_beatRefresh=0.f;
+    int m_lastTenth=-1;
     static constexpr UINT_PTR wheelId=0xA710C011;
 
     static LRESULT CALLBACK wheelInput(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR ref) {
@@ -67,6 +91,97 @@ class Transport final : public CCNode {
     bool sameSound() const {
         FMOD::Sound* playing=nullptr;
         return m_channel && m_sound && m_channel->getCurrentSound(&playing)==FMOD_OK && playing==m_sound;
+    }
+    static bool contains(CCNode* node,CCPoint world) {
+        auto p=node->convertToNodeSpace(world);
+        auto s=node->getContentSize();
+        return p.x>=0 && p.x<=s.width && p.y>=0 && p.y<=s.height;
+    }
+    bool covered(CCNode* node,CCPoint world,int depth) const {
+        if (!node->isVisible() || depth<=0) return false;
+        if (typeinfo_cast<CCMenuItem*>(node) || typeinfo_cast<Slider*>(node)) return contains(node,world);
+        auto children=node->getChildren();
+        for (unsigned i=0;children && i<children->count();++i)
+            if (covered(static_cast<CCNode*>(children->objectAtIndex(i)),world,depth-1)) return true;
+        return false;
+    }
+    CCPoint pointerPosition(CCPoint world) const {
+        auto parent=layer()->m_objectLayer->getParent();
+        return parent?parent->convertToNodeSpace(world):world;
+    }
+    void muteSeek(bool mute) {
+        if (!mute) {
+            for (auto& group:m_muted) if (auto value=std::exchange(group,nullptr)) value->setMute(false);
+            return;
+        }
+        if (auto audio=FMODAudioEngine::sharedEngine()) {
+            std::array groups{audio->m_backgroundMusicChannel,audio->m_globalChannel,audio->m_reverbChannel};
+            for (std::size_t i=0;i<groups.size();++i) if (auto group=groups[i]) {
+                bool prior=false;
+                if (group->getMute(&prior)==FMOD_OK && !prior && group->setMute(true)==FMOD_OK) m_muted[i]=group;
+            }
+        }
+    }
+    void chooseTime(CCObject* sender) {
+        if (!m_preview || m_seek || !m_seekBar) return;
+        auto thumb=static_cast<SliderThumb*>(sender);
+        m_pending=std::clamp<double>(thumb->getValue(),0.,1.)*m_duration;
+        m_lastTenth=-1;
+    }
+    void createSeekBar() {
+        if (layer()->m_isPlatformer || m_duration<.4) return;
+        m_seekBar=Slider::create(this,menu_selector(Transport::chooseTime),.58f);
+        m_timeLabel=CCLabelBMFont::create("PREVIEW  0:00.0","bigFont.fnt");
+        if (!m_seekBar || !m_timeLabel) {m_seekBar=nullptr;m_timeLabel=nullptr;return;}
+        m_seekBar->setID("akiomae.color-picker/preview-seek");
+        m_timeLabel->setScale(.23f);
+        m_timeLabel->setColor(ccc3(255,195,122));
+        addChild(m_seekBar,5);addChild(m_timeLabel,5);
+        m_lastTenth=-1;
+        positionSeekBar();
+    }
+    void positionSeekBar() {
+        if (!m_seekBar) return;
+        auto area=CCDirector::sharedDirector()->getWinSize();
+        float y=area.height-40.f;
+        if (auto slider=m_ui->m_positionSlider;slider && slider->getParent() && slider->isVisible()) {
+            auto p=convertToNodeSpace(slider->getParent()->convertToWorldSpace(slider->getPosition()));
+            if (p.y>area.height-85.f) y=std::min(y,p.y-20.f);
+        }
+        m_seekBar->setPosition({area.width*.5f,y});
+        m_timeLabel->setPosition({area.width*.5f,y-11.f});
+    }
+    void showSlider() {
+        auto slider=m_ui->m_positionSlider;
+        if (!slider) return;
+        if (!m_viewSlider) {m_showViewSlider=slider->isVisible();m_viewSlider=true;}
+        slider->setVisible(true);
+    }
+    CCPoint coordinate(double time) const {
+        auto editor=layer();
+        auto channel=editor->m_gameState.m_rotateChannel;
+        auto point=editor->posForTime(float(std::max(0.,time)));
+        editor->m_gameState.m_rotateChannel=channel;
+        return point;
+    }
+    double timeAt(CCPoint p) const {
+        auto editor=layer();
+        auto channel=editor->m_gameState.m_rotateChannel;
+        auto t=editor->timeForPos(p,0,0,false,0);
+        editor->m_gameState.m_rotateChannel=channel;
+        return std::isfinite(t)?std::max(0.f,t):0.f;
+    }
+    void finishSeek() {
+        auto editor=layer();
+        auto time=elapsed();
+        auto failed=std::abs(time-*m_seek)>.14;
+        bool remainPaused=m_seekPaused;
+        m_seek.reset();m_seekDone=false;m_clock.reset();m_clockSound=nullptr;
+        editor->processActivatedAudioTriggers(float(m_clockStart+time));
+        muteSeek(false);
+        if (remainPaused && editor->m_playbackMode==PlaybackMode::Playing) m_ui->onPlaytest(nullptr);
+        else editor->resumeAudio();
+        if (failed) Notification::create("No se pudo reconstruir todo el recorrido hasta ese punto.",NotificationIcon::Warning)->show();
     }
     bool zoomAt(float ticks,CCPoint screenPoint) {
         if (!m_locked || !testing() || !layer()->m_objectLayer || !std::isfinite(ticks) || ticks==0.f) return false;
@@ -120,6 +235,105 @@ public:
     bool testing() const {return layer() && layer()->m_playbackMode!=PlaybackMode::Not;}
     bool musicPaused() const {return m_musicPaused;}
     bool previewing() const {return m_preview;}
+    bool seeking() const {return m_seek.has_value();}
+    bool canvas(CCPoint p) const {
+        auto size=CCDirector::sharedDirector()->getWinSize();
+        return p.y>=31.f && p.y<=size.height-20.f && !covered(m_ui,p,8);
+    }
+    bool beginDrag(CCPoint p) {
+        if (!layer() || !layer()->m_objectLayer || !canvas(p)) return false;
+        if (m_pivotPicking && !testing()) {
+            auto pos=layer()->m_objectLayer->convertToNodeSpace(p);
+            m_pivot=Vec{pos.x,pos.y};m_pivotPicking=false;
+            Notification::create("Centro guardado. Vuelve al Generador de patrones.",NotificationIcon::Success)->show();
+            return true;
+        }
+        if (!m_locked || !testing()) return false;
+        m_drag=pointerPosition(p);m_leftDrag=true;return true;
+    }
+    bool moveDrag(CCPoint p) {
+        if (!m_leftDrag || !m_locked || !testing()) return false;
+        auto next=pointerPosition(p);
+        m_position=CCPoint{m_position.x+next.x-m_drag.x,m_position.y+next.y-m_drag.y};
+        m_drag=next;paintCamera();refreshPausedView();
+        return true;
+    }
+    bool endDrag() {return std::exchange(m_leftDrag,false);}
+    bool pickingPivot() const {return m_pivotPicking;}
+    void pickPivot() {m_pivotPicking=!testing();}
+    std::optional<Vec> pivot() const {return m_pivot;}
+    void resetPivot() {m_pivot.reset();m_pivotPicking=false;}
+    double elapsed() const {
+        return layer()?std::max(0.,layer()->m_gameState.m_levelTime-m_clockStart):0.;
+    }
+    void remember(EffectGameObject* object) {
+        if (!m_preview || !object || !object->isTrigger()) return;
+        auto entry=Trigger{elapsed(),object->m_objectID,object->m_uniqueID,object->m_targetGroupID,object->getPosition()};
+        if (!m_trace.empty() && m_trace.back().unique==entry.unique && std::abs(m_trace.back().at-entry.at)<.004) return;
+        if (m_trace.size()==512) m_trace.pop_front();
+        m_trace.push_back(entry);
+    }
+    auto const& trace() const {return m_trace;}
+    void clearTrace() {m_trace.clear();}
+    void inspectAt(CCPoint p) {
+        auto editor=layer();
+        if (!editor || !editor->m_objectLayer) return;
+        auto parent=editor->m_objectLayer->getParent();
+        auto size=CCDirector::sharedDirector()->getWinSize();
+        auto focus=CCPoint{size.width*.5f,size.height*.56f};
+        if (parent) focus=parent->convertToNodeSpace(focus);
+        auto zoom=m_locked?m_zoom:editor->m_objectLayer->getScaleX();
+        auto position=CCPoint{focus.x-p.x*zoom,focus.y-p.y*zoom};
+        if (m_locked) {m_position=position;paintCamera();refreshPausedView();}
+        else if (!testing()) {
+            editor->m_objectLayer->setPosition(position);
+            editor->updateVisibility(0.f);
+        }
+    }
+    void sliderMoved() {
+        if (!m_locked || !testing()) return;
+        m_position.x=layer()->m_objectLayer->getPositionX();
+        paintCamera();refreshPausedView();
+    }
+    void showEditorSlider() {if (m_locked) showSlider();}
+    void rhythm(float dt) {
+        if ((m_beatRefresh-=dt)>0.f) return;
+        m_beatRefresh=.10f;
+        auto editor=layer();
+        if (!editor || !editor->m_objectLayer || !editor->m_drawGridLayer || editor->m_isPlatformer ||
+            !Mod::get()->getSavedValue<bool>("rhythm-visible",false) || (testing() && !m_locked)) {
+            if (m_beats) m_beats->setVisible(false);
+            return;
+        }
+        if (!m_beats) {m_beats=CCDrawNode::create();addChild(m_beats,-1);}
+        m_beats->clear();m_beats->setVisible(true);
+        auto size=CCDirector::sharedDirector()->getWinSize();
+        auto node=editor->m_objectLayer;
+        auto a=node->convertToNodeSpace({0,size.height*.5f});
+        auto b=node->convertToNodeSpace({size.width,size.height*.5f});
+        auto first=timeAt({a.x,0}),last=timeAt({b.x,0});
+        if (first>last) std::swap(first,last);
+        auto count=std::clamp(Mod::get()->getSavedValue<int>("rhythm-division",1),1,8);
+        auto bpm=Mod::get()->getSavedValue<double>("rhythm-bpm",120.);
+        auto offset=Mod::get()->getSavedValue<double>("rhythm-offset",0.);
+        if (!std::isfinite(bpm) || !std::isfinite(offset)) return;
+        auto period=60./(std::clamp(bpm,20.,400.)*count);
+        auto start=static_cast<int>(std::floor(std::clamp((first-offset)/period,-500000.,500000.)));
+        auto stride=std::max(1,int(std::ceil((last-first)/period/110.)));
+        if (stride>1) {stride=std::max(count,((stride+count-1)/count)*count);start=start/count*count;}
+        for (int i=0;i<120;++i) {
+            auto beat=start+i*stride;
+            auto t=offset+beat*period;
+            if (t<0.) continue;
+            if (t>last+period) break;
+            auto p=convertToNodeSpace(node->convertToWorldSpace(coordinate(t)));
+            if (p.x<0 || p.x>size.width) continue;
+            bool major=beat%(count*4)==0,whole=beat%count==0;
+            auto color=major?ccc4f(.41f,1.f,.83f,.78f):ccc4f(.65f,.51f,1.f,whole?.43f:.21f);
+            auto y=size.height*.30f;
+            m_beats->drawSegment({p.x,y},{p.x,y+(major?22.f:whole?14.f:7.f)},major?1.f:.58f,color);
+        }
+    }
     bool previewPlayer(PlayerObject* player) const {
         return m_preview && layer() && player && (player==layer()->m_player1 || player==layer()->m_player2);
     }
@@ -130,10 +344,51 @@ public:
         player->m_isOutOfBounds=false;
         hidePreviewPlayers();
     }
+    void stepActor() {
+        auto editor=layer();
+        if (!m_preview || !m_previewY || !editor || editor->m_isPlatformer || !editor->m_player1) return;
+        auto point=coordinate(m_songStart+elapsed());
+        if (std::isfinite(point.x) && std::abs(point.x)<2000000.f && std::isfinite(point.y))
+            editor->m_player1->setPosition({point.x,*m_previewY});
+    }
+    template<class Update>
+    void advance(float dt,Update update) {
+        auto editor=layer();
+        if (!m_preview || !editor || editor->m_playbackMode!=PlaybackMode::Playing || editor->m_isPlatformer) {update(dt);return;}
+        if (m_seek) {
+            if (m_seekDone) return;
+            auto start=std::chrono::steady_clock::now();
+            for (int i=0;i<24 && m_preview && m_seek && elapsed()+.006<*m_seek;++i) {
+                update(float(std::clamp(*m_seek-elapsed(),1./120.,1./30.)));
+                if (std::chrono::steady_clock::now()-start>std::chrono::milliseconds(6)) break;
+            }
+            if (!m_seek || !m_preview) return;
+            auto done=elapsed()+.006>=*m_seek;
+            auto stalled=elapsed()<=m_lastSeekTime+1.e-7 && ++m_stalled>=10;
+            if (elapsed()>m_lastSeekTime+1.e-7) m_stalled=0;
+            m_lastSeekTime=elapsed();
+            m_seekDone=done || stalled;
+            return;
+        }
+        std::optional<double> sample;
+        if (!editor->m_audioPaused) if (auto audio=FMODAudioEngine::sharedEngine();audio && audio->isMusicPlaying(0)) {
+            if (auto channel=audio->getActiveMusicChannel(0)) {
+                FMOD::Sound* sound=nullptr;
+                unsigned ms=0;
+                if (channel->getCurrentSound(&sound)==FMOD_OK && sound && channel->getPosition(&ms,FMOD_TIMEUNIT_MS)==FMOD_OK) {
+                    if (sound!=m_clockSound) {m_clockSound=sound;m_clock.reset();}
+                    sample=ms*.001;
+                }
+            }
+        }
+        update(m_clock.tick(dt,elapsed(),sample));
+    }
     bool togglePreview() {
         auto editor=layer();
         if (!editor || !editor->m_objectLayer) return false;
         if (m_preview) {
+            if (seeking()) return false;
+            m_clock.reset();m_clockSound=nullptr;
             m_ui->onPlaytest(nullptr);
             hidePreviewPlayers();
             return true;
@@ -141,9 +396,10 @@ public:
         if (testing() || !captureCameraTransform()) return false;
         auto node=editor->m_objectLayer;
         m_previewState=PreviewState{{node->getPosition(),node->getScaleX(),node->getScaleY(),node->getRotationX(),node->getRotationY()},
-            editor->m_previewMode,editor->m_previewShaders,editor->m_previewParticles,editor->m_previewAnimations};
+            editor->m_previewMode,editor->m_previewShaders,editor->m_previewParticles,editor->m_previewAnimations,editor->m_hideGridOnPlay};
         resetMusic(true);
-        m_preview=true;m_previewY.reset();m_previewTail=0.f;
+        m_preview=true;m_previewY.reset();m_previewTail=0.f;m_clock.reset();m_clockSound=nullptr;
+        m_trace.clear();
         m_previewEnd=225.f;
         struct StartFlags {
             std::vector<LevelSettingsObject*> items;
@@ -163,46 +419,88 @@ public:
             if (std::isfinite(x)) m_previewEnd=std::max(m_previewEnd,x+180.f);
         }
         editor->m_previewMode=true;editor->m_previewShaders=true;editor->m_previewParticles=true;editor->m_previewAnimations=true;
+        editor->m_hideGridOnPlay=false;
         m_ui->onPlaytest(nullptr);
         if (!testing() || !editor->m_player1) {beforeStop();afterStop();return false;}
         m_previewY=editor->m_player1->getPositionY();
+        m_clockStart=editor->m_gameState.m_levelTime;
+        m_songStart=timeAt(editor->m_player1->getPosition());
+        m_duration=std::clamp(timeAt({m_previewEnd,0.f})-m_songStart,0.,3600.);
         if (editor->m_isPlatformer) editor->m_player1->pushButton(PlayerButton::Right);
         m_previewLine=CCDrawNode::create();
         if (m_previewLine) {m_previewLine->setID("akiomae.color-picker/preview-playhead");addChild(m_previewLine);}
-        m_locked=true;bindWheel();paintCamera();hidePreviewPlayers();
+        m_locked=true;showSlider();bindWheel();paintCamera();hidePreviewPlayers();createSeekBar();
         return true;
     }
+    void seekTo(double at) {
+        if (!m_preview || !layer() || layer()->m_isPlatformer || !std::isfinite(at) || m_duration<=0.) return;
+        auto pause=m_seek?m_seekPaused:layer()->m_playbackMode==PlaybackMode::Paused;
+        auto view=m_position;
+        auto zoom=m_zoom;
+        auto target=std::clamp(at,0.,m_duration);
+        if (std::abs(elapsed()-target)<.025 && !m_seek) return;
+        stopPreview();
+        if (!togglePreview()) return;
+        m_position=view;m_zoom=zoom;paintCamera();
+        m_seek=target;m_seekPaused=pause;m_stalled=0;m_lastSeekTime=0.;
+        muteSeek(true);
+    }
     void stepPreview(float dt) {
+        rhythm(dt);
         if (!m_preview) return;
         auto editor=layer();
         if (!testing() || !editor || !editor->m_player1) {beforeStop();afterStop();return;}
         hidePreviewPlayers();
+        if (m_seekDone && m_seek) finishSeek();
+        if (m_pending && !(GetAsyncKeyState(VK_LBUTTON)&0x8000)) {
+            auto target=*m_pending;m_pending.reset();
+            seekTo(target);
+            return;
+        }
+        auto time=elapsed();
+        if (m_seekBar) {
+            positionSeekBar();
+            if (!m_pending) m_seekBar->setValue(float(std::clamp(time/m_duration,0.,1.)));
+            auto show=m_pending.value_or(time);
+            auto tenth=static_cast<int>(show*10.);
+            if (std::exchange(m_lastTenth,tenth)!=tenth) {
+                m_timeLabel->setString(fmt::format("{}  {}:{:02}.{}",m_seek?"BUSCANDO":"PREVIEW",tenth/600,(tenth/10)%60,tenth%10).c_str());
+            }
+        }
         auto player=editor->m_player1;
         if (m_previewLine) {
             m_previewLine->clear();
             auto size=CCDirector::sharedDirector()->getWinSize();
-            auto pos=convertToNodeSpace(editor->m_objectLayer->convertToWorldSpace(player->getPosition()));
+            auto xy=editor->m_isPlatformer?player->getPosition():coordinate(m_songStart+time);
+            auto pos=convertToNodeSpace(editor->m_objectLayer->convertToWorldSpace(xy));
             if (pos.x>=0 && pos.x<=size.width) {
                 auto y=size.height*.26f;
                 m_previewLine->drawSegment({pos.x,y},{pos.x,size.height-18},1.25f,ccc4f(1.f,.67f,.29f,.9f));
                 m_previewLine->drawDot({pos.x,size.height-18},3.f,ccc4f(1.f,.78f,.49f,1.f));
             }
         }
-        if (editor->m_playbackMode==PlaybackMode::Playing && player->getPositionX()>=m_previewEnd) {
+        if (m_seek) return;
+        if (editor->m_playbackMode==PlaybackMode::Playing &&
+            (editor->m_isPlatformer?player->getPositionX()>=m_previewEnd:(m_duration>0. && time>=m_duration))) {
             m_previewTail+=std::clamp(dt,0.f,.10f);
             if (m_previewTail>1.5f) stopPreview();
         } else if (player->getPositionX()<m_previewEnd) m_previewTail=0.f;
     }
     void stopPreview() {if (m_preview && testing()) m_ui->onStopPlaytest(nullptr);}
     void beforeStop() {
+        muteSeek(false);m_seek.reset();m_pending.reset();m_seekDone=false;
         if (m_preview) {
             auto editor=layer();
             if (editor && editor->m_player1 && editor->m_isPlatformer) editor->m_player1->releaseButton(PlayerButton::Right);
             if (m_previewLine) m_previewLine->removeFromParent();
             m_previewLine=nullptr;
+            if (m_seekBar) m_seekBar->removeFromParent();
+            if (m_timeLabel) m_timeLabel->removeFromParent();
+            m_seekBar=nullptr;m_timeLabel=nullptr;
             if (editor && m_previewState) {
                 editor->m_previewMode=m_previewState->mode;editor->m_previewShaders=m_previewState->shaders;
                 editor->m_previewParticles=m_previewState->particles;editor->m_previewAnimations=m_previewState->animations;
+                editor->m_hideGridOnPlay=m_previewState->hideGrid;
             }
             m_preview=false;m_previewY.reset();
         }
@@ -220,7 +518,7 @@ public:
         m_previewState.reset();
     }
     template<class Update>
-    void visibilityFromCamera(Update update) {
+    void visibilityFromCamera(Update update,bool uncull=true) {
         auto editor=layer();
         if (!m_locked || !editor || !editor->m_objectLayer || !testing()) {update();return;}
         paintCamera();
@@ -247,7 +545,7 @@ public:
         if (!std::isfinite(origin.x) || !std::isfinite(origin.y)) {update();return;}
         // The visibility pass uses the object-layer viewport in editor mode before playback starts.
         // Switch only for that pass; camera triggers and the simulation retain their own state.
-        editor->m_started=false;
+        if (uncull) editor->m_started=false;
         state.m_cameraShakeEnabled=false;state.m_cameraZoom=m_zoom;state.m_cameraAngle=0.f;
         state.m_cameraPosition=origin;last=origin;
         update();
@@ -278,17 +576,22 @@ public:
             node->setRotation(0.f);
         }
     }
-    void unlock() { unbindWheel();forgetOffsets();m_locked=false;m_dragging=false; }
+    void unlock() {
+        if (m_viewSlider && m_ui->m_positionSlider) m_ui->m_positionSlider->setVisible(m_showViewSlider);
+        m_viewSlider=false;
+        unbindWheel();forgetOffsets();m_locked=false;m_dragging=false;m_leftDrag=false;
+    }
     bool toggleCamera() {
         if (m_preview) return true;
         if (m_locked) {unlock();refreshPausedView();return false;}
         if (!testing() || !captureCameraTransform()) return false;
-        m_locked=true;bindWheel();paintCamera();refreshPausedView();
+        m_locked=true;showSlider();bindWheel();paintCamera();refreshPausedView();
         return true;
     }
     void pointer(float delta) {
         if (!testing()) { if (m_locked) unlock(); return; }
-        if (!m_locked || !layer()->m_objectLayer || !foreground()) {m_dragging=false;return;}
+        if (!m_locked || !layer()->m_objectLayer || !foreground()) {m_dragging=false;m_leftDrag=false;return;}
+        if (m_leftDrag) return;
         auto before=m_position;
         auto parent=layer()->m_objectLayer->getParent();
         auto mouse=geode::cocos::getMousePos();
@@ -348,7 +651,7 @@ public:
         return true;
     }
     bool freeze(DrawGridLayer* grid) {
-        if (!m_musicPaused || layer()->m_drawGridLayer!=grid) return false;
+        if (!m_musicPaused || !layer() || layer()->m_drawGridLayer!=grid) return false;
         if (!m_ui->m_isPlayingMusic || testing()) {resetMusic(true);return false;}
         grid->m_musicTime=m_musicTime;
         grid->m_playbackTime=m_playbackTime;
@@ -359,6 +662,7 @@ public:
         m_hasOriginal=false;
         m_locked=false;
         m_preview=false;m_previewState.reset();m_previewLine=nullptr;
+        muteSeek(false);
         unbindWheel();
         resetMusic(true);
         CCNode::onExit();

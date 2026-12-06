@@ -3,11 +3,11 @@
   "gd": { "win": "2.2091" },
   "id": "akiomae.color-picker",
   "name": "Editor Tools",
-  "version": "v2.1.0-beta.1",
+  "version": "v2.2.0",
   "developer": "Akiomae",
-  "description": "Pixel eyedropper, geometry optimizer, native keyframe and physics studio, local objects, and editor camera and music controls.",
+  "description": "A creative workspace with pixel eyedroppers, geometry optimization, keyframe curves, physics, patterns, and a synchronized editor preview.",
   "links": {
-    "source": "https://github.com/Edgajuman/color-picker-geode"
+    "source": "https://github.com/Edgajuman/editor-tools-geode"
   },
   "tags": ["editor", "utility", "interface"],
   "resources": { "files": ["resources/Paimbnails-MIT.txt"] },
@@ -29,6 +29,10 @@
     "quick-optimize": { "name": "Pin optimizer", "type": "bool", "default": true },
     "quick-keyframes": { "name": "Pin keyframes", "type": "bool", "default": true },
     "quick-physics": { "name": "Pin physics", "type": "bool", "default": false },
-    "quick-objects": { "name": "Pin local object library", "type": "bool", "default": false }
+    "quick-objects": { "name": "Pin local object library", "type": "bool", "default": false },
+    "quick-patterns": { "name": "Pin pattern generator", "type": "bool", "default": false },
+    "quick-rhythm": { "name": "Pin beat markers", "type": "bool", "default": false },
+    "quick-inspector": { "name": "Pin trigger inspector", "type": "bool", "default": false },
+    "quick-templates": { "name": "Pin animation templates", "type": "bool", "default": false }
   }
 }

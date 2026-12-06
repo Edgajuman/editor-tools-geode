@@ -1,10 +1,12 @@
 # Editor Tools
 
-One workspace for the Geometry Dash editor. Use **F7** or the Editor Tools button to open it. Pin your favorite tools for quick access. This is the Windows beta of Editor Tools, formerly Color Picker.
+One workspace for the Geometry Dash editor. Use **F7** or the Editor Tools button to open it. Pin your favorite tools for quick access.
 
 - **Color Picker:** In-game and desktop eyedroppers with a pixel magnifier. Save favorite colors, apply RGB or HSV, and preview your selection.
 - **Optimizer:** Compare the original and a reduced version before you change anything.
-- **Keyframes and physics:** Capture editor poses with **F6**, or simulate bounce, sliding on ramps and optional rotation. Bake the result into native Geometry Dash triggers.
+- **Keyframes and physics:** Capture poses with **F6**, shape paths with Bézier handles, and simulate bouncing or rolling down ramps. Bake the result into native Geometry Dash triggers.
+- **Patterns and templates:** Build circles or spirals, repeat objects on curves, and reuse saved animations in other levels.
+- **Beat guides and inspector:** Mark song beats and review actual trigger activations while previewing. Optional ghost poses show the frames around your edit.
 - **Local objects:** Import PNG, JPEG or animated GIF for local projects, with optional native collision or a music pulse. Art does not travel with a shared level.
 
-Use the lock during a playtest to pan and zoom independently. The amber preview button runs the level with an invisible player and visible editor controls. The music preview has separate pause and resume controls.
+Use the lock during a playtest to drag and zoom the camera independently. The amber preview button runs the level with an invisible player and visible editor controls. Classic levels have a separate timeline to seek and rebuild trigger state; the music preview still has its own pause and resume controls.

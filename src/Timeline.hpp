@@ -44,13 +44,18 @@ inline Pose mix(Pose a,Pose b,double t) {
     return {a.p+(b.p-a.p)*t,a.angle+shortest(b.angle-a.angle)*t,
         std::lerp(a.sx,b.sx,t),std::lerp(a.sy,b.sy,t)};
 }
+inline Pose continuousMix(Pose a,Pose b,double t) {
+    auto pose=mix(a,b,t);
+    pose.angle=std::lerp(a.angle,b.angle,t);
+    return pose;
+}
 inline Pose value(Track const& keys,double time) {
     if (keys.empty()) return {};
     if (keys.size()==1 || time<=keys.front().at) return keys.front().pose;
     auto it=std::lower_bound(keys.begin(),keys.end(),time,[](auto const& key,double t){return key.at<t;});
     if (it==keys.end()) return keys.back().pose;
     auto const& from=*(it-1);
-    return mix(from.pose,it->pose,std::clamp((time-from.at)/(it->at-from.at),0.,1.));
+    return continuousMix(from.pose,it->pose,std::clamp((time-from.at)/(it->at-from.at),0.,1.));
 }
 inline bool equal(Pose a,Pose b,double distance=.025) {
     return norm(a.p-b.p)<=distance && std::abs(shortest(a.angle-b.angle))<.05 &&
@@ -64,7 +69,7 @@ inline std::optional<Track> sharedPath(std::vector<Frame> const& frames) {
     for (auto const& frame:frames) {
         if (frame.poses.size()!=initial.size()) return {};
         auto pivot=frame.poses.front().p;
-        auto rotation=shortest(frame.poses[0].angle-initial[0].angle);
+        auto rotation=frame.poses[0].angle-initial[0].angle;
         double sx=frame.poses[0].sx/initial[0].sx,sy=frame.poses[0].sy/initial[0].sy;
         // Nonuniform scaling of rotated groups is not reliably representable by a single pivot.
         if (initial.size()>1 && std::abs(sx-sy)>.001) return {};
@@ -72,7 +77,7 @@ inline std::optional<Track> sharedPath(std::vector<Frame> const& frames) {
             auto base=initial[i];
             auto local=base.p-origin;
             auto predicted=Pose{pivot+rotate({local.x*sx,local.y*sy},rotation),base.angle+rotation,base.sx*sx,base.sy*sy};
-            if (!equal(predicted,frame.poses[i],.10)) return {};
+            if (!equal(predicted,frame.poses[i],.10) || std::abs(predicted.angle-frame.poses[i].angle)>.05) return {};
         }
         shared.push_back({{pivot,rotation,sx,sy},frame.at});
     }
@@ -84,12 +89,14 @@ inline Track objectPath(std::vector<Frame> const& frames,std::size_t slot) {
     auto const& base=frames[0].poses[slot];
     for (auto const& frame:frames) {
         auto const& p=frame.poses[slot];
-        path.push_back({{p.p,shortest(p.angle-base.angle),p.sx/base.sx,p.sy/base.sy},frame.at});
+        path.push_back({{p.p,p.angle-base.angle,p.sx/base.sx,p.sy/base.sy},frame.at});
     }
     return path;
 }
 inline bool moving(Track const& t) {
-    return t.size()>1 && std::ranges::any_of(t,[&](auto const& k){return !equal(t.front().pose,k.pose);});
+    return t.size()>1 && std::ranges::any_of(t,[&](auto const& k){
+        return !equal(t.front().pose,k.pose) || std::abs(t.front().pose.angle-k.pose.angle)>.05;
+    });
 }
 
 struct Rect {
@@ -251,7 +258,9 @@ inline PhysicalPath simulate(Rect body,Vec origin,std::span<Collider const> obst
     for (unsigned i=0;i<steps;++i) {
         velocity.y+=gravity*-step;
         auto left=step;
-        bool impact=false,rolling=false;
+        bool impact=false;
+        std::optional<double> rolling;
+        double supportStrength=0.;
         for (int j=0;j<4 && left>1.e-7;++j) {
             auto delta=velocity*left;
             if (dot(delta,delta)<1.e-16) break;
@@ -274,17 +283,20 @@ inline PhysicalPath simulate(Rect body,Vec origin,std::span<Collider const> obst
             auto tangentSpeed=norm(tangent);
             if (tangentSpeed>1.e-8) tangent=tangent*std::max(0.,1.-friction*(speed+rebound)/tangentSpeed);
             velocity=tangent+normal*rebound;
-            if (input.rotateOnContact && (gravity<0.?normal.y<-.05:normal.y>.05)) {
-                auto target=dot(tangent,{normal.y,-normal.x})/radius*180./std::numbers::pi;
-                spin=std::lerp(spin,std::clamp(target,-1080.,1080.),impact?.62:.14);
-                rolling=true;
+            auto supportUp=gravity<0.?-normal.y:normal.y;
+            if (input.rotateOnContact && supportUp>.15 && supportUp>supportStrength) {
+                rolling=std::clamp(dot(tangent,{normal.y,-normal.x})/radius*180./std::numbers::pi,-900.,900.);
+                supportStrength=supportUp;
             }
             left*=1.-closest.time;
         }
+        if (rolling) spin=std::lerp(spin,*rolling,1.-std::exp(-step*(impact?32.:17.)));
+        else spin*=std::exp(-step*1.8);
         if (input.rotateOnContact && std::abs(spin)>.08) {
             auto next=angle+spin*step;
             Vec correction{};
             auto limit=std::hypot(body.r-body.l,body.t-body.b)*.5*std::abs(next-angle)*std::numbers::pi/180.+.025;
+            bool accepted=false;
             for (int j=0;j<5;++j) {
                 auto shape=oriented(body.translated(offset+correction),origin+offset+correction,next);
                 Vec push{};
@@ -293,11 +305,11 @@ inline PhysicalPath simulate(Rect body,Vec origin,std::span<Collider const> obst
                     if (dot(v,v)>dot(push,push)) push=v;
                 }
                 auto depth=norm(push);
-                if (depth<1.e-7) {angle=next;offset=offset+correction;break;}
+                if (depth<1.e-7) {angle=next;offset=offset+correction;accepted=true;break;}
                 correction=correction+push*(1.+.001/depth);
-                if (norm(correction)>limit) {spin*=.6;break;}
+                if (norm(correction)>limit) break;
             }
-            if (!rolling) spin*=std::exp(-step*1.3);
+            if (!accepted) spin*=.58;
         }
         if ((i+1)%6==0 || i+1==steps || impact) emit((i+1)*step);
     }

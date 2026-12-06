@@ -4,12 +4,12 @@ Pick pixels, reduce decorative builds, animate with native keyframes, and previe
 
 ## Download
 
-**Editor Tools 2.1 is a beta.** Choose the Editor Tools beta in [Releases](https://github.com/Edgajuman/color-picker-geode/releases) and download the package matching your game. Both are Windows x64 builds of the same mod:
+Download the stable build in [Releases](https://github.com/Edgajuman/editor-tools-geode/releases) that matches your game. Both are Windows x64 builds of the same mod:
 
 - Geometry Dash **2.2091** with **Geode 6.1.0 or newer compatible 6.x**.
 - Geometry Dash **2.2081** with **Geode 5.x**.
 
-Put the matching `.geode` file in `geode/mods` and restart the game. Replace the old Color Picker package if you had it installed; don't keep both files. We recommend testing the beta on a copy of an important level.
+Put the matching `.geode` file in `geode/mods` and restart the game. Replace the old Color Picker package if you had it installed; don't keep both files. Your saved palettes, settings and local art stay in place.
 
 ## Use the eyedroppers
 
@@ -40,16 +40,23 @@ The strip and rectangle planner includes [Paimbnails' editor optimizer](https://
 ## Animate and simulate
 
 1. Select the objects and press **F6** to capture the first pose. Move, rotate or scale them with the standard editor, then press F6 again. The recorded markers stay where you captured them. The record button next to Editor Tools also captures a pose once a take is open.
-2. Open **Keyframe Studio** to change segment durations, choose easing, preview, or close the path with a final segment back to its first pose.
+2. Open **Keyframe Studio** to change duration or easing, add signed full turns to a segment, preview, or close the path. Turn on **Editar curvas**, then **Shift + drag** a path or one of its green handles on the editor canvas. Select a pose in Keyframe Studio to reset the curve before it. **Poses fantasma** shows the previous and next poses in separate colors; it is off by default.
 3. Choose **Crear triggers** to restore the actors to the initial pose and place native keyframes and a Keyframe Animation trigger in the level. The starting trigger must be crossed by the player or activated through native triggers. The animation itself does not require the mod. See the [Geometry Dash Editor Guide](https://www.robtopgames.com/files/GDEditor.pdf#page=92) for native trigger options.
 
 In **Physics Studio**, set gravity, launch velocity, bounce, friction, and duration. Ground, blocks and native ramps can each be enabled or disabled. The selection moves as one rectangular body; it can slide down slopes and roll if its objects allow free rotation and **Giro** is enabled. The results are baked into native keyframes. Moving obstacles and live physics are not simulated.
 
+## Patterns, beat guides and templates
+
+- **Generador de patrones:** repeat a selection around its center or a point you mark in the editor. Change the start/end radii to make a spiral, or choose **Animar órbita** to prepare a native keyframe take. **Repetir sobre una curva** places evenly spaced copies along the current take, with optional tangent orientation. Compare the layout first; creating copies is undoable.
+- **Marcadores de ritmo:** enter the BPM, first beat time and subdivisions. Show beat guides at the song positions in a classic level, and optionally quantize new pose timings. The BPM is entered manually.
+- **Plantillas:** save curves, timing, turns and transforms as a named local template. Select matching objects in another level and load it as a new animation draft, without reusing group IDs.
+- **Inspector de triggers:** open the log next to the amber controls or from the tools panel. Filter recent activations by name, ID or group. Select an event to center the editor on it.
+
 ## Local objects and editor playback
 
 - In **Objetos locales**, import PNG, JPEG or animated GIF up to 2048 × 2048 and 5 MB (up to 180 GIF frames). GIFs with transparency are supported. Edit, move, resize or delete each placed piece independently; use the editor's normal save to keep it with the level. Art and animations stay on your PC and do not ship with the level, even though its native collision objects do.
-- During a playtest, click the lock beside the playtest controls for a camera that doesn't follow the player. Only objects outside the free camera's view are culled. Pan with the middle mouse button or **Ctrl + arrow keys**. Zoom with the wheel, **Ctrl +/−**, or the on-screen **+/−** controls.
-- The amber preview button beside the play controls runs the level from the beginning with the editor interface open. An amber line marks the invisible player's progress. The preview uses native triggers and speed changes, skips hazards, gravity/vehicle portals and orbs, and supports pause and stop. Triggers that specifically require input or skipped events will not fire.
+- During a playtest, click the lock beside the playtest controls for a camera that doesn't follow the player. Drag the canvas with the left mouse button or use the editor's original position slider. Zoom with the wheel, **Ctrl +/−**, or the on-screen **+/−** controls.
+- The amber preview button runs the level with the editor open. It uses the native song time-to-position mapping in classic levels, skips hazards, gravity/vehicle portals and orbs, and supports pause and stop. Use its separate time slider to seek; the preview rebuilds trigger state before resuming. Platformer levels do not have a fixed song route and do not support time seeking. Events that require input or skipped gameplay interactions will not fire.
 - While previewing the song in the editor, click the pause button near the music control. Resume there without starting the song over.
 
 The eyedropper samples the displayed pixel, including its blending and effects. The applied channel is the exact recorded RGB; a sprite's texture, blending, transparency and level effects can make its final appearance differ. The Windows picker can't sample content hidden behind other windows or protected by Windows. There is no background recording, screenshot storage, network access, or telemetry.

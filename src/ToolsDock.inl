@@ -2,14 +2,15 @@ class EditorToolsDock final : public CCNode {
     using Tool=tools_ui::Tool;
     using Transport=picker::studio::Transport;
     using Recorder=picker::studio::Recorder;
-    struct Button { CCMenuItemSpriteExtra* item=nullptr; CCDrawNode* art=nullptr; };
-    enum Icon { Logo=5, Lock, Unlock, Pause, Play, Capture, ZoomOut, ZoomIn, PreviewPlay, PreviewStop };
+    struct Button { CCMenuItemSpriteExtra* item=nullptr; CCDrawNode* art=nullptr; CCSprite* native=nullptr; };
+    enum Icon { Logo=20, Lock, Unlock, Pause, Play, Capture, ZoomOut, ZoomIn, PreviewPlay, PreviewStop };
     EditorUI* m_ui=nullptr;
     CCMenu* m_menu=nullptr;
-    Button m_home,m_camera,m_song,m_capture,m_zoomOut,m_zoomIn,m_previewPlay,m_previewStop;
-    std::array<Button,5> m_tools{};
-    std::array<CCPoint,5> m_slots{};
-    std::array<bool,5> m_pin{};
+    Button m_home,m_camera,m_song,m_capture,m_zoomOut,m_zoomIn,m_previewPlay,m_previewStop,m_inspector;
+    std::array<Button,tools_ui::names.size()> m_tools{};
+    std::array<CCPoint,tools_ui::names.size()> m_slots{};
+    std::array<bool,tools_ui::names.size()> m_pin{};
+    int m_columns=0;
     std::vector<CCRect> m_occupied;
     CCPoint m_homePoint{};
     CCSize m_screen{};
@@ -31,6 +32,11 @@ class EditorToolsDock final : public CCNode {
             case 2: line(6.5f,8,17.5f,16);d->drawDot({6.5f,8},2.f,ink);d->drawDot({17.5f,16},2.f,ink);break;
             case 3: line(6.5f,6.5f,17.5f,6.5f);line(7,7.5f,13,15);d->drawDot({14.5f,15.5f},2.4f,ink);break;
             case 4: square(6,7,12,10);line(7.5f,9,11,13);line(11,13,16,8);break;
+            case 5: d->drawDot({7,7},1.5f,ink);d->drawDot({12,16},1.5f,ink);d->drawDot({17,9},1.5f,ink);
+                line(7,7,12,16);line(12,16,17,9);break;
+            case 6: line(6,9,6,13);line(10,7,10,17);line(14,9,14,15);line(18,11,18,13);break;
+            case 7: line(6,7,13,7);line(6,11,11,11);line(6,15,11,15);d->drawDot({16,14},2.8f,ink);line(16.8f,12,19,9);break;
+            case 8: square(7,8,10,10);line(7,14,17,14);line(7,10,17,10);break;
             case Lock: case Unlock:
                 square(7.5f,6.5f,9,7);line(9.5f,13.5f,9.5f,17);line(9.5f,17,14.5f,17);
                 if (icon==Lock) line(14.5f,17,14.5f,13.5f);
@@ -53,6 +59,24 @@ class EditorToolsDock final : public CCNode {
         m_menu->addChild(item);
         draw({item,art},icon,tint,false);
         return {item,art};
+    }
+    void original(Button& button,char const* frame,int backup,unsigned tint,bool badge=false) {
+        auto spriteFrame=CCSpriteFrameCache::sharedSpriteFrameCache()->spriteFrameByName(frame);
+        draw(button,backup,tint,false);
+        if (!spriteFrame) return;
+        button.art->clear();
+        if (!button.native) {
+            button.native=CCSprite::createWithSpriteFrame(spriteFrame);
+            auto body=button.art->getParent();
+            body->addChild(button.native,-1);
+            button.native->setPosition({size*.5f,size*.5f});
+        } else button.native->setDisplayFrame(spriteFrame);
+        auto s=button.native->getContentSize();
+        button.native->setScale(size/std::max({1.f,s.width,s.height}));
+        if (badge) {
+            button.art->drawDot({20.f,4.5f},3.75f,ccc4f(.15f,.08f,.05f,1.f));
+            button.art->drawDot({20.f,4.5f},2.55f,ccc4f(1.f,.70f,.31f,1.f));
+        }
     }
     static bool shown(CCNode* node) {
         if (!node) return false;
@@ -87,7 +111,10 @@ class EditorToolsDock final : public CCNode {
             return r.getMinX()<o.getMaxX() && r.getMaxX()>o.getMinX() && r.getMinY()<o.getMaxY() && r.getMaxY()>o.getMinY();
         });
     }
-    std::optional<CCPoint> findSlot(CCPoint expect,int tray,float rangeX,float rangeY) const {
+    static CCPoint trayAt(CCPoint base,int index,int columns) {
+        return {base.x-float(1+(index-1)%columns)*(size+gap),base.y-float((index-1)/columns)*(size+gap)};
+    }
+    std::optional<CCPoint> findSlot(CCPoint expect,int tray,float rangeX,float rangeY,int columns=1) const {
         std::optional<CCPoint> out;
         float score=1.e9f;
         for (float y=expect.y-rangeY;y<=expect.y+rangeY;y+=5.f) {
@@ -95,7 +122,7 @@ class EditorToolsDock final : public CCNode {
                 CCPoint p{x,y};
                 if (!free(p)) continue;
                 bool fits=true;
-                for (int i=1;i<=tray;++i) if (!free({x-float(i)*(size+gap),y})) {fits=false;break;}
+                for (int i=1;i<=tray;++i) if (!free(trayAt(p,i,columns))) {fits=false;break;}
                 if (!fits) continue;
                 float d=(x-expect.x)*(x-expect.x)+(y-expect.y)*(y-expect.y)*1.2f;
                 if (d<score) {score=d;out=p;}
@@ -115,7 +142,7 @@ class EditorToolsDock final : public CCNode {
         bool test=transport && transport->testing();
         bool preview=transport && transport->previewing();
         auto record=Recorder::from(m_ui->m_editorLayer);
-        std::optional<CCPoint> camera,song,capture,home;
+        std::optional<CCPoint> camera,song,capture,home,inspector;
         if (test) {
             auto btn=shown(m_ui->m_playtestStopBtn)?m_ui->m_playtestStopBtn:m_ui->m_playtestBtn;
             if (btn) {auto p=center(btn);camera=findSlot({p.x+29,p.y},0,55,35);}
@@ -132,8 +159,10 @@ class EditorToolsDock final : public CCNode {
         }
         set(m_zoomOut,zoomOut);set(m_zoomIn,zoomIn);
         std::optional<CCPoint> previewPlay,previewStop;
-        if ((!test || preview) && shown(m_ui->m_playbackBtn)) {
-            auto p=center(m_ui->m_playbackBtn);
+        auto playAnchor=shown(m_ui->m_playbackBtn)?m_ui->m_playbackBtn:
+            shown(m_ui->m_playtestStopBtn)?m_ui->m_playtestStopBtn:m_ui->m_playtestBtn;
+        if ((!test || preview) && shown(playAnchor)) {
+            auto p=center(playAnchor);
             previewPlay=findSlot({p.x+32,p.y},0,59,57);
             if (previewPlay && preview) {
                 m_occupied.push_back(hit(*previewPlay,2));
@@ -141,6 +170,11 @@ class EditorToolsDock final : public CCNode {
             }
         }
         set(m_previewPlay,previewPlay);set(m_previewStop,previewStop);
+        if (preview) {
+            auto origin=previewStop.value_or(previewPlay.value_or(CCPoint{45.f,m_screen.height*.63f}));
+            inspector=findSlot({origin.x+size+gap,origin.y},0,47,45);
+        }
+        set(m_inspector,inspector);
         int pinned=0;
         for (std::size_t i=0;i<m_pin.size();++i) {
             m_pin[i]=Mod::get()->getSettingValue<bool>(tools_ui::quick[i]);
@@ -158,8 +192,10 @@ class EditorToolsDock final : public CCNode {
                 }
             }
             if (pinned) {
-                home=findSlot(anchor,pinned,58,51);
-                m_canExpand=home.has_value();
+                for (int columns:{pinned,std::min(5,pinned),std::min(3,pinned)}) {
+                    home=findSlot(anchor,pinned,72,66,columns);
+                    if (home) {m_columns=columns;m_canExpand=true;break;}
+                }
             }
             if (!home) home=findSlot(anchor,0,85,55);
         }
@@ -168,7 +204,7 @@ class EditorToolsDock final : public CCNode {
             m_homePoint=*home;
             int n=0;
             if (m_canExpand) for (std::size_t i=0;i<m_slots.size();++i) if (m_pin[i]) {
-                auto p=CCPoint{home->x-float(++n)*(size+gap),home->y};
+                auto p=trayAt(*home,++n,m_columns);
                 m_slots[i]=p;m_occupied.push_back(hit(p,1));
             }
         }
@@ -188,8 +224,9 @@ class EditorToolsDock final : public CCNode {
             m_lastCamera=transport && transport->locked();m_lastSong=transport && transport->musicPaused();
             m_lastPreview=preview;m_lastPreviewPaused=paused;
             draw(m_camera,m_lastCamera?Unlock:Lock,skin::mint,m_lastCamera);
-            draw(m_song,m_lastSong?Play:Pause,skin::lavender,m_lastSong);
-            draw(m_previewPlay,preview && !paused?Pause:PreviewPlay,0xf8bd90,preview);
+            original(m_song,m_lastSong?"GJ_playMusicBtn_001.png":"GJ_pauseEditorBtn_001.png",m_lastSong?Play:Pause,skin::lavender);
+            original(m_previewPlay,preview && !paused?"GJ_pauseEditorBtn_001.png":"GJ_playEditorBtn_001.png",
+                preview && !paused?Pause:PreviewPlay,0xf8bd90,true);
         }
         auto p=convertToNodeSpace(geode::cocos::getMousePos());
         bool hovering=m_canExpand && m_home.item->isVisible() && hit(m_homePoint,4).containsPoint(p);
@@ -204,16 +241,18 @@ class EditorToolsDock final : public CCNode {
             item->setVisible(show);item->setEnabled(show && t>.92f);
             if (show) {
                 item->setScale(.55f+.45f*t);
-                item->setPosition({m_homePoint.x+(m_slots[i].x-m_homePoint.x)*t,m_homePoint.y});
+                item->setPosition({m_homePoint.x+(m_slots[i].x-m_homePoint.x)*t,
+                    m_homePoint.y+(m_slots[i].y-m_homePoint.y)*t});
             }
         }
     }
     void openHub(CCObject*) {tools_ui::Hub::toggle();}
+    void inspect(CCObject*) {if (!ChildPopup::isOpen()) tools_ui::InspectorPanel::open();}
     void openQuick(CCObject* sender) {tools_ui::open(static_cast<Tool>(static_cast<CCNode*>(sender)->getTag()));}
     void toggleCamera(CCObject*) {
         if (auto t=Transport::from(m_ui->m_editorLayer);t && t->testing()) {
             auto locked=t->toggleCamera();
-            Notification::create(locked?"Camara libre. Zoom con la rueda o +/-.":"La camara sigue al jugador.",NotificationIcon::Info)->show();
+            Notification::create(locked?"Camara libre: arrastra el lienzo. Zoom con la rueda.":"La camara sigue al jugador.",NotificationIcon::Info)->show();
         }
     }
     void zoom(CCObject* sender) {
@@ -259,13 +298,15 @@ public:
         dock->m_song=dock->control("music-pause",Pause,skin::lavender,menu_selector(EditorToolsDock::toggleSong));
         dock->m_previewPlay=dock->control("level-preview-play",PreviewPlay,0xf8bd90,menu_selector(EditorToolsDock::previewPlay));
         dock->m_previewStop=dock->control("level-preview-stop",PreviewStop,0xf8bd90,menu_selector(EditorToolsDock::previewStop));
+        dock->original(dock->m_previewStop,"GJ_stopEditorBtn_001.png",PreviewStop,0xf8bd90,true);
+        dock->m_inspector=dock->control("trigger-inspector",7,tools_ui::hues[7],menu_selector(EditorToolsDock::inspect));
         dock->m_capture=dock->control("capture-pose",Capture,0xf8bd90,menu_selector(EditorToolsDock::record));
         for (std::size_t i=0;i<dock->m_tools.size();++i)
             dock->m_tools[i]=dock->control(tools_ui::quick[i],int(i),tools_ui::hues[i],menu_selector(EditorToolsDock::openQuick),int(i));
         dock->m_home.item->setZOrder(3);
         ui->addChild(dock,15);
         dock->step(0.f);
-        dock->schedule(schedule_selector(EditorToolsDock::step),1.f/40.f);
+        dock->schedule(schedule_selector(EditorToolsDock::step),0.f);
         dock->release();
     }
 };

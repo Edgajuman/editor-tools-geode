@@ -2,11 +2,14 @@ namespace tools_ui {
 using namespace picker::studio;
 using picker::props::Kind;
 
-enum class Tool : int { Picker, Optimize, Animation, Physics, Objects };
-constexpr std::array<char const*,5> names {"Color Picker","Optimizador","Keyframes","Fisicas","Objetos locales"};
-constexpr std::array<char const*,5> icons {"RGB","OPT","KEY","PHY","ART"};
-constexpr std::array<char const*,5> quick {"quick-colors","quick-optimize","quick-keyframes","quick-physics","quick-objects"};
-constexpr std::array<unsigned,5> hues {skin::lavender,0xaabffa,skin::mint,0xf8bd90,0xf2acd6};
+enum class Tool : int { Picker, Optimize, Animation, Physics, Objects, Patterns, Rhythm, Inspector, Templates };
+constexpr std::array<char const*,9> names {"Color Picker","Optimizador","Keyframes","Fisicas","Objetos locales",
+    "Generador de patrones","Marcadores de ritmo","Inspector de triggers","Plantillas"};
+constexpr std::array<char const*,9> icons {"RGB","OPT","KEY","PHY","ART","PAT","BPM","LOG","TPL"};
+constexpr std::array<char const*,9> quick {"quick-colors","quick-optimize","quick-keyframes","quick-physics","quick-objects",
+    "quick-patterns","quick-rhythm","quick-inspector","quick-templates"};
+constexpr std::array<unsigned,9> hues {skin::lavender,0xaabffa,skin::mint,0xf8bd90,0xf2acd6,
+    0xd2b4ff,0x7bead0,0xf9bd87,0xaec2ff};
 void open(Tool tool);
 
 class WorkspacePopup : public ChildPopup {
@@ -40,11 +43,11 @@ protected:
 };
 
 class AnimationPanel final : public WorkspacePopup {
-    static constexpr float W=520,H=294;
+    static constexpr float W=520,H=333;
     Recorder* recorder=nullptr;
     CCLabelTTF *headline=nullptr,*status=nullptr,*duration=nullptr;
-    TextInput *step=nullptr,*segment=nullptr,*startOffset=nullptr;
-    Chip loop,easing,record;
+    TextInput *step=nullptr,*segment=nullptr,*startOffset=nullptr,*turns=nullptr;
+    Chip loop,easing,record,ghost,curvesButton;
     std::array<Chip,5> keyItems;
     std::size_t page=0,index=0;
 
@@ -63,6 +66,10 @@ class AnimationPanel final : public WorkspacePopup {
         paint(loop,recorder->loop?0x493268:skin::button,skin::bright,recorder->loop);
         paint(easing,recorder->easing?0x493268:skin::button,skin::bright,recorder->easing!=0);
         record.text->setString(length?"Capturar pose":"Iniciar toma");
+        ghost.text->setString(recorder->ghostPoses()?"Poses fantasma: si":"Poses fantasma: no");
+        paint(ghost,recorder->ghostPoses()?0x493268:skin::button,skin::bright,recorder->ghostPoses());
+        curvesButton.text->setString(recorder->curveEditing?"Curvas activas":"Editar curvas");
+        paint(curvesButton,recorder->curveEditing?0x493268:skin::button,skin::bright,recorder->curveEditing);
         for (std::size_t i=0;i<keyItems.size();++i) {
             auto at=page*keyItems.size()+i;
             auto& button=keyItems[i];
@@ -80,6 +87,8 @@ class AnimationPanel final : public WorkspacePopup {
         auto at=page*keyItems.size()+static_cast<std::size_t>(static_cast<CCNode*>(sender)->getTag());
         if (at>=recorder->frames.size()) return;
         index=at;
+        recorder->focus(index);
+        turns->setString(at && at<=recorder->curves.size()?std::to_string(recorder->curves[at-1].turns):"0");
         segment->setString(fmt::format("{:.3f}",at?recorder->frames[at].at-recorder->frames[at-1].at:0.).c_str());
         refresh();
     }
@@ -100,8 +109,31 @@ class AnimationPanel final : public WorkspacePopup {
     }
     void erase(CCObject*) {recorder->removeLast(); if (page && page*keyItems.size()>=recorder->frames.size()) --page;refresh();}
     void clear(CCObject*) {recorder->clear();page=index=0;refresh();}
-    void toggleLoop(CCObject*) {recorder->loop=!recorder->loop;refresh();}
-    void toggleEasing(CCObject*) {recorder->easing=recorder->easing?0:1;refresh();}
+    void toggleLoop(CCObject*) {recorder->loop=!recorder->loop;recorder->refreshPath();refresh();}
+    void toggleEasing(CCObject*) {recorder->easing=recorder->easing?0:1;recorder->refreshPath();refresh();}
+    void toggleGhost(CCObject*) {recorder->toggleOnions();refresh();}
+    void editCurves(CCObject*) {
+        if (recorder->physical || recorder->frames.size()<2) {recorder->status="Graba al menos dos poses para editar el tramo.";refresh();return;}
+        recorder->curveEditing=!recorder->curveEditing;
+        recorder->focus(index?index:1);
+        if (!recorder->curveEditing) {refresh();return;}
+        onClose(nullptr);
+        Notification::create("Mayus + arrastrar la linea o los tiradores verdes para curvar.",NotificationIcon::Info,4.f)->show();
+    }
+    void saveTurns(CCObject*) {
+        if (!index || index>recorder->curves.size() || recorder->physical) {
+            recorder->status="Selecciona la pose de destino del tramo.";refresh();return;
+        }
+        recorder->curves[index-1].turns=static_cast<int>(std::lround(number(turns,0.,-12.,12.)));
+        recorder->refreshPath();
+        recorder->status="Giro actualizado. Las vueltas se suman al giro entre poses.";
+        refresh();
+    }
+    void resetCurve(CCObject*) {
+        if (!index || index>recorder->curves.size()) return;
+        auto& curve=recorder->curves[index-1];curve.in={};curve.out={};
+        recorder->refreshPath();recorder->status="Tramo recto restaurado.";refresh();
+    }
     void previewRun(CCObject*) {readSettings();if (recorder->previewAnimation()) onClose(nullptr);else refresh();}
     void generate(CCObject*) {
         readSettings();
@@ -117,6 +149,13 @@ class AnimationPanel final : public WorkspacePopup {
     bool init(Recorder* state) {
         recorder=state;
         if (!surface(W,H,"Keyframe Studio","GRABA POSICION, ROTACION Y ESCALA   /   EXPORTACION NATIVA",skin::mint)) return false;
+        skin::round(m_background,12,239,496,33,8,skin::panel,skin::border,.4f);
+        curvesButton=chip("",71,255,100,22,menu_selector(AnimationPanel::editCurves));
+        chip("Enderezar",164,255,76,21,menu_selector(AnimationPanel::resetCurve));
+        label("Vueltas",210,255,8.7f,skin::dim,true);
+        turns=input(266,255,42,"0");
+        chip("Aplicar",319,255,58,21,menu_selector(AnimationPanel::saveTurns));
+        ghost=chip("",424,255,136,22,menu_selector(AnimationPanel::toggleGhost));
         skin::round(m_background,12,50,232,183,9,skin::panel,skin::border,.4f);
         skin::round(m_background,252,50,256,183,9,skin::panel,skin::border,.4f);
         headline=label("",28,218,11.f,skin::bright,true);
@@ -410,15 +449,42 @@ public:
     }
 };
 
+#include "AdvancedUi.inl"
+
 class Hub final : public WorkspacePopup {
-    std::array<Chip,5> pinned {};
+    struct Row {Chip icon,launch,pin;CCLabelTTF *headline=nullptr,*detail=nullptr;CCDrawNode* backdrop=nullptr;};
+    std::array<Row,5> rows{};
+    Chip basics,more;
+    int section=0;
     void refresh() {
-        for (std::size_t i=0;i<pinned.size();++i) {
-            auto flag=Mod::get()->getSettingValue<bool>(quick[i]);
-            pinned[i].text->setString(flag?"Fijado":"Fijar");
-            paint(pinned[i],flag?0x493268:skin::button,skin::bright,flag);
+        constexpr std::array desc {"Toma muestras, guarda colores y aplica RGB o HSV.",
+            "Reduce estructuras respetando la forma y las hitboxes.",
+            "Captura poses, dibuja curvas y exporta animaciones.",
+            "Simula gravedad, rampas y rebotes y hornea el recorrido.",
+            "Importa arte privado, GIF, hitboxes y objetos musicales.",
+            "Crea anillos, espirales u objetos sobre una curva.",
+            "Coloca pulsos y ajusta capturas a tu tempo.",
+            "Consulta que eventos se dispararon en la vista previa.",
+            "Guarda una animacion y vuelvela a aplicar a otra seleccion."};
+        paint(basics,section==0?0x493268:skin::button,skin::bright,section==0);
+        paint(more,section==1?0x493268:skin::button,skin::bright,section==1);
+        for (std::size_t i=0;i<rows.size();++i) {
+            auto at=std::size_t(section)*rows.size()+i;
+            auto& row=rows[i];
+            bool visible=at<names.size();
+            row.headline->setVisible(visible);row.detail->setVisible(visible);row.backdrop->setVisible(visible);
+            for (auto item:{row.icon.item,row.pin.item,row.launch.item}) {
+                item->setVisible(visible);item->setEnabled(visible);item->setTag(int(at));
+            }
+            if (!visible) continue;
+            row.headline->setString(names[at]);row.detail->setString(desc[at]);
+            row.icon.text->setString(icons[at]);primary(row.icon,hues[at]);
+            auto flag=Mod::get()->getSettingValue<bool>(quick[at]);
+            row.pin.text->setString(flag?"Fijado":"Fijar");
+            paint(row.pin,flag?0x493268:skin::button,skin::bright,flag);
         }
     }
+    void tab(CCObject* sender) {section=static_cast<CCNode*>(sender)->getTag();refresh();}
     void choose(CCObject* sender) {
         auto index=static_cast<CCNode*>(sender)->getTag();
         onClose(nullptr);
@@ -432,23 +498,20 @@ class Hub final : public WorkspacePopup {
         refresh();
     }
     bool init() override {
-        if (!surface(500,295,"Editor Tools","ESTUDIO CREATIVO   /   ATAJOS CONFIGURABLES",skin::lavender)) return false;
-        constexpr std::array desc {"Toma muestras, guarda colores y aplica RGB o HSV.",
-            "Reduce estructuras respetando la forma y las hitboxes.",
-            "Captura poses y exporta animaciones nativas.",
-            "Simula gravedad y rebotes y genera el recorrido.",
-            "Importa arte privado, hitboxes y objetos musicales."};
-        for (std::size_t i=0;i<names.size();++i) {
-            auto y=214.f-37.f*float(i);
-            skin::round(m_background,12,y-16,476,32,7,skin::panel,skin::border,.4f);
-            auto button=chip(icons[i],39,y,38,23,menu_selector(Hub::choose));
-            button.item->setTag(int(i));
-            primary(button,hues[i]);
-            label(names[i],67,y+5,10.7f,skin::bright,true);
-            label(desc[i],67,y-7,8.1f,skin::dim,true);
-            chip("Abrir",366,y,61,22,menu_selector(Hub::choose)).item->setTag(int(i));
-            pinned[i]=chip("",446,y,63,22,menu_selector(Hub::togglePin));
-            pinned[i].item->setTag(int(i));
+        if (!surface(500,327,"Editor Tools","ESTUDIO CREATIVO   /   ATAJOS CONFIGURABLES",skin::lavender)) return false;
+        basics=chip("Edicion y animacion",131,254,230,23,menu_selector(Hub::tab));basics.item->setTag(0);
+        more=chip("Patrones y utilidades",369,254,230,23,menu_selector(Hub::tab));more.item->setTag(1);
+        for (std::size_t i=0;i<rows.size();++i) {
+            auto& row=rows[i];
+            auto y=217.f-36.f*float(i);
+            row.backdrop=CCDrawNode::create();
+            m_background->addChild(row.backdrop);
+            skin::round(row.backdrop,12,y-16,476,32,7,skin::panel,skin::border,.4f);
+            row.icon=chip("",39,y,38,23,menu_selector(Hub::choose));
+            row.headline=label("",67,y+5,10.7f,skin::bright,true);
+            row.detail=label("",67,y-7,8.1f,skin::dim,true);
+            row.launch=chip("Abrir",366,y,61,22,menu_selector(Hub::choose));
+            row.pin=chip("",446,y,63,22,menu_selector(Hub::togglePin));
         }
         label("F7: herramientas    /    F6: capturar pose    /    Rueda: zoom con camara libre",24,25,8.5f,skin::dim,true);
         refresh();
@@ -473,6 +536,10 @@ void open(Tool tool) {
         case Tool::Animation: AnimationPanel::open();break;
         case Tool::Physics: PhysicsPanel::open();break;
         case Tool::Objects: PropsPanel::open();break;
+        case Tool::Patterns: PatternPanel::open();break;
+        case Tool::Rhythm: RhythmPanel::open();break;
+        case Tool::Inspector: InspectorPanel::open();break;
+        case Tool::Templates: TemplatePanel::open();break;
     }
 }
 }
