@@ -92,6 +92,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
             --title "Editor Tools ${GITHUB_REF_NAME}" \
             --notes "Adds grid pattern duplication, batch inspection, alignment controls, non-destructive onion opacity for native editor layers, advanced reference-layer management, and an optional keyframe timeline. Includes builds for Geometry Dash 2.2091 / Geode 6 and Geometry Dash 2.2081 / Geode 5." \
             release-assets/*.geode
