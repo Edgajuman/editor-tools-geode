@@ -141,3 +141,57 @@ public:
         node->autorelease();node->setID("akiomae.color-picker/curve-panel");node->activate();
     }
 };
+
+class CurveGeneratorPanel final : public WorkspacePopup {
+    CurveStampDraft* draft=nullptr;
+    Slider* quality=nullptr;
+    Chip align,edit,apply;
+    CCLabelTTF *status=nullptr,*density=nullptr;
+    void refresh() {
+        density->setString(fmt::format("{} piezas / calidad {}%",draft->count(),draft->getQuality()).c_str());
+        align.text->setString(draft->alignToCurve()?"Orientar con la tangente: SI":"Orientar con la tangente: NO");
+        paint(align,draft->alignToCurve()?0x493268:skin::button,skin::bright,draft->alignToCurve());
+        bounded(status,draft->status.empty()?"Selecciona una plantilla decorativa y curva la linea.":draft->status,485);
+    }
+    void take(CCObject*) {if (draft->begin()) {draft->setEditing(true);onClose(nullptr);}else refresh();}
+    void canvas(CCObject*) {
+        if (!draft->active()) {draft->status="Primero selecciona y toma la plantilla.";refresh();return;}
+        draft->setEditing(true);onClose(nullptr);
+        Notification::create("Arrastra extremos o tiradores verdes. Reabre para generar la curva.",NotificationIcon::Info,4.f)->show();
+    }
+    void onSlider(CCObject*) {
+        auto value=static_cast<unsigned>(std::lround(std::clamp(quality->getValue(),0.f,1.f)*99.f))+1;
+        draft->setQuality(value);refresh();
+    }
+    void toggleAlign(CCObject*) {draft->toggleTangent();refresh();}
+    void generate(CCObject*) {
+        if (!draft->apply()) {refresh();return;}
+        auto message=draft->status;onClose(nullptr);
+        Notification::create(message,NotificationIcon::Success,3.5f)->show();
+    }
+    bool init() {
+        draft=CurveStampDraft::from(LevelEditorLayer::get());
+        if (!draft) return false;
+        if (!surface(535,299,"Generador de curvas","DECORACION SIN HITBOX   /   COPIAS UNIFORMES SOBRE UNA CURVA",hues[10])) return false;
+        help(GuidePage::Bend,Tool::CurveGenerator);
+        skin::round(m_background,12,51,511,176,9,skin::panel,skin::border,.45f);
+        label("Calidad alta crea mas piezas; baja produce una curva mas poligonal.",25,205,8.6f,skin::dim,true);
+        quality=Slider::create(this,menu_selector(CurveGeneratorPanel::onSlider),.78f);
+        if (!quality) return false;
+        quality->setPosition({188,181});quality->setValue(float(draft->getQuality()-1)/99.f);m_mainLayer->addChild(quality,1);
+        density=label("",452,181,8.2f,skin::mint);
+        primary(chip("Tomar seleccion",130,146,205,22,menu_selector(CurveGeneratorPanel::take)),hues[10]);
+        edit=chip("Editar curva en lienzo",367,146,210,22,menu_selector(CurveGeneratorPanel::canvas));
+        align=chip("",254,114,225,21,menu_selector(CurveGeneratorPanel::toggleAlign));
+        label("El original se conserva; Ctrl+Z deshace las copias.",25,81,8.4f,skin::dim,true);
+        status=label("",24,25,8.5f,skin::dim,true);
+        apply=chip("Generar curva",459,43,120,22,menu_selector(CurveGeneratorPanel::generate));
+        primary(apply,hues[10]);refresh();return true;
+    }
+public:
+    static void open() {
+        auto node=new CurveGeneratorPanel;
+        if (!node->init()) {delete node;return;}
+        node->autorelease();node->setID("akiomae.color-picker/curve-generator");node->activate();
+    }
+};

@@ -2,15 +2,17 @@ namespace tools_ui {
 using namespace picker::studio;
 using picker::props::Kind;
 
-enum class Tool : int { Picker, Optimize, Animation, Physics, Objects, Patterns, Rhythm, Inspector, Templates, ObjectBend };
+enum class Tool : int { Picker, Optimize, Animation, Physics, Objects, Patterns, Rhythm, Inspector, Templates, ObjectBend, CurveGenerator, Reference, Spacing, BatchInspector, OnionLayers, ReferenceLayers };
 enum class GuidePage : int { Start, Test, Bend, Animation, Patterns, Studio };
-constexpr std::array<char const*,10> names {"Color Picker","Optimizador","Keyframes","Fisicas","Objetos locales",
-    "Generador de patrones","Marcadores de ritmo","Inspector de triggers","Plantillas","Curvar objetos"};
-constexpr std::array<char const*,10> icons {"RGB","OPT","KEY","PHY","ART","PAT","BPM","LOG","TPL","CRV"};
-constexpr std::array<char const*,10> quick {"quick-colors","quick-optimize","quick-keyframes","quick-physics","quick-objects",
-    "quick-patterns","quick-rhythm","quick-inspector","quick-templates","quick-bend"};
-constexpr std::array<unsigned,10> hues {skin::lavender,0xaabffa,skin::mint,0xf8bd90,0xf2acd6,
-    0xd2b4ff,0x7bead0,0xf9bd87,0xaec2ff,0x7fe9c8};
+constexpr std::array<char const*,16> names {"Color Picker","Optimizador","Keyframes","Fisicas","Objetos locales",
+    "Generador de patrones","Marcadores de ritmo","Inspector de triggers","Plantillas","Curvar objetos",
+    "Generador de curvas","Assets Reference","Distribuir objetos","Inspeccion por lotes","Capas onion","Capas de referencia"};
+constexpr std::array<char const*,16> icons {"RGB","OPT","KEY","PHY","ART","PAT","BPM","LOG","TPL","CRV","GEN","REF","SPC","BCH","ONI","LAY"};
+constexpr std::array<char const*,16> quick {"quick-colors","quick-optimize","quick-keyframes","quick-physics","quick-objects",
+    "quick-patterns","quick-rhythm","quick-inspector","quick-templates","quick-bend","quick-curve-generator","quick-reference","quick-spacing",
+    "quick-batch-inspector","quick-onion-layers","quick-reference-layers"};
+constexpr std::array<unsigned,16> hues {skin::lavender,0xaabffa,skin::mint,0xf8bd90,0xf2acd6,
+    0xd2b4ff,0x7bead0,0xf9bd87,0xaec2ff,0x7fe9c8,0xf6bd75,0xf2acd6,0x95baff,0x7bead0,0x83d9c5,0xeab2de};
 void open(Tool tool);
 void openGuide(GuidePage page,std::optional<Tool> back={});
 bool toggleHub();
@@ -66,9 +68,12 @@ class AnimationPanel final : public WorkspacePopup {
     Recorder* recorder=nullptr;
     CCLabelTTF *headline=nullptr,*status=nullptr,*duration=nullptr;
     TextInput *step=nullptr,*segment=nullptr,*startOffset=nullptr,*turns=nullptr;
-    Chip loop,easing,record,ghost,curvesButton;
+    Chip loop,easing,record,ghost,curvesButton,timelineMode,prevButton,nextButton;
+    Slider* timelineSlider=nullptr;
+    CCDrawNode* timelineArt=nullptr;
     std::array<Chip,5> keyItems;
     std::size_t page=0,index=0;
+    bool advancedTimeline=false;
 
     void readSettings() {
         recorder->step=number(step,recorder->step,.025,20.);
@@ -89,11 +94,30 @@ class AnimationPanel final : public WorkspacePopup {
         paint(ghost,recorder->ghostPoses()?0x493268:skin::button,skin::bright,recorder->ghostPoses());
         curvesButton.text->setString(recorder->curveEditing?"Curvas activas":"Editar curvas");
         paint(curvesButton,recorder->curveEditing?0x493268:skin::button,skin::bright,recorder->curveEditing);
+        timelineMode.text->setString(advancedTimeline?"Linea de tiempo":"Lista de poses");
+        paint(timelineMode,advancedTimeline?0x493268:skin::button,skin::bright,advancedTimeline);
+        auto timelineVisible=advancedTimeline && length>1;
+        timelineArt->setVisible(advancedTimeline);
+        timelineSlider->setVisible(timelineVisible);timelineSlider->setOpacity(timelineVisible?255:105);
+        prevButton.item->setVisible(!advancedTimeline);prevButton.item->setEnabled(!advancedTimeline);
+        nextButton.item->setVisible(!advancedTimeline);nextButton.item->setEnabled(!advancedTimeline);
+        for (auto& button:keyItems) {button.item->setVisible(!advancedTimeline);button.item->setEnabled(!advancedTimeline);}
+        timelineArt->clear();
+        if (advancedTimeline && length>1) {
+            auto left=279.f,right=493.f,y=157.f;
+            timelineArt->drawSegment({left,y},{right,y},1.2f,ccc4f(.43f,.34f,.55f,.9f));
+            auto end=std::max(.001,seconds);
+            for (std::size_t i=0;i<length;++i) {
+                auto x=left+(right-left)*float(recorder->frames[i].at/end);
+                timelineArt->drawDot({x,y},i==index?4.1f:2.1f,i==index?ccc4f(.52f,1.f,.82f,1.f):ccc4f(.75f,.64f,.91f,.94f));
+            }
+            timelineSlider->setValue(float(recorder->frames[index].at/end));
+        } else if (advancedTimeline) bounded(status,length<2?"Captura dos o mas poses para usar la linea de tiempo.":recorder->status,478);
         for (std::size_t i=0;i<keyItems.size();++i) {
             auto at=page*keyItems.size()+i;
             auto& button=keyItems[i];
-            button.item->setVisible(at<length);
-            button.item->setEnabled(at<length);
+            button.item->setVisible(!advancedTimeline && at<length);
+            button.item->setEnabled(!advancedTimeline && at<length);
             if (at>=length) continue;
             auto const& f=recorder->frames[at];
             auto point=center(f.poses);
@@ -113,6 +137,24 @@ class AnimationPanel final : public WorkspacePopup {
     }
     void prev(CCObject*) {if(page) --page;refresh();}
     void next(CCObject*) {if((page+1)*keyItems.size()<recorder->frames.size()) ++page;refresh();}
+    void toggleTimeline(CCObject*) {
+        advancedTimeline=!advancedTimeline;
+        Mod::get()->setSavedValue("keyframes-advanced-timeline",advancedTimeline);
+        page=0;refresh();
+    }
+    void seekTimeline(CCObject*) {
+        if (recorder->frames.size()<2) return;
+        auto end=recorder->frames.back().at;
+        auto target=timelineSlider->getValue()*end;
+        auto it=std::ranges::min_element(recorder->frames,[&](Frame const& a,Frame const& b) {
+            return std::abs(a.at-target)<std::abs(b.at-target);
+        });
+        index=static_cast<std::size_t>(it-recorder->frames.begin());
+        recorder->focus(index);
+        turns->setString(index && index<=recorder->curves.size()?std::to_string(recorder->curves[index-1].turns):"0");
+        segment->setString(fmt::format("{:.3f}",index?recorder->frames[index].at-recorder->frames[index-1].at:0.).c_str());
+        refresh();
+    }
     void timing(CCObject*) {
         readSettings();
         if (recorder->physical || !index) recorder->status="Elige una pose intermedia de la grabacion para editar su duracion.";
@@ -168,6 +210,7 @@ class AnimationPanel final : public WorkspacePopup {
     }
     bool init(Recorder* state) {
         recorder=state;
+        advancedTimeline=Mod::get()->getSavedValue<bool>("keyframes-advanced-timeline",false);
         if (!surface(W,H,"Keyframe Studio","GRABA POSICION, ROTACION Y ESCALA   /   EXPORTACION NATIVA",skin::mint)) return false;
         help(GuidePage::Animation,Tool::Animation);
         chip("Curvar objetos",W-132,H-33,105,21,menu_selector(AnimationPanel::bendSelection));
@@ -182,6 +225,7 @@ class AnimationPanel final : public WorkspacePopup {
         skin::round(m_background,252,50,256,183,9,skin::panel,skin::border,.4f);
         headline=label("",28,218,11.f,skin::bright,true);
         duration=label("",467,217,9.2f,skin::mint);
+        timelineMode=chip("",363,218,100,19,menu_selector(AnimationPanel::toggleTimeline));
         label("Paso de captura (s)",25,197,9.1f,skin::dim,true);
         step=input(188,196,62,fmt::format("{:.2f}",recorder->step));
         label("Arranque: desplazamiento X",25,169,8.7f,skin::dim,true);
@@ -199,9 +243,14 @@ class AnimationPanel final : public WorkspacePopup {
             b.item->setTag(int(i));
             keyItems[i]=b;
         }
-        chip("<",276,95,23,16,menu_selector(AnimationPanel::prev));
+        prevButton=chip("<",276,95,23,16,menu_selector(AnimationPanel::prev));
         chip("Quitar ultima",380,95,115,16,menu_selector(AnimationPanel::erase));
-        chip(">",485,95,23,16,menu_selector(AnimationPanel::next));
+        nextButton=chip(">",485,95,23,16,menu_selector(AnimationPanel::next));
+        timelineArt=CCDrawNode::create();m_mainLayer->addChild(timelineArt,1);
+        timelineSlider=Slider::create(this,menu_selector(AnimationPanel::seekTimeline),.75f);
+        if (!timelineSlider) return false;
+        timelineSlider->setPosition({386,157});timelineSlider->setLiveDragging(true);m_mainLayer->addChild(timelineSlider,2);
+        timelineArt->setVisible(false);timelineSlider->setVisible(false);timelineSlider->setOpacity(105);
         chip("Ver recorrido",321,66,112,23,menu_selector(AnimationPanel::previewRun));
         primary(chip("Crear triggers",437,66,111,23,menu_selector(AnimationPanel::generate)),skin::mint);
         status=label("",24,25,9.f,skin::dim,true);
@@ -308,17 +357,19 @@ class PropsPanel final : public WorkspacePopup {
     static constexpr float W=535,H=299;
     static inline bool choosing=false;
     std::array<Chip,5> rows {};
-    std::array<Chip,4> modes {};
+    std::array<Chip,5> modes {};
     std::size_t page=0;
     std::string picked,statusText;
     CCLabelTTF *status=nullptr,*pages=nullptr;
-    TextInput *title=nullptr,*artW=nullptr,*artH=nullptr,*hitW=nullptr,*hitH=nullptr,*pulse=nullptr;
-    Chip place,savePreset;
+    TextInput *title=nullptr,*artW=nullptr,*artH=nullptr,*hitW=nullptr,*hitH=nullptr,*pulse=nullptr,*opacity=nullptr,*frameCount=nullptr;
+    Chip place,savePreset,framePrev,frameToggle,frameNext;
     CCSprite* thumbnail=nullptr;
     std::shared_ptr<picker::props::Media> thumbMedia;
     double thumbClock=0.;
+    std::size_t thumbIndex=0;
+    bool thumbPaused=false;
     Kind mode=Kind::Decoration;
-    bool closed=false;
+    bool closed=false,referenceOnly=false;
 
     void refresh() {
         auto const& assets=picker::props::Library::get().assets();
@@ -342,7 +393,8 @@ class PropsPanel final : public WorkspacePopup {
         for (auto field:{title,artW,artH}) field->setEnabled(exists);
         for (auto field:{hitW,hitH}) field->setEnabled(exists && (mode==Kind::Solid || mode==Kind::Hazard));
         pulse->setEnabled(exists && mode==Kind::Music);
-        bounded(status,statusText.empty()?"Arte local: los demas solo reciben el objeto nativo, no la imagen.":statusText,494);
+        opacity->setEnabled(exists && mode==Kind::Reference);
+        bounded(status,statusText.empty()?mode==Kind::Reference?"Referencia privada: se muestra en el editor y no en el gameplay.":"Arte local: los demas solo reciben el objeto nativo, no la imagen.":statusText,494);
     }
     void select(std::string id) {
         if (thumbnail) {thumbnail->removeFromParent();thumbnail=nullptr;}
@@ -350,31 +402,52 @@ class PropsPanel final : public WorkspacePopup {
         auto& library=picker::props::Library::get();
         auto p=library.lookup(id);
         if (!p) {picked.clear();refresh();return;}
-        picked=std::move(id);mode=p->kind;
+        picked=std::move(id);mode=referenceOnly?Kind::Reference:p->kind;
         title->setString(p->label.c_str());
         artW->setString(fmt::format("{:.2f}",p->width).c_str());
         artH->setString(fmt::format("{:.2f}",p->height).c_str());
         hitW->setString(fmt::format("{:.2f}",p->hitWidth).c_str());
         hitH->setString(fmt::format("{:.2f}",p->hitHeight).c_str());
         pulse->setString(fmt::format("{:.0f}",100*p->pulse).c_str());
+        opacity->setString(fmt::format("{:.0f}",100*p->opacity).c_str());
         thumbMedia=library.spriteMedia(picked);
-        thumbClock=0.;
+        thumbClock=0.;thumbIndex=0;thumbPaused=false;
         if (thumbMedia) {
             thumbnail=CCSprite::createWithTexture(thumbMedia->at());
             if (thumbnail) {
                 auto dim=thumbnail->getContentSize();
-                thumbnail->setScale(54.f/std::max({dim.width,dim.height,1.f}));
-                thumbnail->setPosition({231,193});
+                thumbnail->setScale(32.f/std::max({dim.width,dim.height,1.f}));
+                thumbnail->setPosition({231,203});
                 m_mainLayer->addChild(thumbnail,2);
                 if (thumbMedia->animated()) schedule(schedule_selector(PropsPanel::advanceThumb),1.f/40.f);
             }
         }
+        auto animated=thumbMedia && thumbMedia->animated();
+        for (auto button:{framePrev.item,frameToggle.item,frameNext.item}) {button->setVisible(animated);button->setEnabled(animated);}
         refresh();
     }
     void advanceThumb(float dt) {
-        if (!thumbnail || !thumbMedia) return;
+        if (!thumbnail || !thumbMedia || thumbPaused) return;
         thumbClock+=std::clamp<double>(dt,0.,.15)*1000.;
         if (auto frame=thumbMedia->at(thumbClock);frame!=thumbnail->getTexture()) thumbnail->setTexture(frame);
+        auto seek=static_cast<unsigned>(std::fmod(thumbClock,double(thumbMedia->frames.back().endMs)));
+        auto frame=std::upper_bound(thumbMedia->frames.begin(),thumbMedia->frames.end(),seek,[](unsigned t,auto const& f){return t<f.endMs;});
+        thumbIndex=frame==thumbMedia->frames.end()?0:std::size_t(frame-thumbMedia->frames.begin());
+    }
+    void frameAt(std::size_t index) {
+        if (!thumbnail || !thumbMedia || !thumbMedia->animated()) return;
+        thumbPaused=true;thumbIndex=index%thumbMedia->frames.size();
+        thumbClock=thumbIndex?thumbMedia->frames[thumbIndex-1].endMs:0.;
+        thumbnail->setTexture(thumbMedia->frames[thumbIndex].texture.data());
+        frameToggle.text->setString("▶");
+    }
+    void prevFrame(CCObject*) {if (thumbMedia && thumbMedia->animated()) frameAt((thumbIndex+thumbMedia->frames.size()-1)%thumbMedia->frames.size());}
+    void nextFrame(CCObject*) {if (thumbMedia && thumbMedia->animated()) frameAt((thumbIndex+1)%thumbMedia->frames.size());}
+    void toggleFrames(CCObject*) {
+        thumbPaused=!thumbPaused;
+        frameToggle.text->setString(thumbPaused?"▶":"Ⅱ");
+        if (!thumbPaused && thumbMedia && thumbIndex<thumbMedia->frames.size())
+            thumbClock=thumbIndex?thumbMedia->frames[thumbIndex-1].endMs:0.;
     }
     std::optional<picker::props::Preset> current() {
         const auto p=picker::props::Library::get().lookup(picked);
@@ -386,13 +459,14 @@ class PropsPanel final : public WorkspacePopup {
         next.width=number(artW,p->width,4,480);next.height=number(artH,p->height,4,480);
         next.hitWidth=number(hitW,p->hitWidth,3,240);next.hitHeight=number(hitH,p->hitHeight,3,240);
         next.pulse=number(pulse,p->pulse*100,0,150)*.01;
+        next.opacity=number(opacity,p->opacity*100,5,100)*.01;
         return next;
     }
     void importFile(CCObject*) {
         if (choosing) return;
         using namespace geode::utils::file;
         FilePickOptions options;
-        options.filters.push_back({"Imagen PNG, JPEG o GIF",{"*.png","*.jpg","*.jpeg","*.gif"}});
+        options.filters.push_back({"Imagen PNG, JPEG, GIF o video",{"*.png","*.jpg","*.jpeg","*.gif","*.mp4","*.m4v","*.mov","*.avi","*.wmv"}});
         choosing=true;
         async::spawn(pick(PickMode::OpenFile,std::move(options)),[self=Ref(this)](PickResult result) {
             choosing=false;
@@ -402,10 +476,15 @@ class PropsPanel final : public WorkspacePopup {
             auto& library=picker::props::Library::get();
             std::string error;
             std::shared_ptr<picker::props::Media> preview;
-            auto id=library.import(std::filesystem::path(selected->native()),error,preview);
+            auto source=std::filesystem::path(selected->native());
+            auto extension=source.extension().string();
+            std::ranges::transform(extension,extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+            bool video=extension==".mp4" || extension==".m4v" || extension==".mov" || extension==".avi" || extension==".wmv";
+            auto frames=static_cast<unsigned>(std::lround(number(self->frameCount,30,1,45)));
+            auto id=video?library.importVideo(source,frames,error,preview):library.import(source,error,preview);
             if (id.empty()) {self->statusText=std::move(error);self->refresh();return;}
             self->page=(library.assets().size()-1)/self->rows.size();
-            self->statusText="Imagen importada. Ajusta el tipo y el tamano antes de colocarla.";
+            self->statusText=video?fmt::format("Video muestreado a {} cuadros. Ajusta opacidad y tamano.",frames):"Imagen/GIF importado. Ajusta tipo, opacidad y tamano.";
             self->select(std::move(id));
         });
     }
@@ -433,11 +512,14 @@ class PropsPanel final : public WorkspacePopup {
             Notification::create("Objeto local colocado en el centro de la vista.",NotificationIcon::Success,2.4f)->show();
         }
     }
-    bool init() override {
-        if (!surface(W,H,"Objetos locales","BIBLIOTECA PRIVADA   /   TEXTURAS SIN SUBIR A INTERNET",hues[4])) return false;
+    bool init(Kind initial=Kind::Decoration) {
+        mode=initial;
+        auto titleText=initial==Kind::Reference?"Assets Reference":"Objetos locales";
+        auto subtitle=initial==Kind::Reference?"IMAGENES DE REFERENCIA   /   SOLO VISIBLES EN EL EDITOR":"BIBLIOTECA PRIVADA   /   TEXTURAS SIN SUBIR A INTERNET";
+        if (!surface(W,H,titleText,subtitle,hues[4])) return false;
         skin::round(m_background,12,48,174,189,9,skin::panel,skin::border,.4f);
         skin::round(m_background,195,48,328,189,9,skin::panel,skin::border,.4f);
-        primary(chip("Importar imagen / GIF",99,219,149,23,menu_selector(PropsPanel::importFile)),hues[4]);
+        primary(chip("Importar imagen / GIF / video",99,219,149,23,menu_selector(PropsPanel::importFile)),hues[4]);
         for (std::size_t i=0;i<rows.size();++i) {
             rows[i]=chip("",99,192.f-24.f*float(i),149,20,menu_selector(PropsPanel::row));
             rows[i].item->setTag(int(i));
@@ -449,18 +531,30 @@ class PropsPanel final : public WorkspacePopup {
         label("NOMBRE LOCAL",269,219,7.8f,skin::dim,true);
         title=input(388,194,247,"",false);
         for (std::size_t i=0;i<modes.size();++i) {
-            modes[i]=chip(picker::props::name(static_cast<Kind>(i)),237.f+81.f*float(i),152,76,19,menu_selector(PropsPanel::setKind));
+            auto row=i<3?0u:1u;
+            auto col=i<3?i:i-3;
+            auto x=i<3?278.f+82.f*float(col):319.f+82.f*float(col);
+            auto y=row?130.f:153.f;
+            modes[i]=chip(picker::props::name(static_cast<Kind>(i)),x,y,76,19,menu_selector(PropsPanel::setKind));
             modes[i].item->setTag(int(i));
         }
-        label("Imagen W / H",204,125,8.6f,skin::dim,true);
-        artW=input(312,125,55,"60");artH=input(369,125,55,"60");
-        label("Hitbox W / H",204,98,8.6f,skin::dim,true);
-        hitW=input(312,98,55,"30");hitH=input(369,98,55,"30");
+        label("Imagen W / H",204,106,8.6f,skin::dim,true);
+        artW=input(312,106,55,"60");artH=input(369,106,55,"60");
+        label("Hitbox W / H",204,80,8.6f,skin::dim,true);
+        hitW=input(312,80,55,"30");hitH=input(369,80,55,"30");
         label("Pulso %",464,124,8.6f);
-        pulse=input(465,99,68,"35");
-        savePreset=chip("Guardar ajustes",289,65,157,21,menu_selector(PropsPanel::save));
-        place=chip("Colocar objeto",448,65,139,21,menu_selector(PropsPanel::insert));
-        status=label("",24,25,8.9f,skin::dim,true);
+        pulse=input(465,106,68,"35");
+        label("Opacidad %",464,98,8.2f);
+        opacity=input(465,80,68,"55");
+        label("Cuadros",205,64,8.2f,skin::dim,true);
+        frameCount=input(253,64,50,"30");frameCount->setFilter("0123456789");frameCount->setMaxCharCount(2);
+        framePrev=chip("‹",210,173,19,17,menu_selector(PropsPanel::prevFrame));
+        frameToggle=chip("Ⅱ",234,173,19,17,menu_selector(PropsPanel::toggleFrames));
+        frameNext=chip("›",258,173,19,17,menu_selector(PropsPanel::nextFrame));
+        framePrev.item->setVisible(false);frameToggle.item->setVisible(false);frameNext.item->setVisible(false);
+        savePreset=chip("Guardar ajustes",289,42,157,21,menu_selector(PropsPanel::save));
+        place=chip("Colocar objeto",448,42,139,21,menu_selector(PropsPanel::insert));
+        status=label("",24,16,8.9f,skin::dim,true);
         auto const& list=picker::props::Library::get().assets();
         if (!list.empty()) select(list.front().id);else refresh();
         return true;
@@ -474,6 +568,14 @@ public:
         node->setID("akiomae.color-picker/props");
         node->activate();
     }
+    static void openReference() {
+        auto node=new PropsPanel;
+        node->referenceOnly=true;
+        if (!node->init(Kind::Reference)) {delete node;return;}
+        node->autorelease();
+        node->setID("akiomae.color-picker/reference-assets");
+        node->activate();
+    }
 };
 
 #include "AdvancedUi.inl"
@@ -481,7 +583,7 @@ public:
 class Hub final : public WorkspacePopup {
     struct Row {Chip icon,launch,pin;CCLabelTTF *headline=nullptr,*detail=nullptr;CCDrawNode* backdrop=nullptr;};
     std::array<Row,5> rows{};
-    Chip basics,more;
+    std::array<Chip,4> tabs{};
     int section=0;
     void refresh() {
         constexpr std::array desc {"Toma muestras, guarda colores y aplica RGB o HSV.",
@@ -493,9 +595,14 @@ class Hub final : public WorkspacePopup {
             "Coloca pulsos y ajusta capturas a tu tempo.",
             "Consulta que eventos se dispararon en la vista previa.",
             "Guarda una animacion y vuelvela a aplicar a otra seleccion.",
-            "Deforma una fila de bloques o pinchos con tiradores."};
-        paint(basics,section==0?0x493268:skin::button,skin::bright,section==0);
-        paint(more,section==1?0x493268:skin::button,skin::bright,section==1);
+            "Deforma una fila de bloques o pinchos con tiradores.",
+            "Dibuja una curva con una pieza decorativa y define su densidad.",
+            "Importa PNG, JPEG o GIF privado como referencia del editor.",
+            "Ajusta en simultaneo el espaciado horizontal y vertical.",
+            "Resume tipos, capas, limites, grupos y escala de una seleccion.",
+            "Controla la opacidad temporal de cada capa nativa del editor.",
+            "Ordena, oculta y ajusta la opacidad de cada referencia."};
+        for (std::size_t i=0;i<tabs.size();++i) paint(tabs[i],section==int(i)?0x493268:skin::button,skin::bright,section==int(i));
         for (std::size_t i=0;i<rows.size();++i) {
             auto at=std::size_t(section)*rows.size()+i;
             auto& row=rows[i];
@@ -528,8 +635,11 @@ class Hub final : public WorkspacePopup {
     bool init() override {
         if (!surface(500,327,"Editor Tools","ESTUDIO CREATIVO   /   ATAJOS CONFIGURABLES",skin::lavender)) return false;
         help(GuidePage::Start);
-        basics=chip("Edicion y animacion",131,254,230,23,menu_selector(Hub::tab));basics.item->setTag(0);
-        more=chip("Patrones y utilidades",369,254,230,23,menu_selector(Hub::tab));more.item->setTag(1);
+        constexpr std::array labels {"Edicion y animacion","Patrones y guias","Herramientas extra","Capas y seleccion"};
+        for (std::size_t i=0;i<tabs.size();++i) {
+            tabs[i]=chip(labels[i],90.f+107.f*float(i),254,104,23,menu_selector(Hub::tab));
+            tabs[i].item->setTag(int(i));
+        }
         for (std::size_t i=0;i<rows.size();++i) {
             auto& row=rows[i];
             auto y=217.f-36.f*float(i);
@@ -570,6 +680,12 @@ void open(Tool tool) {
         case Tool::Inspector: InspectorPanel::open();break;
         case Tool::Templates: TemplatePanel::open();break;
         case Tool::ObjectBend: ObjectCurvePanel::open();break;
+        case Tool::CurveGenerator: CurveGeneratorPanel::open();break;
+        case Tool::Reference: PropsPanel::openReference();break;
+        case Tool::Spacing: SpacingPanel::open();break;
+        case Tool::BatchInspector: BatchInspectorPanel::open();break;
+        case Tool::OnionLayers: OnionLayersPanel::open();break;
+        case Tool::ReferenceLayers: ReferenceLayersPanel::open();break;
     }
 }
 bool toggleHub() {return Hub::toggle();}

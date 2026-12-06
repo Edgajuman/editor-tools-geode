@@ -3,17 +3,32 @@
 #include <Geode/Geode.hpp>
 #include <windows.h>
 #include <wincodec.h>
+#include <mfapi.h>
+#include <mfreadwrite.h>
+#include <mferror.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <memory>
 #include <tuple>
+#include <cstdint>
 
 namespace picker::props {
 using namespace geode::prelude;
 using Bytes=std::vector<unsigned char>;
 inline constexpr std::size_t byteLimit=5u*1024*1024;
+inline constexpr std::size_t videoPayloadLimit=24u*1024*1024;
 inline constexpr unsigned dimensionLimit=2048,frameLimit=180;
+inline std::uint32_t little32(Bytes const& bytes,std::size_t at) {
+    return std::uint32_t(bytes[at])|(std::uint32_t(bytes[at+1])<<8)|(std::uint32_t(bytes[at+2])<<16)|(std::uint32_t(bytes[at+3])<<24);
+}
+inline bool videoPayload(Bytes const& bytes) {
+    if (bytes.size()<16 || bytes[0]!='A' || bytes[1]!='K' || bytes[2]!='R' || bytes[3]!='F') return false;
+    auto width=little32(bytes,4),height=little32(bytes,8),count=little32(bytes,12);
+    if (!width || !height || width>480 || height>270 || !count || count>45) return false;
+    auto frame=std::size_t(width)*height*4;
+    return bytes.size()==16+std::size_t(count)*(4+frame);
+}
 inline bool gifHeader(Bytes const& bytes) {
     if (bytes.size()<14) return false;
     auto id=std::string_view(reinterpret_cast<char const*>(bytes.data()),6);
@@ -110,6 +125,20 @@ inline void combine(Bytes& canvas,unsigned width,Tile tile,Bytes const& rgba) {
 }
 inline std::shared_ptr<Media> decode(Bytes& bytes) {
     if (bytes.empty()) return {};
+    if (videoPayload(bytes)) {
+        auto width=little32(bytes,4),height=little32(bytes,8),count=little32(bytes,12);
+        auto result=std::make_shared<Media>();
+        result->frames.reserve(count);
+        std::size_t cursor=16;unsigned elapsed=0;
+        auto pixels=std::size_t(width)*height*4;
+        for (unsigned i=0;i<count;++i) {
+            auto delay=std::clamp(little32(bytes,cursor),20u,10000u);cursor+=4;
+            auto texture=upload(Bytes(bytes.begin()+static_cast<std::ptrdiff_t>(cursor),bytes.begin()+static_cast<std::ptrdiff_t>(cursor+pixels)),width,height);
+            if (!texture.data()) return {};
+            cursor+=pixels;elapsed+=delay;result->frames.push_back({std::move(texture),elapsed});
+        }
+        return result;
+    }
     Apartment apartment;
     if (FAILED(apartment.status) && apartment.status!=RPC_E_CHANGED_MODE) return {};
     Com<IWICImagingFactory> factory;
@@ -188,6 +217,81 @@ inline std::shared_ptr<Media> decode(Bytes& bytes) {
         else if (tile.disposal==3) canvas.swap(previous);
     }
     return result;
+}
+inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std::string& error) {
+    auto fail=[&](char const* message){error=message;return Bytes{};};
+    if (requested<1 || requested>45) return fail("Elige entre 1 y 45 fotogramas para el video.");
+    Apartment apartment;
+    if (FAILED(apartment.status) && apartment.status!=RPC_E_CHANGED_MODE) return fail("No se pudo iniciar el decodificador multimedia de Windows.");
+    auto started=MFStartup(MF_VERSION,MFSTARTUP_LITE);
+    if (FAILED(started)) return fail("Windows Media Foundation no esta disponible para decodificar este video.");
+    struct Shutdown {~Shutdown(){MFShutdown();}} shutdown;
+    Com<IMFSourceReader> reader;
+    auto source=path.wstring();
+    if (FAILED(MFCreateSourceReaderFromURL(source.c_str(),nullptr,reader.put()))) return fail("No se pudo abrir el archivo de video.");
+    Com<IMFMediaType> output;
+    if (FAILED(MFCreateMediaType(output.put())) || FAILED(output->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video)) ||
+        FAILED(output->SetGUID(MF_MT_SUBTYPE,MFVideoFormat_RGB32)) ||
+        FAILED(reader->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,nullptr,output.value)))
+        return fail("El video no contiene una pista visual que Windows pueda decodificar.");
+    Com<IMFMediaType> current;
+    UINT32 width=0,height=0;
+    if (FAILED(reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,current.put())) ||
+        FAILED(MFGetAttributeSize(current.value,MF_MT_FRAME_SIZE,&width,&height)) || !width || !height || width>8192 || height>8192)
+        return fail("No se pudo leer la resolucion del video.");
+    UINT32 rawStride=0;
+    current->GetUINT32(MF_MT_DEFAULT_STRIDE,&rawStride);
+    LONG stride=static_cast<LONG>(rawStride);
+    if (!stride) stride=static_cast<LONG>(width*4);
+    UINT64 duration=0;
+    PROPVARIANT durationValue{};PropVariantInit(&durationValue);
+    if (SUCCEEDED(reader->GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE,MF_PD_DURATION,&durationValue)) && durationValue.vt==VT_UI8)
+        duration=durationValue.uhVal.QuadPart;
+    PropVariantClear(&durationValue);
+    if (!duration) return fail("No se pudo determinar la duracion del video.");
+    auto ratio=std::min({1.,480./double(width),270./double(height)});
+    auto outW=std::max(1u,static_cast<unsigned>(std::lround(width*ratio)));
+    auto outH=std::max(1u,static_cast<unsigned>(std::lround(height*ratio)));
+    auto delay=static_cast<unsigned>(std::clamp<UINT64>(duration/10000/std::max(1u,requested),20,10000));
+    Bytes payload{'A','K','R','F'};
+    auto append=[&](std::uint32_t value){for (int i=0;i<4;++i) payload.push_back(static_cast<unsigned char>(value>>(8*i)));};
+    append(outW);append(outH);append(requested);
+    auto pixelBytes=std::size_t(outW)*outH*4;
+    if (16+std::size_t(requested)*(4+pixelBytes)>videoPayloadLimit) return fail("La resolucion y cantidad de cuadros supera el limite local de 24 MB.");
+    for (unsigned frameIndex=0;frameIndex<requested;++frameIndex) {
+        auto target=duration*frameIndex/requested;
+        Com<IMFSample> sample;
+        LONGLONG timestamp=0;
+        DWORD flags=0,stream=0;
+        for (unsigned attempts=0;attempts<100000;++attempts) {
+            if (FAILED(reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM,0,&stream,&flags,&timestamp,sample.put()))) return fail("El video se interrumpio durante la decodificacion.");
+            if (flags&MF_SOURCE_READERF_ENDOFSTREAM) return fail("El video termino antes de completar los fotogramas elegidos.");
+            if (sample.value && timestamp>=static_cast<LONGLONG>(target)) break;
+            if (sample.value) sample.value->Release();
+            sample.value=nullptr;
+        }
+        if (!sample.value) return fail("No se encontro un fotograma decodificable en una de las posiciones solicitadas.");
+        Com<IMFMediaBuffer> buffer;
+        if (FAILED(sample->ConvertToContiguousBuffer(buffer.put()))) return fail("No se pudo leer un fotograma del video.");
+        BYTE* sourcePixels=nullptr;DWORD maximum=0,length=0;
+        if (FAILED(buffer->Lock(&sourcePixels,&maximum,&length))) return fail("No se pudo acceder a los pixeles del video.");
+        auto unlock=[&]{buffer->Unlock();};
+        auto absStride=static_cast<std::size_t>(std::abs(stride));
+        if (length<absStride*height || absStride<width*4) {unlock();return fail("El decodificador entrego un fotograma incompleto.");}
+        append(delay);
+        auto start=payload.size();payload.resize(start+pixelBytes);
+        for (unsigned y=0;y<outH;++y) {
+            auto sy=std::min(height-1,static_cast<unsigned>((std::uint64_t(y)*height)/outH));
+            auto row=sourcePixels+(stride<0?std::size_t(height-1-sy)*absStride:std::size_t(sy)*absStride);
+            for (unsigned x=0;x<outW;++x) {
+                auto sx=std::min(width-1,static_cast<unsigned>((std::uint64_t(x)*width)/outW));
+                auto input=row+std::size_t(sx)*4;auto outputPixel=payload.data()+start+(std::size_t(y)*outW+x)*4;
+                outputPixel[0]=input[2];outputPixel[1]=input[1];outputPixel[2]=input[0];outputPixel[3]=255;
+            }
+        }
+        unlock();
+    }
+    error.clear();return payload;
 }
 }
 }

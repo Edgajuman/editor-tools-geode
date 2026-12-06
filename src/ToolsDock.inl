@@ -39,6 +39,12 @@ class EditorToolsDock final : public CCNode {
             case 8: square(7,8,10,10);line(7,14,17,14);line(7,10,17,10);break;
             case 9: line(6,8,10,15);line(10,15,14,16);line(14,16,19,9);
                 d->drawDot({6,8},1.5f,ink);d->drawDot({19,9},1.5f,ink);break;
+            case 10: for (float y:{7.f,12.f,17.f}) line(6,y,18,y,.8f);line(9,6,9,18,.8f);line(15,6,15,18,.8f);break;
+            case 11: square(6,7,12,10);d->drawDot({12,12},2.1f,ink);line(12,14,12,18);break;
+            case 12: line(6,7,18,7);line(6,12,18,12);line(6,17,18,17);d->drawDot({9,7},1.6f,ink);d->drawDot({15,12},1.6f,ink);break;
+            case 13: square(6,6,12,12);line(8,10,11,13);line(11,13,16,8);d->drawDot({18,17},1.8f,ink);break;
+            case 14: square(6,6,12,12);line(12,2,12,22,.7f);line(2,12,22,12,.7f);break;
+            case 15: square(5,6,13,10);line(5,10,18,10);line(5,17,10,17);line(13,17,18,17);break;
             case Lock: case Unlock:
                 square(7.5f,6.5f,9,7);line(9.5f,13.5f,9.5f,17);line(9.5f,17,14.5f,17);
                 if (icon==Lock) line(14.5f,17,14.5f,13.5f);

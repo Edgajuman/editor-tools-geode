@@ -71,4 +71,40 @@ inline std::vector<Pose> bendObjects(std::span<Pose const> input,ObjectLine line
     }
     return output;
 }
+
+inline std::vector<Anchor> sampleCurve(Vec a,Vec b,Curve const& curve,double spacing,bool tangent) {
+    if (!valid(Pose{a,0,1,1}) || !valid(Pose{b,0,1,1}) || !std::isfinite(spacing) || spacing<1.) return {};
+    std::vector<std::pair<double,Vec>> arc{{0.,a}};
+    Vec previous=a;
+    double length=0.;
+    for (std::size_t i=0;i<=curve.knots.size();++i) {
+        auto piece=curvePiece(a,b,curve,i);
+        auto bend=std::max(norm(piece.p-lerp(piece.a,piece.b,1./3.)),norm(piece.q-lerp(piece.a,piece.b,2./3.)));
+        auto steps=std::clamp(24+static_cast<int>(std::sqrt(bend)*2.),24,256);
+        for (int j=1;j<=steps;++j) {
+            auto point=piece.at(double(j)/steps);
+            length+=norm(point-previous);
+            arc.push_back({length,point});
+            previous=point;
+        }
+    }
+    if (length<1.) return {};
+    auto count=std::clamp(static_cast<unsigned>(std::ceil(length/spacing)),1u,1200u);
+    auto baseline=bearing(curveTangent(a,b,curve,0.));
+    std::vector<Anchor> result;
+    result.reserve(count+1);
+    for (unsigned i=0;i<=count;++i) {
+        auto distance=length*double(i)/count;
+        auto it=std::lower_bound(arc.begin()+1,arc.end(),distance,[](auto const& point,double d){return point.first<d;});
+        if (it==arc.end()) it=arc.end()-1;
+        auto const& left=*(it-1);
+        auto span=it->first-left.first;
+        auto t=span>.000001?std::clamp((distance-left.first)/span,0.,1.):1.;
+        auto point=lerp(left.second,it->second,t);
+        auto phase=length>0.?distance/length:0.;
+        auto angle=tangent?shortest(bearing(curveTangent(a,b,curve,phase))-baseline):0.;
+        result.push_back({point,angle});
+    }
+    return result;
+}
 }

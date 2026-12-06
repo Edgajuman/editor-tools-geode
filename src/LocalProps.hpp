@@ -10,12 +10,13 @@
 namespace picker::props {
 using namespace geode::prelude;
 using studio::NativeString;
-enum class Kind : unsigned { Decoration,Solid,Hazard,Music };
+enum class Kind : unsigned { Decoration,Solid,Hazard,Music,Reference };
 inline char const* name(Kind k) {
     switch (k) {
         case Kind::Solid:return "Solido";
         case Kind::Hazard:return "Peligro";
         case Kind::Music:return "Musical";
+        case Kind::Reference:return "Referencia";
         default:return "Decoracion";
     }
 }
@@ -54,10 +55,11 @@ inline Bytes read(std::filesystem::path const& path) {
     std::ifstream stream(path,std::ios::binary|std::ios::ate);
     if (!stream) return {};
     auto length=stream.tellg();
-    if (length<24 || static_cast<std::uint64_t>(length)>byteLimit) return {};
+    if (length<24 || static_cast<std::uint64_t>(length)>videoPayloadLimit) return {};
     Bytes bytes(static_cast<std::size_t>(length));
     stream.seekg(0);
-    if (!stream.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())) || !fitsImage(bytes))
+    if (!stream.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())) ||
+        (!videoPayload(bytes) && !fitsImage(bytes)))
         return {};
     return bytes;
 }
@@ -65,6 +67,9 @@ struct Preset {
     std::string id,label;
     Kind kind=Kind::Decoration;
     double width=60,height=60,hitWidth=30,hitHeight=30,pulse=.35;
+    double opacity=.55;
+    int referenceOrder=0;
+    bool visible=true;
 };
 struct Placement {
     Preset art;
@@ -102,10 +107,13 @@ class Library {
             if (!validFileId(id) || lookup(id)) return true;
             Preset p;
             p.id=id; p.label=get(row,"name").substr(0,48);
-            p.kind=static_cast<Kind>(std::clamp(row.get<int>("kind").unwrapOrDefault(),0,3));
+            p.kind=static_cast<Kind>(std::clamp(row.get<int>("kind").unwrapOrDefault(),0,4));
             p.width=setting(row,"w",60,4,480); p.height=setting(row,"h",60,4,480);
             p.hitWidth=setting(row,"hitW",30,3,240); p.hitHeight=setting(row,"hitH",30,3,240);
             p.pulse=setting(row,"pulse",.35,0,1.5);
+            p.opacity=setting(row,"opacity",.55,.05,1.);
+            p.referenceOrder=std::clamp(row.get<int>("referenceOrder").unwrapOrDefault(),-500,500);
+            p.visible=row.get<bool>("visible").unwrapOr(true);
             presets.push_back(std::move(p));
             return true;
         });
@@ -120,9 +128,12 @@ class Library {
             p.sx=setting(row,"sx",1,.025,30);p.sy=setting(row,"sy",1,.025,30);
             p.portable=row.get<bool>("global").unwrapOr(false);
             auto kind=p.key==1?Kind::Solid:p.key==667?Kind::Hazard:p.art.kind==Kind::Music?Kind::Music:Kind::Decoration;
-            p.art.kind=static_cast<Kind>(std::clamp(row.get<int>("kind").unwrapOr(static_cast<int>(kind)),0,3));
+            p.art.kind=static_cast<Kind>(std::clamp(row.get<int>("kind").unwrapOr(static_cast<int>(kind)),0,4));
             p.art.width=setting(row,"w",p.art.width,4,480);p.art.height=setting(row,"h",p.art.height,4,480);
             p.art.pulse=setting(row,"pulse",p.art.pulse,0,1.5);
+            p.art.opacity=setting(row,"opacity",p.art.opacity,.05,1.);
+            p.art.referenceOrder=std::clamp(row.get<int>("referenceOrder").unwrapOr(p.art.referenceOrder),-500,500);
+            p.art.visible=row.get<bool>("visible").unwrapOr(p.art.visible);
             if (p.a>0 && p.a<10000 && p.b>0 && p.b<10000 && p.a!=p.b && (p.key==1 || p.key==667 || p.key==3092))
                 placements.push_back(std::move(p));
             return true;
@@ -141,14 +152,16 @@ public:
         for (auto const& p:presets) {
             auto row=matjson::Value::object();
             row["id"]=p.id;row["name"]=p.label;row["kind"]=static_cast<int>(p.kind);
-            row["w"]=p.width;row["h"]=p.height;row["hitW"]=p.hitWidth;row["hitH"]=p.hitHeight;row["pulse"]=p.pulse;
+            row["w"]=p.width;row["h"]=p.height;row["hitW"]=p.hitWidth;row["hitH"]=p.hitHeight;row["pulse"]=p.pulse;row["opacity"]=p.opacity;
+            row["referenceOrder"]=p.referenceOrder;row["visible"]=p.visible;
             assets.push_back(std::move(row));
         }
         for (auto const& p:placements) {
             auto row=matjson::Value::object();
             row["id"]=p.art.id;row["level"]=p.level;row["a"]=p.a;row["b"]=p.b;row["key"]=p.key;row["sx"]=p.sx;row["sy"]=p.sy;
             row["global"]=p.portable;row["kind"]=static_cast<int>(p.art.kind);
-            row["w"]=p.art.width;row["h"]=p.art.height;row["pulse"]=p.art.pulse;
+            row["w"]=p.art.width;row["h"]=p.art.height;row["pulse"]=p.art.pulse;row["opacity"]=p.art.opacity;
+            row["referenceOrder"]=p.art.referenceOrder;row["visible"]=p.art.visible;
             placed.push_back(std::move(row));
         }
         auto data=matjson::Value::object();
@@ -160,6 +173,24 @@ public:
         auto it=std::ranges::find(presets,preset.id,&Preset::id);
         if (it==presets.end()) return;
         *it=std::move(preset);
+        for (auto& placement:placements) if (placement.art.id==it->id) {
+            placement.art.opacity=it->opacity;
+            placement.art.visible=it->visible;
+            placement.art.referenceOrder=it->referenceOrder;
+        }
+        save();
+    }
+    void updateReference(std::string_view id,double opacity,bool visible,int order) {
+        auto it=std::ranges::find(presets,id,[](auto const& p){return std::string_view(p.id);});
+        if (it==presets.end() || it->kind!=Kind::Reference) return;
+        it->opacity=std::clamp(opacity,.05,1.);
+        it->visible=visible;
+        it->referenceOrder=std::clamp(order,-500,500);
+        for (auto& placement:placements) if (placement.art.id==it->id) {
+            placement.art.opacity=it->opacity;
+            placement.art.visible=it->visible;
+            placement.art.referenceOrder=it->referenceOrder;
+        }
         save();
     }
     std::string import(std::filesystem::path const& source,std::string& error,std::shared_ptr<Media>& preview) {
@@ -194,6 +225,35 @@ public:
         loaded[id]=preview;
         save();
         return id;
+    }
+    std::string importVideo(std::filesystem::path const& source,unsigned frameCount,std::string& error,std::shared_ptr<Media>& preview) {
+        if (presets.size()>=40) {error="La biblioteca admite hasta 40 imagenes o referencias.";return {};}
+        auto bytes=media::videoBytes(source,frameCount,error);
+        if (bytes.empty() || bytes.size()>videoPayloadLimit) return {};
+        preview=media::decode(bytes);
+        if (!preview) {error="El video produjo un formato local no valido.";return {};}
+        auto seed=std::chrono::steady_clock::now().time_since_epoch().count();
+        auto id=fmt::format("{:016x}{:08x}",static_cast<std::uint64_t>(seed),static_cast<unsigned>(presets.size()+1));
+        std::error_code ec;
+        std::filesystem::create_directories(folder(),ec);
+        if (ec) {error="No se pudo abrir la carpeta local del mod.";return {};}
+        auto dest=file(id);
+        if (std::filesystem::exists(dest,ec) || ec) {error="Reintenta importar el video.";return {};}
+        std::ofstream output(dest,std::ios::binary);
+        output.write(reinterpret_cast<char const*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
+        output.close();
+        if (!output) {
+            std::filesystem::remove(dest,ec);error="No se pudo guardar la secuencia local de video.";return {};
+        }
+        Preset p;
+        p.id=id;p.kind=Kind::Reference;
+        auto label=source.stem().u8string();p.label.assign(label.begin(),label.end());p.label=p.label.substr(0,48);
+        auto texture=preview->at();
+        if (texture) {
+            auto w=texture->getContentSize().width,h=texture->getContentSize().height;
+            if (w>0 && h>0) {p.width=std::max(4.f,60*w/std::max(w,h));p.height=std::max(4.f,60*h/std::max(w,h));}
+        }
+        presets.push_back(std::move(p));loaded[id]=preview;save();error.clear();return id;
     }
     std::shared_ptr<Media> spriteMedia(std::string_view id) {
         if (!validFileId(id)) return {};
@@ -256,6 +316,7 @@ class Overlay final : public CCNode {
             auto y=std::clamp(std::abs(obj->getScaleY())/it->sy,.025,20.);
             node->setScaleX(float(pulse*x*it->preset.width/std::max(1.f,size.width)));
             node->setScaleY(float(pulse*y*it->preset.height/std::max(1.f,size.height)));
+            node->setOpacity(static_cast<GLubyte>(std::lround(std::clamp(it->preset.opacity,0.,1.)*255.)));
             ++it;
         }
         if (m_items.empty()) {releaseMeter();unschedule(schedule_selector(Overlay::tick));}
@@ -304,6 +365,8 @@ public:
             }
             if (!selected || ambiguous) continue;
             auto const& preset=selected->art;
+            if (preset.kind==Kind::Reference && !m_game->m_isEditor) continue;
+            if (preset.kind==Kind::Reference && !preset.visible) continue;
             auto [it,inserted]=textures.try_emplace(preset.id);
             if (inserted) it->second=library.spriteMedia(preset.id);
             auto asset=it->second;
@@ -312,7 +375,8 @@ public:
             if (!art) continue;
             m_items.push_back({obj,WeakRef<GameObject>(obj),art,preset,std::move(asset),selected->sx,selected->sy});
             auto [z,order]=preview::renderOrder({obj,{}});
-            addChild(art,std::clamp(z*1000+order,-100000,100000));
+            auto reference=preset.kind==Kind::Reference?preset.referenceOrder:0;
+            addChild(art,std::clamp(z*1000+order+reference,-100000,100000));
             musical=musical || preset.kind==Kind::Music;
         }
         m_isMusical=musical;

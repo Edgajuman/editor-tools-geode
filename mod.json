@@ -3,9 +3,9 @@
   "gd": { "win": "2.2091" },
   "id": "akiomae.color-picker",
   "name": "Editor Tools",
-  "version": "v2.2.3",
+  "version": "v2.3.0",
   "developer": "Akiomae",
-  "description": "A creative workspace with pixel eyedroppers, geometry optimization, keyframe curves, physics, patterns, and a synchronized editor preview.",
+  "description": "A creative editor workspace with color picking, optimization, keyframes, physics, patterns, batch inspection, reference layers, and onion opacity previews.",
   "links": {
     "source": "https://github.com/Edgajuman/editor-tools-geode"
   },
@@ -25,30 +25,6 @@
     },
     "capture-pose": { "name": "Capture editor pose", "type": "keybind", "default": "F6" },
     "picker-loupe": { "name": "Eyedropper magnifier", "type": "bool", "default": true },
-    "title-pulse": {
-      "name": "Pulsometro del titulo",
-      "description": "Hace palpitar el titulo de Geometry Dash al ritmo del audio del juego en el menu principal.",
-      "type": "bool",
-      "default": false
-    },
-    "title-pulse-strength": {
-      "name": "Intensidad del pulso (%)",
-      "description": "Cuanto se agranda el titulo en cada golpe. 0 desactiva el movimiento y 200 duplica la intensidad.",
-      "type": "int",
-      "default": 100,
-      "min": 0,
-      "max": 200,
-      "control": { "slider": true, "slider-step": 5 }
-    },
-    "title-pulse-sensitivity": {
-      "name": "Sensibilidad al ritmo (%)",
-      "description": "Sube este valor si el audio es suave o quieres detectar golpes menos marcados.",
-      "type": "int",
-      "default": 65,
-      "min": 10,
-      "max": 100,
-      "control": { "slider": true, "slider-step": 5 }
-    },
     "quick-colors": { "name": "Pin Color Picker", "type": "bool", "default": true },
     "quick-optimize": { "name": "Pin optimizer", "type": "bool", "default": true },
     "quick-keyframes": { "name": "Pin keyframes", "type": "bool", "default": true },
@@ -58,6 +34,12 @@
     "quick-rhythm": { "name": "Pin beat markers", "type": "bool", "default": false },
     "quick-inspector": { "name": "Pin trigger inspector", "type": "bool", "default": false },
     "quick-templates": { "name": "Pin animation templates", "type": "bool", "default": false },
-    "quick-bend": { "name": "Pin object curves", "type": "bool", "default": false }
+    "quick-bend": { "name": "Pin object curves", "type": "bool", "default": false },
+    "quick-curve-generator": { "name": "Pin curve generator", "type": "bool", "default": false },
+    "quick-reference": { "name": "Pin Assets Reference", "type": "bool", "default": false },
+    "quick-spacing": { "name": "Pin object spacing", "type": "bool", "default": false },
+    "quick-batch-inspector": { "name": "Pin batch inspector", "type": "bool", "default": false },
+    "quick-onion-layers": { "name": "Pin editor layer opacity", "type": "bool", "default": false },
+    "quick-reference-layers": { "name": "Pin reference layers", "type": "bool", "default": false }
   }
 }

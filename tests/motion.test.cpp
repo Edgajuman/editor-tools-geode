@@ -1,7 +1,6 @@
 #include "../src/MotionCraft.hpp"
 #include "../src/ObjectCurve.hpp"
 #include "../src/PreviewClock.hpp"
-#include "../src/TitleBeat.hpp"
 
 #include <cassert>
 
@@ -110,31 +109,25 @@ int main() {
     auto skewed=bendObjects(vertical,*verticalLine,{{-20,8},{-35,-2}},true,true);
     assert(skewed[1].p.x<33. && std::isfinite(skewed[1].angle));
     assert(!fitObjectLine(std::array{pieces.front(),pieces.front()}));
+    auto stamps=sampleCurve(a,b,arch,12.,true);
+    assert(stamps.size()>=8 && stamps.front().p.x==0. && stamps.back().p.x==90.);
+    assert(std::abs(stamps.front().angle)<.01 && std::abs(stamps.back().angle)<.01);
+    auto spread=distributeAxis(pieces,0,40.);
+    assert(spread.size()==3 && spread[0].p.x==-40. && spread[1].p.x==0. && spread[2].p.x==40.);
+    auto alignedX=alignCenters(pieces,0);
+    auto alignedY=alignCenters(pieces,1);
+    assert(alignedX.size()==pieces.size() && alignedX[0].p.x==alignedX[2].p.x);
+    assert(alignedX[0].p.y==pieces[0].p.y && alignedX[2].p.y==pieces[2].p.y);
+    assert(alignedY[0].p.y==alignedY[2].p.y && alignedY[1].p.x==pieces[1].p.x);
+    auto pattern=gridPattern({10,20},3,2,40,30);
+    assert(pattern.size()==6 && norm(pattern.front().p-Vec{-30,35})<1.e-8);
+    assert(norm(pattern.back().p-Vec{50,-5})<1.e-8);
+    auto verticalSpread=distributeAxis(vertical,1,25.);
+    assert(verticalSpread.size()==3 && verticalSpread[2].p.y==-25. && verticalSpread[1].p.y==0. && verticalSpread[0].p.y==25.);
+    std::array grid{Pose{{0,0},0,1,1},Pose{{30,0},0,1,1},Pose{{0,30},0,1,1},Pose{{30,30},0,1,1}};
+    auto gridH=distributeAxis(grid,0,50.);
+    assert(gridH[0].p.x==-25. && gridH[1].p.x==25. && gridH[2].p.x==-25. && gridH[3].p.x==25.);
+    auto gridV=distributeAxis(gridH,1,60.);
+    assert(gridV[0].p.y==-30. && gridV[1].p.y==-30. && gridV[2].p.y==30. && gridV[3].p.y==30.);
 
-    picker::audio::TitleBeat title;
-    for (int i=0;i<60;++i) assert(title.advance(0.f,dt)==1.f);
-    float peak=1.f;
-    for (int i=0;i<15;++i) peak=std::max(peak,title.advance(.75f,dt));
-    assert(peak>1.06f && peak<=1.155f);
-    for (int i=0;i<240;++i) title.advance(.27f,dt);
-    int pulses=0;
-    bool high=false;
-    for (int i=0;i<480;++i) {
-        auto next=title.advance(.27f,dt)>1.049f;
-        if (next && !high) ++pulses;
-        high=next;
-    }
-    assert(pulses>=13 && pulses<=19); // A sustained mix must not stop after the startup transient.
-    picker::audio::TitleBeat mild,strong;
-    for (int i=0;i<240;++i) {
-        auto p=(i%32)<5?.64f:.12f;
-        auto low=mild.advance(p,dt,.5f),big=strong.advance(p,dt,2.f);
-        assert(std::abs((big-1.f)-4.f*(low-1.f))<.00001f);
-    }
-    for (int i=0;i<180;++i) title.advance(0.f,dt);
-    assert(title.advance(0.f,dt)==1.f);
-    peak=1.f;
-    for (int i=0;i<30;++i) peak=std::max(peak,title.advance(.29f,dt));
-    assert(peak>1.05f);
-    assert(title.advance(.29f,dt,0.f)==1.f);
 }

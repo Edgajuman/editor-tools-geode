@@ -33,15 +33,18 @@
 #include <Geode/utils/file.hpp>
 #include "EditorOptimize.hpp"
 #include "EditorObjectCurve.hpp"
+#include "EditorCurveStamp.hpp"
 #include "EditorRecorder.hpp"
 #include "EditorPatterns.hpp"
 #include "EditorTransport.hpp"
+#include "EditorLayers.hpp"
 #include "LocalProps.hpp"
-#include "MenuTitlePulse.hpp"
 #include "Palette.hpp"
 #include "WindowsPick.hpp"
 #include <cstdio>
 #include <functional>
+#include <limits>
+#include <map>
 #include <numbers>
 #include <string>
 
@@ -777,7 +780,9 @@ class $modify(PickerEditorHook,EditorUI) {
         colorEdit().clear();
         picker::studio::Recorder::install(this);
         picker::studio::ObjectCurveDraft::install(this);
+        picker::studio::CurveStampDraft::install(this);
         picker::studio::Transport::install(this);
+        picker::studio::LayerOpacity::install(this);
         EditorToolsDock::install(this);
         return true;
     }
@@ -804,6 +809,7 @@ class $modify(PickerEditorHook,EditorUI) {
         EditorUI::onPlaytest(sender);
         if (auto r=picker::studio::Recorder::from(m_editorLayer)) r->setTesting(m_editorLayer->m_playbackMode!=PlaybackMode::Not);
         if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer)) bend->testing(m_editorLayer->m_playbackMode!=PlaybackMode::Not);
+        if (auto stamp=picker::studio::CurveStampDraft::from(m_editorLayer)) stamp->testing(m_editorLayer->m_playbackMode!=PlaybackMode::Not);
     }
     void showUI(bool visible) {
         auto t=picker::studio::Transport::from(m_editorLayer);
@@ -821,6 +827,9 @@ class $modify(PickerEditorHook,EditorUI) {
             auto r=picker::studio::Recorder::from(m_editorLayer);
             bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0;
             bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
+            if (auto stamp=picker::studio::CurveStampDraft::from(m_editorLayer);stamp && stamp->isEditing() && stamp->beginDrag(p,shift,ctrl)) {
+                m_fields->pointer=touch;m_fields->mode=3;return true;
+            }
             if (t->canvas(p)) {
                 if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer);bend && bend->beginDrag(p,shift,ctrl)) {
                     m_fields->pointer=touch;m_fields->mode=2;return true;
@@ -837,6 +846,8 @@ class $modify(PickerEditorHook,EditorUI) {
         if (m_fields->pointer!=touch) {EditorUI::ccTouchMoved(touch,event);return;}
         if (m_fields->mode==2) {
             if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer)) bend->drag(touch->getLocation());
+        } else if (m_fields->mode==3) {
+            if (auto stamp=picker::studio::CurveStampDraft::from(m_editorLayer)) stamp->drag(touch->getLocation());
         } else if (m_fields->mode==1) {
             if (auto r=picker::studio::Recorder::from(m_editorLayer)) r->dragCurve(touch->getLocation());
         } else if (auto t=picker::studio::Transport::from(m_editorLayer)) t->moveDrag(touch->getLocation());
@@ -846,6 +857,8 @@ class $modify(PickerEditorHook,EditorUI) {
         m_fields->pointer=nullptr;
         if (m_fields->mode==2) {
             if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer)) bend->endDrag();
+        } else if (m_fields->mode==3) {
+            if (auto stamp=picker::studio::CurveStampDraft::from(m_editorLayer)) stamp->endDrag();
         } else if (m_fields->mode==1) {
             if (auto r=picker::studio::Recorder::from(m_editorLayer)) r->endCurve();
         } else if (auto t=picker::studio::Transport::from(m_editorLayer)) t->endDrag();
@@ -916,7 +929,6 @@ class $modify(EditorToolsTriggerPopup,SetupTriggerPopup) {
 class $modify(EditorToolsMenuPulse,MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
-        picker::audio::MenuTitlePulse::install(this);
         return true;
     }
 };
@@ -1094,6 +1106,7 @@ class $modify(EditorToolsLayer,LevelEditorLayer) {
         if (t) t->afterStop();
         if (auto r=picker::studio::Recorder::from(this)) r->setTesting(false);
         if (auto bend=picker::studio::ObjectCurveDraft::from(this)) bend->testing(false);
+        if (auto stamp=picker::studio::CurveStampDraft::from(this)) stamp->testing(false);
     }
 };
 
@@ -1111,9 +1124,6 @@ class $modify(EditorToolsLocalPlay,PlayLayer) {
 };
 
 $on_mod(Loaded) {
-    listenForSettingChanges<bool>("title-pulse",[](bool active) {picker::audio::MenuTitlePulse::updateOption(active);});
-    listenForSettingChanges<int64_t>("title-pulse-strength",[](int64_t) {picker::audio::MenuTitlePulse::updateTuning();});
-    listenForSettingChanges<int64_t>("title-pulse-sensitivity",[](int64_t) {picker::audio::MenuTitlePulse::updateTuning();});
     listenForKeybindSettingPresses("open-picker",[](Keybind const&,bool down,bool repeat,double) {
         if (!down || repeat) return false;
         return tools_ui::Hub::toggle();

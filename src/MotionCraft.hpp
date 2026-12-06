@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Timeline.hpp"
+#include <numeric>
 
 namespace picker::timeline {
 struct CurveKnot {
@@ -241,6 +242,44 @@ inline std::vector<Frame> expand(std::span<Frame const> frames,std::span<Curve c
 }
 
 struct Anchor {Vec p; double angle=0;};
+inline std::vector<Pose> distributeAxis(std::span<Pose const> input,unsigned axis,double gap) {
+    if (input.size()<2 || axis>1 || !std::isfinite(gap) || gap<0. || gap>20000.) return {};
+    std::vector<std::size_t> order(input.size());
+    std::iota(order.begin(),order.end(),0);
+    auto coordinate=[&](Pose const& pose){return axis?pose.p.y:pose.p.x;};
+    auto lane=[&](Pose const& pose){return axis?pose.p.x:pose.p.y;};
+    std::ranges::sort(order,[&](auto a,auto b) {
+        auto x=lane(input[a]),y=lane(input[b]);
+        if (x==y) return coordinate(input[a])==coordinate(input[b])?a<b:coordinate(input[a])<coordinate(input[b]);
+        return x<y;
+    });
+    std::vector<Pose> result(input.begin(),input.end());
+    std::vector<std::vector<std::size_t>> lanes;
+    for (auto index:order) {
+        auto found=std::ranges::find_if(lanes,[&](auto const& group) {
+            double center=0.;
+            for (auto member:group) center+=lane(input[member]);
+            center/=group.size();
+            return std::abs(lane(input[index])-center)<=8.;
+        });
+        if (found==lanes.end()) lanes.push_back({index}); else found->push_back(index);
+    }
+    if (lanes.size()==input.size()) lanes={order};
+    for (auto const& group:lanes) {
+        if (group.size()<2) continue;
+        auto first=coordinate(input[group.front()]),last=coordinate(input[group.front()]);
+        for (auto index:group) {first=std::min(first,coordinate(input[index]));last=std::max(last,coordinate(input[index]));}
+        auto center=(first+last)*.5;
+        auto sorted=group;
+        std::ranges::sort(sorted,[&](auto a,auto b){return coordinate(input[a])==coordinate(input[b])?a<b:coordinate(input[a])<coordinate(input[b]);});
+        for (std::size_t i=0;i<sorted.size();++i) {
+            auto value=center+(double(i)-double(sorted.size()-1)*.5)*gap;
+            auto& point=result[sorted[i]].p;
+            if (axis) point.y=value; else point.x=value;
+        }
+    }
+    return result;
+}
 inline double bearing(Vec v) {return -std::atan2(v.y,v.x)*180./std::numbers::pi;}
 inline std::vector<Anchor> repeat(std::span<Vec const> path,unsigned copies,bool tangent,bool closed=false) {
     if (path.size()<2 || !copies) return {};
@@ -257,6 +296,29 @@ inline std::vector<Anchor> repeat(std::span<Vec const> path,unsigned copies,bool
         result.push_back({lerp(path[k-1],path[k],t),tangent?bearing(path[k]-path[k-1]):0.});
     }
     return result;
+}
+inline std::vector<Pose> alignCenters(std::span<Pose const> input,unsigned axis) {
+    if (input.empty() || axis>1) return {};
+    auto out=std::vector<Pose>(input.begin(),input.end());
+    auto target=0.;
+    for (auto const& pose:input) target+=axis?pose.p.y:pose.p.x;
+    target/=input.size();
+    for (auto& pose:out) (axis?pose.p.y:pose.p.x)=target;
+    return out;
+}
+inline std::vector<Anchor> gridPattern(Vec origin,unsigned columns,unsigned rows,double gapX,double gapY) {
+    columns=std::clamp(columns,1u,20u);
+    rows=std::clamp(rows,1u,20u);
+    gapX=std::clamp(std::isfinite(gapX)?gapX:0.,-10000.,10000.);
+    gapY=std::clamp(std::isfinite(gapY)?gapY:0.,-10000.,10000.);
+    std::vector<Anchor> out;
+    out.reserve(std::min<unsigned>(columns*rows,400));
+    for (unsigned row=0;row<rows;++row) for (unsigned column=0;column<columns;++column) {
+        auto x=(double(column)-double(columns-1)*.5)*gapX;
+        auto y=(double(rows-1)*.5-double(row))*gapY;
+        out.push_back({origin+Vec{x,y},0.});
+    }
+    return out;
 }
 inline std::vector<Anchor> orbit(Vec pivot,double radius,double endRadius,double first,double sweep,
     unsigned count,bool orient,bool includeEnd) {
