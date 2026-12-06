@@ -170,7 +170,18 @@ public:
         ui->deselectAll();
         ui->selectObjects(objects,true);
         ui->createUndoObject(UndoCommand::Transform,true);
-        for (std::size_t i=0;i<refs.size();++i) setPose(editor,refs[i].data(),poses[i]);
+        for (std::size_t i=0;i<refs.size();++i) {
+            auto obj=refs[i].data();
+            editor->removeObjectFromSection(obj);
+            obj->setPosition(point(poses[i].p));
+            if (orient) {
+                auto skew=obj->getRotationY()-obj->getRotationX();
+                obj->setRotation(float(poses[i].angle));
+                if (std::abs(skew)>.001f) obj->setRotationY(float(poses[i].angle)+skew);
+            }
+            obj->m_isDirty=true;obj->setObjectRectDirty(true);
+            editor->addToSection(obj);
+        }
         auto count=refs.size();
         clear();
         editor->updateVisibility(0.f);

@@ -97,7 +97,7 @@ class MenuTitlePulse final : public CCNode {
     bool enabled=false,controlled=false;
 
     static bool same(float lhs,float rhs) {return std::abs(lhs-rhs)<.002f;}
-    CCSprite* title() const {
+    CCSprite* title() {
         auto menu=getParent();
         if (!menu) return nullptr;
         if (auto identified=typeinfo_cast<CCSprite*>(menu->getChildByID("main-title"))) return identified;
