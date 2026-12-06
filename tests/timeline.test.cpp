@@ -1,6 +1,7 @@
 #include "../src/Timeline.hpp"
 #include <array>
 #include <cassert>
+#include <cstdio>
 
 using namespace picker::timeline;
 
@@ -74,6 +75,10 @@ int main() {
     auto stable=simulate(overhang,{12,45},ledge,{280,0,0,0,.27,1.7,false,false});
     auto unstable=simulate(overhang,{12,45},ledge,{280,0,0,0,.27,1.7,true,true});
     assert(stable.contacts>0 && !stable.tipped && stable.keys.back().pose.p.y>8.9);
+    if (!unstable.tipped || unstable.keys.back().pose.p.y>=0. || unstable.keys.back().pose.angle<=15.)
+        std::fprintf(stderr,"Edge test: tipped=%d impacts=%u x=%.3f y=%.3f angle=%.3f\n",
+            unstable.tipped,unstable.contacts,unstable.keys.back().pose.p.x,
+            unstable.keys.back().pose.p.y,unstable.keys.back().pose.angle);
     assert(unstable.contacts>0 && unstable.tipped && unstable.keys.back().pose.p.y<0. &&
         unstable.keys.back().pose.angle>15.);
     std::array supports{box({-50,-20,-7,0}),box({7,-20,50,0})};

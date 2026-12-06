@@ -335,7 +335,7 @@ inline PhysicalPath simulate(Rect body,Vec origin,std::span<Collider const> obst
                     auto mass=dot(origin+offset,across);
                     auto edge=std::clamp(mass,low,high);
                     lever=edge-mass;
-                    if (input.tipOnEdge && up>.68 && std::abs(lever)>.10 && speed<28.) {
+                    if (input.tipOnEdge && up>.68 && std::abs(lever)>.10 && (speed<28. || bounce*speed<18.)) {
                         tipAnchor=normal*surface+across*edge;
                         tipTorque=-std::abs(gravity)*up*lever/(inertia+lever*lever)*180./std::numbers::pi;
                         run.tipped=true;
