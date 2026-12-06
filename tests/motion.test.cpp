@@ -122,7 +122,7 @@ int main() {
     assert(alignedY[0].p.y==alignedY[2].p.y && alignedY[1].p.x==pieces[1].p.x);
     auto pattern=gridPattern({10,20},3,2,40,30);
     assert(pattern.size()==6 && norm(pattern.front().p-Vec{-30,35})<1.e-8);
-    assert(norm(pattern.back().p-Vec{50,-5})<1.e-8);
+    assert(norm(pattern.back().p-Vec{50,5})<1.e-8);
     auto verticalSpread=distributeAxis(vertical,1,25.);
     assert(verticalSpread.size()==3 && verticalSpread[2].p.y==20. && verticalSpread[1].p.y==45. && verticalSpread[0].p.y==70.);
     std::array grid{Pose{{0,0},0,1,1},Pose{{30,0},0,1,1},Pose{{0,30},0,1,1},Pose{{30,30},0,1,1}};
