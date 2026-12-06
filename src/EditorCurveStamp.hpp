@@ -20,6 +20,12 @@ class CurveStampDraft final : public CCNode {
 
     LevelEditorLayer* layer() const {return ui?ui->m_editorLayer:nullptr;}
     static CCPoint cp(Vec p) {return {float(p.x),float(p.y)};}
+    static void fade(CCNode* node) {
+        if (!node) return;
+        if (auto sprite=typeinfo_cast<CCSprite*>(node)) sprite->setOpacity(78);
+        auto children=node->getChildren();
+        for (unsigned i=0;children && i<children->count();++i) fade(static_cast<CCNode*>(children->objectAtIndex(i)));
+    }
     Vec local(CCPoint p) const {
         auto value=layer()->m_objectLayer->convertToNodeSpace(p);
         return {value.x,value.y};
@@ -61,7 +67,7 @@ class CurveStampDraft final : public CCNode {
             for (std::size_t i=0;i<limit && !selected.empty();++i) {
                 auto ghost=preview::clone({selected[i%selected.size()],{},{}},layer()->m_effectManager);
                 if (!ghost) continue;
-                ghost->setOpacity(78);
+                fade(ghost);
                 view->addChild(ghost,static_cast<int>(i));
                 ghosts.push_back(ghost);
             }
@@ -122,7 +128,8 @@ public:
     void setEditing(bool value) {editing=value&&active();paint();}
     bool beginDrag(CCPoint world,bool shift,bool ctrl) {
         if (!editing || !active() || !layer() || layer()->m_playbackMode!=PlaybackMode::Not) return false;
-        auto point=local(world),radius=10./std::max(.08f,std::abs(layer()->m_objectLayer->getScaleX()));
+        auto point=local(world);
+        auto radius=10./std::max(.08f,std::abs(layer()->m_objectLayer->getScaleX()));
         if (norm(point-a)<radius) endpoint=0;
         else if (norm(point-b)<radius) endpoint=1;
         else endpoint=-1;

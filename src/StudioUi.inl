@@ -98,7 +98,7 @@ class AnimationPanel final : public WorkspacePopup {
         paint(timelineMode,advancedTimeline?0x493268:skin::button,skin::bright,advancedTimeline);
         auto timelineVisible=advancedTimeline && length>1;
         timelineArt->setVisible(advancedTimeline);
-        timelineSlider->setVisible(timelineVisible);timelineSlider->setOpacity(timelineVisible?255:105);
+        timelineSlider->setVisible(timelineVisible);
         prevButton.item->setVisible(!advancedTimeline);prevButton.item->setEnabled(!advancedTimeline);
         nextButton.item->setVisible(!advancedTimeline);nextButton.item->setEnabled(!advancedTimeline);
         for (auto& button:keyItems) {button.item->setVisible(!advancedTimeline);button.item->setEnabled(!advancedTimeline);}
@@ -250,7 +250,7 @@ class AnimationPanel final : public WorkspacePopup {
         timelineSlider=Slider::create(this,menu_selector(AnimationPanel::seekTimeline),.75f);
         if (!timelineSlider) return false;
         timelineSlider->setPosition({386,157});timelineSlider->setLiveDragging(true);m_mainLayer->addChild(timelineSlider,2);
-        timelineArt->setVisible(false);timelineSlider->setVisible(false);timelineSlider->setOpacity(105);
+        timelineArt->setVisible(false);timelineSlider->setVisible(false);
         chip("Ver recorrido",321,66,112,23,menu_selector(AnimationPanel::previewRun));
         primary(chip("Crear triggers",437,66,111,23,menu_selector(AnimationPanel::generate)),skin::mint);
         status=label("",24,25,9.f,skin::dim,true);

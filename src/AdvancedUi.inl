@@ -586,7 +586,7 @@ class OnionLayersPanel final : public WorkspacePopup {
             auto layer=page*rowsCount+i;
             labels[i]->setString(fmt::format("Capa {}",layer).c_str());
             auto amount=controller->opacity(layer);
-            sliders[i]->setValue(amount);sliders[i]->setOpacity(enabled?255:105);
+            sliders[i]->setValue(amount);sliders[i]->setVisible(enabled);
             values[i]->setString(fmt::format("{}%",int(std::lround(amount*100))).c_str());
         }
         bounded(status,"Vista previa temporal: no modifica el nivel ni su gameplay; se restaura al salir del editor.",500);

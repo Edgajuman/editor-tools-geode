@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <wincodec.h>
 #include <mfapi.h>
+#include <mfidl.h>
+#include <mfobjects.h>
 #include <mfreadwrite.h>
 #include <mferror.h>
 #include <algorithm>
