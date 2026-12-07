@@ -611,7 +611,7 @@ public:
 class Hub final : public WorkspacePopup {
     struct Row {Chip icon,launch,pin;CCLabelTTF *headline=nullptr,*detail=nullptr;CCDrawNode* backdrop=nullptr;};
     std::array<Row,5> rows{};
-    std::array<Chip,4> tabs{};
+    std::array<Chip,3> tabs{};
     int section=0;
     void refresh() {
         constexpr std::array desc {"Toma muestras, guarda colores y aplica RGB o HSV.",
@@ -631,13 +631,16 @@ class Hub final : public WorkspacePopup {
             "Controla la opacidad temporal de cada capa nativa del editor.",
             "Ordena, oculta y ajusta la opacidad de cada referencia."};
         for (std::size_t i=0;i<tabs.size();++i) paint(tabs[i],section==int(i)?0x493268:skin::button,skin::bright,section==int(i));
+        std::vector<std::size_t> visibleTools;
+        for (std::size_t i=0;i<names.size();++i) if (shown(i)) visibleTools.push_back(i);
         for (std::size_t i=0;i<rows.size();++i) {
-            auto at=std::size_t(section)*rows.size()+i;
+            auto offset=std::size_t(section)*rows.size()+i;
+            bool visible=offset<visibleTools.size();
+            auto at=visible?visibleTools[offset]:std::size_t(-1);
             auto& row=rows[i];
-            bool visible=at<names.size();
             row.headline->setVisible(visible);row.detail->setVisible(visible);row.backdrop->setVisible(visible);
             for (auto item:{row.icon.item,row.pin.item,row.launch.item}) {
-                item->setVisible(visible);item->setEnabled(visible);item->setTag(int(at));
+                item->setVisible(visible);item->setEnabled(visible);item->setTag(visible?int(at):-1);
             }
             if (!visible) continue;
             row.headline->setString(names[at]);row.detail->setString(desc[at]);
@@ -663,9 +666,9 @@ class Hub final : public WorkspacePopup {
     bool init() override {
         if (!surface(500,327,"Editor Tools","ESTUDIO CREATIVO   /   ATAJOS CONFIGURABLES",skin::lavender)) return false;
         help(GuidePage::Start);
-        constexpr std::array labels {"Edicion y animacion","Patrones y guias","Herramientas extra","Capas y seleccion"};
+        constexpr std::array labels {"Edicion y animacion","Patrones y guias","Herramientas extra"};
         for (std::size_t i=0;i<tabs.size();++i) {
-            tabs[i]=chip(labels[i],90.f+107.f*float(i),254,104,23,menu_selector(Hub::tab));
+            tabs[i]=chip(labels[i],143.f+107.f*float(i),254,104,23,menu_selector(Hub::tab));
             tabs[i].item->setTag(int(i));
         }
         for (std::size_t i=0;i<rows.size();++i) {
@@ -685,6 +688,10 @@ class Hub final : public WorkspacePopup {
         return true;
     }
 public:
+    static constexpr bool shown(std::size_t i) {
+        auto tool=static_cast<Tool>(i);
+        return tool!=Tool::Spacing && tool!=Tool::OnionLayers && tool!=Tool::ReferenceLayers;
+    }
     static void openTool(Tool which) { tools_ui::open(which); }
     static bool toggle() {
         if (ChildPopup::closeIfOpen()) return true;

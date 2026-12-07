@@ -15,7 +15,7 @@ class EditorToolsDock final : public CCNode {
     CCPoint m_homePoint{};
     CCSize m_screen{};
     float m_refresh=1.f,m_open=0.f;
-    bool m_canExpand=false,m_lastCamera=false,m_lastSong=false,m_lastPreview=false,m_lastPreviewPaused=false,m_lastSpacing=false;
+    bool m_canExpand=false,m_lastCamera=false,m_lastSong=false,m_lastPreview=false,m_lastPreviewPaused=false;
     static constexpr float size=24.f, gap=4.f;
 
     void draw(Button const& b,int icon,unsigned tint,bool active) {
@@ -185,7 +185,7 @@ class EditorToolsDock final : public CCNode {
         set(m_inspector,inspector);
         int pinned=0;
         for (std::size_t i=0;i<m_pin.size();++i) {
-            m_pin[i]=Mod::get()->getSettingValue<bool>(tools_ui::quick[i]);
+            m_pin[i]=tools_ui::Hub::shown(i) && Mod::get()->getSettingValue<bool>(tools_ui::quick[i]);
             if (m_pin[i]) ++pinned;
         }
         m_canExpand=false;
@@ -243,12 +243,9 @@ class EditorToolsDock final : public CCNode {
         }
         m_open=std::clamp(m_open+(hovering?1.f:-1.f)*std::clamp(dt,0.f,.08f)*6.f,0.f,1.f);
         const auto t=1.f-(1.f-m_open)*(1.f-m_open)*(1.f-m_open);
-        if (auto spacing=picker::studio::SpacingOverlay::from(m_ui->m_editorLayer);spacing && spacing->active()!=m_lastSpacing) {
-            m_lastSpacing=spacing->active();
-            draw(m_tools[12],12,skin::mint,m_lastSpacing);
-        }
         for (std::size_t i=0;i<m_tools.size();++i) {
             auto item=m_tools[i].item;
+            if (!item) continue;
             bool show=m_pin[i] && m_canExpand && m_open>.01f;
             item->setVisible(show);item->setEnabled(show && t>.92f);
             if (show) {
@@ -314,7 +311,8 @@ public:
         dock->m_inspector=dock->control("trigger-inspector",7,tools_ui::hues[7],menu_selector(EditorToolsDock::inspect));
         dock->m_capture=dock->control("capture-pose",Capture,0xf8bd90,menu_selector(EditorToolsDock::record));
         for (std::size_t i=0;i<dock->m_tools.size();++i)
-            dock->m_tools[i]=dock->control(tools_ui::quick[i],int(i),tools_ui::hues[i],menu_selector(EditorToolsDock::openQuick),int(i));
+            if (tools_ui::Hub::shown(i))
+                dock->m_tools[i]=dock->control(tools_ui::quick[i],int(i),tools_ui::hues[i],menu_selector(EditorToolsDock::openQuick),int(i));
         dock->m_home.item->setZOrder(3);
         ui->addChild(dock,15);
         dock->step(0.f);
