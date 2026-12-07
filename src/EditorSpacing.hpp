@@ -130,11 +130,27 @@ public:
     static void attachToToolbar(EditorUI* ui) {
         if (!ui) return;
         auto menu=ui->getChildByIDRecursive("toolbar-toggles-menu");
+        if (!menu && ui->m_swipeBtn) menu=ui->m_swipeBtn->getParent();
         if (!menu || menu->getChildByID("akiomae.color-picker/spacing-button")) return;
         auto overlay=install(ui);
         if (!overlay) return;
-        auto sprite=ButtonSprite::create("SEP","bigFont.fnt","GJ_button_01.png",.58f);
+        auto sprite=ButtonSprite::create(" ",35,true,"bigFont.fnt","GJ_button_01.png",34.f,.4f);
         if (!sprite) return;
+        auto icon=CCDrawNode::create();
+        auto ink=ccc4f(1.f,1.f,1.f,.96f);
+        auto block=[&](float left,float right) {
+            CCPoint rect[]={{left,-5},{right,-5},{right,5},{left,5}};
+            icon->drawPolygon(rect,4,ink,.45f,ccc4f(.11f,.24f,.04f,.95f));
+        };
+        block(-13,-6);block(6,13);
+        icon->drawSegment({-3,0},{3,0},.7f,ink);
+        icon->drawSegment({-4.5f,0},{-2.3f,2.3f},.7f,ink);
+        icon->drawSegment({-4.5f,0},{-2.3f,-2.3f},.7f,ink);
+        icon->drawSegment({4.5f,0},{2.3f,2.3f},.7f,ink);
+        icon->drawSegment({4.5f,0},{2.3f,-2.3f},.7f,ink);
+        auto size=sprite->getContentSize();
+        icon->setPosition({size.width*.5f,size.height*.5f});
+        sprite->addChild(icon,1);
         auto item=CCMenuItemSpriteExtra::create(sprite,overlay,menu_selector(SpacingOverlay::tap));
         item->setID("akiomae.color-picker/spacing-button");
         menu->addChild(item);
