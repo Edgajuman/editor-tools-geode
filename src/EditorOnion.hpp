@@ -37,7 +37,11 @@ class OnionOverlay final : public CCNode {
         if (!m_controller) m_controller=LayerOpacity::from(m_ui?m_ui->m_editorLayer:nullptr);
         if (!m_controller || !m_ui->m_editorLayer) {setVisible(false);return;}
         auto menu=m_ui->getChildByIDRecursive("layer-menu");
+#if GEODE_COMP_GD_VERSION == 22081
+        if (!menu && m_ui->m_layerNextBtn) menu=m_ui->m_layerNextBtn->getParent();
+#else
         if (!menu && m_ui->m_layerPlusBtn) menu=m_ui->m_layerPlusBtn->getParent();
+#endif
         auto label=m_ui->getChildByIDRecursive("layer-index-label");
         if (!label) label=m_ui->m_currentLayerLabel;
         auto anchor=label?label:menu;
