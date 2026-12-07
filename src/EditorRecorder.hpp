@@ -170,7 +170,7 @@ public:
             auto const& curve=curves[i];
             auto handles=i+1==m_focused || !curve.knots.empty() || norm(curve.in)+norm(curve.out)>.1;
             auto candidate=ctrl?hitCurve(a,b,curve,point,radius,shift,!shift,shift):
-                hitCurve(a,b,curve,point,radius,handles,shift);
+                hitCurve(a,b,curve,point,radius,handles,!shift,shift);
             if (candidate && (!best || candidate->distance<best->distance)) {
                 best=candidate;segment=i;
             }

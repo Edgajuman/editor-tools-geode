@@ -3,6 +3,17 @@
 #include "EditorRecorder.hpp"
 
 namespace picker::studio {
+inline Inserted insertPattern(LevelEditorLayer* layer,std::string const& native,unsigned count) {
+    auto created=layer->createObjectsFromString(NativeString(native.c_str()),true,true);
+    auto undo=created && created->count()==count?UndoObject::createWithArray(created,UndoCommand::Paste):nullptr;
+    if (!undo) {rollback(layer,created);return {0,0,"El juego no pudo crear todo el patron. No se aplicaron cambios."};}
+    layer->addToUndoList(undo,false);
+    layer->recreateGroups();
+    layer->dirtifyTriggers();
+    layer->m_editorUI->deselectAll();
+    layer->m_editorUI->selectObjects(created,true);
+    return {count,0,{}};
+}
 inline Inserted copyPattern(LevelEditorLayer* layer,std::span<picker::timeline::Anchor const> anchors,bool groups) {
     auto chosen=selection(layer);
     if (!layer || layer->m_playbackMode!=PlaybackMode::Not || chosen.empty() || anchors.empty())
@@ -41,15 +52,7 @@ inline Inserted copyPattern(LevelEditorLayer* layer,std::span<picker::timeline::
         }
     }
     if (!count) return {0,0,"El patron coincide con los originales. Cambia el radio o el recorrido."};
-    auto created=layer->createObjectsFromString(NativeString(native.c_str()),true,true);
-    auto undo=created && created->count()==count?UndoObject::createWithArray(created,UndoCommand::Paste):nullptr;
-    if (!undo) {rollback(layer,created);return {0,0,"El juego no pudo crear todo el patron. No se aplicaron cambios."};}
-    layer->addToUndoList(undo,false);
-    layer->recreateGroups();
-    layer->dirtifyTriggers();
-    layer->m_editorUI->deselectAll();
-    layer->m_editorUI->selectObjects(created,true);
-    return {count,0,{}};
+    return insertPattern(layer,native,count);
 }
 inline std::vector<Vec> pathPoints(Recorder const& recorder) {
     std::vector<Vec> points;

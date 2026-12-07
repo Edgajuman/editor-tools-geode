@@ -47,7 +47,7 @@ class ObjectCurveDraft final : public CCNode {
         auto zoom=std::max(.08f,std::abs(layer()->m_objectLayer->getScaleX()));
         auto ink=ccc4f(.40f,1.f,.82f,.95f);
         guide->drawSegment(point(line->a),point(line->b),.48f/zoom,ccc4f(.67f,.52f,1.f,.42f));
-        drawCurve(guide,line->a,line->b,curve,zoom,ink,true);
+        drawCurve(guide,line->a,line->b,curve,zoom,ink,editing);
         for (auto p:{line->a,line->b}) guide->drawDot(point(p),3.2f/zoom,ink);
         auto poses=bendObjects(original,*line,curve,orient,even);
         for (std::size_t i=0;i<art.size() && i<poses.size();++i) if (auto image=art[i]) {
@@ -113,7 +113,7 @@ public:
             }
             return true;
         }
-        grabbed=hitCurve(line->a,line->b,curve,p,radius,true,shift);
+        grabbed=hitCurve(line->a,line->b,curve,p,radius,true,!shift,shift);
         if (!grabbed) return false;
         dragOrigin=p;originalCurve=curve;
         return true;

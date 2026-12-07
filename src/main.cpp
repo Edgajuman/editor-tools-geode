@@ -828,7 +828,7 @@ class $modify(PickerEditorHook,EditorUI) {
     }
     bool ccTouchBegan(CCTouch* touch,CCEvent* event) {
         auto t=picker::studio::Transport::from(m_editorLayer);
-        if (t && !ChildPopup::isOpen() && !PickerPanel::isOpen() && !m_fields->pointer) {
+        if (touch && !ChildPopup::isOpen() && !PickerPanel::isOpen() && !m_fields->pointer) {
             auto p=touch->getLocation();
             auto r=picker::studio::Recorder::from(m_editorLayer);
             bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0;
@@ -836,7 +836,9 @@ class $modify(PickerEditorHook,EditorUI) {
             if (auto stamp=picker::studio::CurveStampDraft::from(m_editorLayer);stamp && stamp->isEditing() && stamp->beginDrag(p,shift,ctrl)) {
                 m_fields->pointer=touch;m_fields->mode=3;return true;
             }
-            if (t->canvas(p)) {
+            // The touch dispatcher has already offered this click to menus.
+            // Do not let the playback canvas' oversized hit boxes swallow a curve hit.
+            {
                 if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer);bend && bend->beginDrag(p,shift,ctrl)) {
                     m_fields->pointer=touch;m_fields->mode=2;return true;
                 }
@@ -844,7 +846,7 @@ class $modify(PickerEditorHook,EditorUI) {
                     m_fields->pointer=touch;m_fields->mode=1;return true;
                 }
             }
-            if (t->beginDrag(p)) {m_fields->pointer=touch;m_fields->mode=0;return true;}
+            if (t && t->beginDrag(p)) {m_fields->pointer=touch;m_fields->mode=0;return true;}
         }
         return EditorUI::ccTouchBegan(touch,event);
     }
@@ -957,6 +959,14 @@ class $modify(EditorToolsScroll,CCMouseDispatcher) {
 };
 
 class $modify(EditorToolsCamera,GJBaseGameLayer) {
+    void visit() {
+        if (m_isEditor) if (auto layer=typeinfo_cast<LevelEditorLayer*>(this))
+            if (auto opacity=picker::studio::LayerOpacity::from(layer)) {
+                opacity->render(layer,[&]{GJBaseGameLayer::visit();});
+                return;
+            }
+        GJBaseGameLayer::visit();
+    }
     using CollisionObjects=decltype(GJBaseGameLayer::m_calcNonEffectObjects);
     picker::studio::Transport* editorTransport() {
         auto editor=LevelEditorLayer::get();

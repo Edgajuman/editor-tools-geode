@@ -1,3 +1,16 @@
+enum class CurveOwner { Keyframes, Bend, Stamp };
+inline void focusCurve(CurveOwner owner) {
+    auto editor=LevelEditorLayer::get();
+    if (owner!=CurveOwner::Bend)
+        if (auto draft=ObjectCurveDraft::from(editor);draft && draft->active()) draft->setEditing(false);
+    if (owner!=CurveOwner::Stamp)
+        if (auto draft=CurveStampDraft::from(editor);draft && draft->active()) draft->setEditing(false);
+    if (owner!=CurveOwner::Keyframes)
+        if (auto recorder=Recorder::from(editor);recorder && recorder->curveEditing) {
+            recorder->curveEditing=false;recorder->refreshPath();
+        }
+}
+
 class QuickGuide final : public WorkspacePopup {
     struct Step {char const* title;char const* line1;char const* line2;};
     struct Topic {char const* title;std::array<Step,3> steps;};
@@ -102,6 +115,7 @@ class ObjectCurvePanel final : public WorkspacePopup {
     }
     void canvas(CCObject*) {
         if (!draft->active()) return;
+        focusCurve(CurveOwner::Bend);
         draft->setEditing(true);onClose(nullptr);
         Notification::create("Ctrl + clic divide. Arrastra los tiradores y vuelve al panel para aplicar.",NotificationIcon::Info,4.f)->show();
     }
@@ -153,11 +167,12 @@ class CurveGeneratorPanel final : public WorkspacePopup {
         paint(align,draft->alignToCurve()?0x493268:skin::button,skin::bright,draft->alignToCurve());
         bounded(status,draft->status.empty()?"Selecciona una plantilla decorativa y curva la linea.":draft->status,485);
     }
-    void take(CCObject*) {if (draft->begin()) {draft->setEditing(true);onClose(nullptr);}else refresh();}
+    void take(CCObject*) {if (draft->begin()) canvas(nullptr);else refresh();}
     void canvas(CCObject*) {
         if (!draft->active()) {draft->status="Primero selecciona y toma la plantilla.";refresh();return;}
+        focusCurve(CurveOwner::Stamp);
         draft->setEditing(true);onClose(nullptr);
-        Notification::create("Arrastra extremos o tiradores verdes. Reabre para generar la curva.",NotificationIcon::Info,4.f)->show();
+        Notification::create("Arrastra la linea o los tiradores. Ctrl + clic divide el tramo.",NotificationIcon::Info,4.f)->show();
     }
     void onSlider(CCObject*) {
         auto value=static_cast<unsigned>(std::lround(std::clamp(quality->getValue(),0.f,1.f)*99.f))+1;

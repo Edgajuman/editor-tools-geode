@@ -113,6 +113,22 @@ int main() {
     assert(stamps.size()>=8 && stamps.front().p.x==0. && stamps.back().p.x==90.);
     auto endAngle=shortest(bearing(curveTangent(a,b,arch,1.))-bearing(curveTangent(a,b,arch,0.)));
     assert(std::abs(stamps.front().angle)<.01 && std::abs(stamps.back().angle-endAngle)<.01);
+    auto low=curveRibbon(a,b,arch,4.,15);
+    auto high=curveRibbon(a,b,arch,4.,100);
+    assert(!low.empty() && high.size()>low.size());
+    auto straight=curveRibbon(a,b,{},4.,100);
+    assert(!straight.empty());
+    for (auto const& part:straight) {
+        assert(std::abs(part.center.y)<.001 && std::abs(part.angle)<.001 && part.thickness==4.);
+    }
+    bool adaptive=false;
+    for (std::size_t i=0;i<high.size();++i) {
+        auto const& part=high[i];
+        assert(part.length>0. && part.thickness>0. && part.thickness<=4.);
+        adaptive|=part.thickness<3.99;
+        if (i) assert(norm(part.center-high[i-1].center)<=(part.length+high[i-1].length)*.5+1.e-8);
+    }
+    assert(adaptive);
     auto spread=distributeAxis(pieces,0,40.);
     assert(spread.size()==3 && spread[0].p.x==5. && spread[1].p.x==45. && spread[2].p.x==85.);
     auto alignedX=alignCenters(pieces,0);

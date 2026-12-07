@@ -2,6 +2,7 @@
 
 #include "NativeTimeline.hpp"
 #include "LocalMedia.hpp"
+#include "EditorLayers.hpp"
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
@@ -72,7 +73,7 @@ struct Preset {
     std::string id,label;
     Kind kind=Kind::Decoration;
     double width=60,height=60,hitWidth=30,hitHeight=30,pulse=.35;
-    double opacity=.55;
+    double opacity=1.;
     int referenceOrder=0;
     bool visible=true;
 };
@@ -116,7 +117,8 @@ class Library {
             p.width=setting(row,"w",60,4,480); p.height=setting(row,"h",60,4,480);
             p.hitWidth=setting(row,"hitW",30,3,240); p.hitHeight=setting(row,"hitH",30,3,240);
             p.pulse=setting(row,"pulse",.35,0,1.5);
-            p.opacity=setting(row,"opacity",.55,.05,1.);
+            p.opacity=setting(row,"opacity",1.,.05,1.);
+            if (!row.get<bool>("opacityV2").unwrapOr(false) && p.opacity==.55) p.opacity=1.;
             p.referenceOrder=std::clamp(row.get<int>("referenceOrder").unwrapOrDefault(),-500,500);
             p.visible=row.get<bool>("visible").unwrapOr(true);
             presets.push_back(std::move(p));
@@ -135,8 +137,11 @@ class Library {
             auto kind=p.key==1?Kind::Solid:p.key==667?Kind::Hazard:p.art.kind==Kind::Music?Kind::Music:Kind::Decoration;
             p.art.kind=static_cast<Kind>(std::clamp(row.get<int>("kind").unwrapOr(static_cast<int>(kind)),0,4));
             p.art.width=setting(row,"w",p.art.width,4,480);p.art.height=setting(row,"h",p.art.height,4,480);
+            p.art.hitWidth=setting(row,"hitW",p.art.hitWidth,.01,480);
+            p.art.hitHeight=setting(row,"hitH",p.art.hitHeight,.01,480);
             p.art.pulse=setting(row,"pulse",p.art.pulse,0,1.5);
             p.art.opacity=setting(row,"opacity",p.art.opacity,.05,1.);
+            if (!row.get<bool>("opacityV2").unwrapOr(false) && p.art.kind!=Kind::Reference && p.art.opacity==.55) p.art.opacity=1.;
             p.art.referenceOrder=std::clamp(row.get<int>("referenceOrder").unwrapOr(p.art.referenceOrder),-500,500);
             p.art.visible=row.get<bool>("visible").unwrapOr(p.art.visible);
             if (p.a>0 && p.a<10000 && p.b>0 && p.b<10000 && p.a!=p.b && (p.key==1 || p.key==667 || p.key==3092))
@@ -158,7 +163,7 @@ public:
             auto row=matjson::Value::object();
             row["id"]=p.id;row["name"]=p.label;row["kind"]=static_cast<int>(p.kind);
             row["w"]=p.width;row["h"]=p.height;row["hitW"]=p.hitWidth;row["hitH"]=p.hitHeight;row["pulse"]=p.pulse;row["opacity"]=p.opacity;
-            row["referenceOrder"]=p.referenceOrder;row["visible"]=p.visible;
+            row["referenceOrder"]=p.referenceOrder;row["visible"]=p.visible;row["opacityV2"]=true;
             assets.push_back(std::move(row));
         }
         for (auto const& p:placements) {
@@ -166,7 +171,8 @@ public:
             row["id"]=p.art.id;row["level"]=p.level;row["a"]=p.a;row["b"]=p.b;row["key"]=p.key;row["sx"]=p.sx;row["sy"]=p.sy;
             row["global"]=p.portable;row["kind"]=static_cast<int>(p.art.kind);
             row["w"]=p.art.width;row["h"]=p.art.height;row["pulse"]=p.art.pulse;row["opacity"]=p.art.opacity;
-            row["referenceOrder"]=p.art.referenceOrder;row["visible"]=p.art.visible;
+            row["hitW"]=p.art.hitWidth;row["hitH"]=p.art.hitHeight;
+            row["referenceOrder"]=p.art.referenceOrder;row["visible"]=p.art.visible;row["opacityV2"]=true;
             placed.push_back(std::move(row));
         }
         auto data=matjson::Value::object();
@@ -178,16 +184,11 @@ public:
         auto it=std::ranges::find(presets,preset.id,&Preset::id);
         if (it==presets.end()) return;
         *it=std::move(preset);
-        for (auto& placement:placements) if (placement.art.id==it->id && placement.art.kind!=Kind::Reference) {
-            placement.art.opacity=it->opacity;
-            placement.art.visible=it->visible;
-            placement.art.referenceOrder=it->referenceOrder;
-        }
         save();
     }
     double setPlacementOpacity(int index,double opacity) {
         auto value=std::clamp(opacity,.05,1.);
-        if (index>=0 && std::size_t(index)<placements.size() && placements[index].art.kind==Kind::Reference)
+        if (index>=0 && std::size_t(index)<placements.size())
             placements[index].art.opacity=value;
         return value;
     }
@@ -286,7 +287,7 @@ class Overlay final : public CCNode {
         double playbackStart=0.;
         std::size_t displayed=0;
         CCLabelBMFont* counter=nullptr;
-        ButtonSprite* toggleBtn=nullptr;
+        CCDrawNode* toggleIcon=nullptr;
         CCNode* bar=nullptr;
         CCNode* gear=nullptr;
         CCNode* opacityPanel=nullptr;
@@ -300,6 +301,44 @@ class Overlay final : public CCNode {
     float m_level=0.;
     double m_elapsed=0.;
 
+    enum class Glyph { Previous, Next, Play, Pause, Gear };
+    static void icon(CCDrawNode* ink,Glyph symbol) {
+        if (!ink) return;
+        ink->clear();
+        auto color=ccc4f(.93f,.90f,1.f,1.f);
+        auto line=[&](CCPoint a,CCPoint b){ink->drawSegment(a,b,.63f,color);};
+        if (symbol==Glyph::Gear) {
+            for (unsigned tooth=0;tooth<8;++tooth) {
+                auto a=std::numbers::pi_v<float>*float(tooth)/4.f;
+                line({9+3.3f*std::cos(a),9+3.3f*std::sin(a)},{9+5.4f*std::cos(a),9+5.4f*std::sin(a)});
+            }
+            ink->drawDot({9,9},4.f,color);
+            ink->drawDot({9,9},1.65f,ccc4f(.20f,.15f,.29f,1.f));
+        } else if (symbol==Glyph::Pause) {
+            line({7,5},{7,13});line({11,5},{11,13});
+        } else if (symbol==Glyph::Play) {
+            CCPoint shape[]={{7,5},{13,9},{7,13}};
+            ink->drawPolygon(shape,3,color,0,color);
+        } else {
+            float dir=symbol==Glyph::Next?1.f:-1.f;
+            line({9-2*dir,5},{9+2*dir,9});
+            line({9+2*dir,9},{9-2*dir,13});
+            line({9+4.5f*dir,5},{9+4.5f*dir,13});
+        }
+    }
+    CCDrawNode* control(CCMenu* menu,Glyph glyph,CCPoint position,int tag,SEL_MenuHandler handler) {
+        auto body=CCNode::create();body->setContentSize({18,18});
+        auto plate=CCDrawNode::create();
+        CCPoint shape[]={{1,4},{4,1},{14,1},{17,4},{17,14},{14,17},{4,17},{1,14}};
+        plate->drawPolygon(shape,8,ccc4f(.20f,.15f,.29f,1.f),.50f,ccc4f(.50f,.41f,.65f,1.f));
+        body->addChild(plate);
+        auto art=CCDrawNode::create();body->addChild(art,1);
+        icon(art,glyph);
+        auto item=CCMenuItemSpriteExtra::create(body,this,handler);
+        item->m_animationEnabled=false;
+        item->setTag(tag);item->setPosition(position);menu->addChild(item);
+        return art;
+    }
     static void removeNodes(Sprite const& item) {
         if (item.art) item.art->removeFromParent();
         if (item.bar) item.bar->removeFromParent();
@@ -322,7 +361,10 @@ class Overlay final : public CCNode {
     void updateFrame(Sprite& item) {
         auto index=frameAt(item);
         auto frame=item.media->frames[index].texture.data();
-        if (frame && frame!=item.art->getTexture()) item.art->setTexture(frame);
+        if (frame && frame!=item.art->getTexture()) {
+            item.art->setTexture(frame);
+            media::straightAlpha(item.art);
+        }
         if (item.counter && index!=item.displayed)
             item.counter->setString(fmt::format("{} / {}",index+1,item.media->frames.size()).c_str());
         item.displayed=index;
@@ -335,6 +377,9 @@ class Overlay final : public CCNode {
             if (std::isfinite(raw)) value=std::clamp(raw,0.f,1.f);
         }
         m_level=std::lerp(m_level,value,std::clamp(dt*(value>m_level?14.f:5.f),0.f,1.f));
+        auto editor=m_game->m_isEditor?typeinfo_cast<LevelEditorLayer*>(m_game):nullptr;
+        auto selection=editor && editor->m_editorUI?editor->m_editorUI->getSelectedObjects():nullptr;
+        auto onion=studio::LayerOpacity::from(editor);
         for (auto it=m_items.begin();it!=m_items.end();) {
             auto obj=it->actor.lock();
             if (!obj.data()) {
@@ -353,19 +398,27 @@ class Overlay final : public CCNode {
             auto pulse=it->preset.kind==Kind::Music?1.+m_level*it->preset.pulse:1.;
             auto x=std::clamp(std::abs(obj->getScaleX())/it->sx,.025,20.);
             auto y=std::clamp(std::abs(obj->getScaleY())/it->sy,.025,20.);
-            node->setScaleX(float(pulse*x*it->preset.width/std::max(1.f,size.width)));
-            node->setScaleY(float(pulse*y*it->preset.height/std::max(1.f,size.height)));
-            node->setOpacity(static_cast<GLubyte>(std::lround(std::clamp(it->preset.opacity,0.,1.)*255.)));
+            auto physical=it->preset.kind==Kind::Solid || it->preset.kind==Kind::Hazard;
+            auto artWidth=physical?it->preset.hitWidth:it->preset.width;
+            auto artHeight=physical?it->preset.hitHeight:it->preset.height;
+            node->setScaleX(float(pulse*x*artWidth/std::max(1.f,size.width)));
+            node->setScaleY(float(pulse*y*artHeight/std::max(1.f,size.height)));
+            auto dim=onion?onion->factor(obj.data()):1.f;
+            node->setOpacity(static_cast<GLubyte>(std::lround(std::clamp(it->preset.opacity*dim,0.,1.)*255.)));
             if (it->bar || it->gear) {
-                auto zoom=std::max(.05f,std::abs(m_game->m_objectLayer->getScale()));
-                auto half=size.height*std::abs(node->getScaleY())*.5f;
-                auto y=p.y+half+18.f/zoom;
+                auto zoom=std::max(.05f,std::abs(m_game->m_objectLayer->getScaleX()));
+                auto show=selection && selection->containsObject(obj.data()) && editor->m_playbackMode==PlaybackMode::Not;
+                auto hit=node->boundingBox();
+                auto y=hit.getMaxY()+13.f/zoom;
                 if (it->bar) {
-                    it->bar->setPosition({p.x-14.f/zoom,y});
+                    it->bar->setVisible(show);
+                    it->bar->setPosition({p.x-9.f/zoom,y});
                     it->bar->setScale(1.f/zoom);
                 }
                 if (it->gear) {
-                    it->gear->setPosition({p.x+(it->bar?64.f:0.f)/zoom,y});
+                    it->gear->setVisible(show);
+                    if (!show && it->opacityPanel) it->opacityPanel->setVisible(false);
+                    it->gear->setPosition({p.x+(it->bar?50.f:0.f)/zoom,y});
                     it->gear->setScale(1.f/zoom);
                 }
             }
@@ -392,7 +445,7 @@ class Overlay final : public CCNode {
         auto count=int(item.media->frames.size());
         auto current=static_cast<int>(frameAt(item));
         item.frame=(current+count+((tag&1)?1:-1))%count;
-        if (item.toggleBtn) item.toggleBtn->setString(">");
+        icon(item.toggleIcon,Glyph::Play);
         updateFrame(item);
     }
     void play(CCObject* sender) {
@@ -404,30 +457,21 @@ class Overlay final : public CCNode {
             item.playbackStart=m_elapsed-(item.frame?item.media->frames[item.frame-1].endMs:0u);
             item.frame=-1;
         }
-        if (item.toggleBtn) item.toggleBtn->setString(item.frame<0?"||":">");
+        icon(item.toggleIcon,item.frame<0?Glyph::Pause:Glyph::Play);
         updateFrame(item);
     }
     void buildBar(Sprite& sprite) {
         auto bar=CCNode::create();
         auto plate=CCDrawNode::create();
-        CCPoint shape[]={{-64,-9},{-60,-13},{60,-13},{64,-9},{64,9},{60,13},{-60,13},{-64,9}};
-        plate->drawPolygon(shape,8,ccc4f(.10f,.08f,.16f,.93f),1.f,ccc4f(.45f,.36f,.62f,1.f));
+        CCPoint shape[]={{-47,-7},{-43,-11},{43,-11},{47,-7},{47,7},{43,11},{-43,11},{-47,7}};
+        plate->drawPolygon(shape,8,ccc4f(.10f,.08f,.16f,.94f),.65f,ccc4f(.45f,.36f,.62f,1.f));
         bar->addChild(plate);
         auto menu=CCMenu::create();menu->setID("reference-frame-controls");menu->setPosition({0,0});bar->addChild(menu);
-        auto button=[&](char const* text,float x,int tag,SEL_MenuHandler action) {
-            auto sprite=ButtonSprite::create(text,34,true,"bigFont.fnt","GJ_button_04.png",0.f,.42f);
-            if (!sprite) return static_cast<ButtonSprite*>(nullptr);
-            auto item=CCMenuItemSpriteExtra::create(sprite,this,action);
-            auto size=sprite->getContentSize();
-            item->setScale(22.f/std::max({1.f,size.width,size.height}));
-            item->setTag(tag);item->setPosition({x,0});menu->addChild(item);
-            return sprite;
-        };
-        button("<",-47,sprite.control<<1,menu_selector(Overlay::step));
-        sprite.toggleBtn=button("||",-19,sprite.control,menu_selector(Overlay::play));
-        button(">",9,(sprite.control<<1)|1,menu_selector(Overlay::step));
+        control(menu,Glyph::Previous,{-36,0},sprite.control<<1,menu_selector(Overlay::step));
+        sprite.toggleIcon=control(menu,Glyph::Pause,{-16,0},sprite.control,menu_selector(Overlay::play));
+        control(menu,Glyph::Next,{4,0},(sprite.control<<1)|1,menu_selector(Overlay::step));
         sprite.counter=CCLabelBMFont::create(fmt::format("1 / {}",sprite.media->frames.size()).c_str(),"bigFont.fnt");
-        sprite.counter->setScale(.24f);sprite.counter->setPosition({40,0});bar->addChild(sprite.counter,2);
+        sprite.counter->setScale(.20f);sprite.counter->setPosition({30,0});bar->addChild(sprite.counter,2);
         addChild(bar,110000);
         sprite.bar=bar;
     }
@@ -471,26 +515,7 @@ class Overlay final : public CCNode {
     void buildGear(Sprite& sprite) {
         auto bar=CCNode::create();
         auto menu=CCMenu::create();menu->setPosition({0,0});bar->addChild(menu);
-        CCNode* button=nullptr;
-        auto cache=CCSpriteFrameCache::sharedSpriteFrameCache();
-        if (auto frame=cache->spriteFrameByName("GJ_optionsBtn_001.png"))
-            button=CCSprite::createWithSpriteFrame(frame);
-        if (!button) {
-            auto gear=CCDrawNode::create();gear->setContentSize({24,24});
-            gear->drawDot({12,12},10.f,ccc4f(.16f,.12f,.23f,1.f));
-            auto ink=ccc4f(.92f,.87f,1.f,1.f);
-            for (unsigned tooth=0;tooth<8;++tooth) {
-                auto angle=std::numbers::pi_v<float>*float(tooth)/4.f;
-                gear->drawSegment({12+4*std::cos(angle),12+4*std::sin(angle)},
-                    {12+7*std::cos(angle),12+7*std::sin(angle)},1.3f,ink);
-            }
-            gear->drawDot({12,12},5.f,ink);gear->drawDot({12,12},2.f,ccc4f(.16f,.12f,.23f,1.f));
-            button=gear;
-        }
-        auto item=CCMenuItemSpriteExtra::create(button,this,menu_selector(Overlay::gearClicked));
-        auto size=button->getContentSize();
-        item->setScale(24.f/std::max({1.f,size.width,size.height}));
-        item->setTag(sprite.control);menu->addChild(item);
+        control(menu,Glyph::Gear,{0,0},sprite.control,menu_selector(Overlay::gearClicked));
         addChild(bar,110001);
         sprite.gear=bar;
     }
@@ -537,13 +562,14 @@ public:
             if (!asset) continue;
             auto art=CCSprite::createWithTexture(asset->at(m_elapsed));
             if (!art) continue;
+            media::straightAlpha(art);
             claimed.insert(selected);
             m_items.push_back({obj,WeakRef<GameObject>(obj),art,preset,std::move(asset),selected->sx,selected->sy});
             auto& item=m_items.back();
             item.placement=static_cast<int>(selected-library.bindings().data());
             item.control=static_cast<int>(m_items.size());
             item.playbackStart=m_elapsed;
-            if (preset.kind==Kind::Reference) {
+            if (m_game->m_isEditor) {
                 if (item.media->animated()) buildBar(item);
                 buildGear(item);
             }
@@ -603,8 +629,9 @@ inline bool Library::place(LevelEditorLayer* layer,Preset preset,std::string& er
     auto r=obj->getObjectRect();
     bool physical=preset.kind==Kind::Solid || preset.kind==Kind::Hazard;
     auto width=r.size.width>0?r.size.width:30.f,height=r.size.height>0?r.size.height:30.f;
-    double sx=std::clamp((physical?preset.hitWidth:preset.width)/width,.025,30.);
-    double sy=std::clamp((physical?preset.hitHeight:preset.height)/height,.025,30.);
+    double sx=std::clamp(preset.width/width,.025,30.);
+    double sy=std::clamp(preset.height/height,.025,30.);
+    preset.hitWidth=width*sx;preset.hitHeight=height*sy;
     studio::setPose(layer,obj,{{origin.x,origin.y},0,sx,sy});
     obj->m_isHide=true;
     if (!physical) obj->m_isNoTouch=true;

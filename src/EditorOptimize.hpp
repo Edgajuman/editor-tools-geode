@@ -54,13 +54,20 @@ public:
         }
         return signature;
     }
-    std::string copyAt(double x,double y,double angle,bool keepGroups) const {
+    std::string copyAt(double x,double y,double angle,bool keepGroups,
+        std::optional<std::pair<double,double>> scale={}) const {
         if (!m_valid || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(angle) ||
             std::abs(x)>=2000000. || std::abs(y)>=2000000.) return {};
         auto values=m_data;
         values[2]=fmt::format("{:.9g}",x);
         values[3]=fmt::format("{:.9g}",y);
         values[6]=fmt::format("{:.9g}",std::fmod(std::fmod(angle,360.)+360.,360.));
+        if (scale) {
+            if (!std::isfinite(scale->first) || !std::isfinite(scale->second) || scale->first<=0. || scale->second<=0.) return {};
+            values.erase(32);
+            values[128]=fmt::format("{:.9g}",scale->first);
+            values[129]=fmt::format("{:.9g}",scale->second);
+        }
         if (!keepGroups) values.erase(57);
         std::string out;
         for (auto const& [key,value]:values) {

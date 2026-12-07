@@ -96,19 +96,34 @@ inline Ref<CCTexture2D> upload(Bytes const& rgba,unsigned w,unsigned h) {
     texture->release();
     return keep;
 }
+inline void straightAlpha(CCSprite* sprite) {
+    if (!sprite) return;
+    sprite->setOpacityModifyRGB(false);
+    sprite->setBlendFunc({GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA});
+}
 struct Tile {unsigned x=0,y=0,w=0,h=0,delay=100,disposal=0;bool transparent=false;};
 inline bool readPixels(IWICImagingFactory* factory,IWICBitmapFrameDecode* frame,Tile tile,Bytes& pixels) {
     unsigned w=0,h=0;
     if (FAILED(frame->GetSize(&w,&h))) return false;
-    Com<IWICFormatConverter> converter;
-    if (FAILED(factory->CreateFormatConverter(converter.put())) ||
-        FAILED(converter->Initialize(frame,GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom))) return false;
     Com<IWICBitmapScaler> scaled;
-    IWICBitmapSource* source=converter.value;
+    Com<IWICFormatConverter> color,rgba;
+    auto convert=[&](Com<IWICFormatConverter>& converter,IWICBitmapSource* src) {
+        return SUCCEEDED(factory->CreateFormatConverter(converter.put())) &&
+            SUCCEEDED(converter->Initialize(src,GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,
+                nullptr,0,WICBitmapPaletteTypeCustom));
+    };
+    if (!convert(color,frame)) return false;
+    IWICBitmapSource* source=color.value;
     if (w!=tile.w || h!=tile.h) {
         if (FAILED(factory->CreateBitmapScaler(scaled.put())) ||
             FAILED(scaled->Initialize(source,tile.w,tile.h,WICBitmapInterpolationModeNearestNeighbor))) return false;
         source=scaled.value;
+    }
+    WICPixelFormatGUID format{};
+    if (FAILED(source->GetPixelFormat(&format))) return false;
+    if (!IsEqualGUID(format,GUID_WICPixelFormat32bppRGBA)) {
+        if (!convert(rgba,source)) return false;
+        source=rgba.value;
     }
     pixels.resize(std::size_t(tile.w)*tile.h*4);
     return SUCCEEDED(source->CopyPixels(nullptr,tile.w*4,static_cast<unsigned>(pixels.size()),pixels.data()));
@@ -260,16 +275,25 @@ inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std
     if (requested<1 || requested>45) return fail("Elige entre 1 y 45 fotogramas para el video.");
     Apartment apartment;
     if (FAILED(apartment.status) && apartment.status!=RPC_E_CHANGED_MODE) return fail("No se pudo iniciar el decodificador multimedia de Windows.");
-    auto started=MFStartup(MF_VERSION,MFSTARTUP_LITE);
+    auto started=MFStartup(MF_VERSION,MFSTARTUP_FULL);
     if (FAILED(started)) return fail("Windows Media Foundation no esta disponible para decodificar este video.");
     struct Shutdown {~Shutdown(){MFShutdown();}} shutdown;
-    Com<IMFSourceReader> reader;
     auto source=path.wstring();
-    if (FAILED(MFCreateSourceReaderFromURL(source.c_str(),nullptr,reader.put()))) return fail("No se pudo abrir el archivo de video.");
     Com<IMFMediaType> output;
     if (FAILED(MFCreateMediaType(output.put())) || FAILED(output->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video)) ||
-        FAILED(output->SetGUID(MF_MT_SUBTYPE,MFVideoFormat_RGB32)) ||
-        FAILED(reader->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,nullptr,output.value)))
+        FAILED(output->SetGUID(MF_MT_SUBTYPE,MFVideoFormat_RGB32)))
+        return fail("No se pudo configurar la conversion de video.");
+    Com<IMFSourceReader> reader;
+    auto open=[&](GUID const& attr) {
+        if (reader.value) {reader.value->Release();reader.value=nullptr;}
+        Com<IMFAttributes> options;
+        return SUCCEEDED(MFCreateAttributes(options.put(),1)) && SUCCEEDED(options->SetUINT32(attr,TRUE)) &&
+            SUCCEEDED(MFCreateSourceReaderFromURL(source.c_str(),options.value,reader.put())) &&
+            SUCCEEDED(reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS,FALSE)) &&
+            SUCCEEDED(reader->SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM,TRUE)) &&
+            SUCCEEDED(reader->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,nullptr,output.value));
+    };
+    if (!open(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING) && !open(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING))
         return fail("El video no contiene una pista visual que Windows pueda decodificar.");
     Com<IMFMediaType> current;
     UINT32 width=0,height=0;
@@ -279,7 +303,8 @@ inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std
     UINT32 rawStride=0;
     current->GetUINT32(MF_MT_DEFAULT_STRIDE,&rawStride);
     LONG stride=static_cast<LONG>(rawStride);
-    if (!stride) stride=static_cast<LONG>(width*4);
+    if (!stride && FAILED(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1,width,&stride)))
+        stride=static_cast<LONG>(width*4);
     UINT64 duration=0;
     PROPVARIANT durationValue{};PropVariantInit(&durationValue);
     if (SUCCEEDED(reader->GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE,MF_PD_DURATION,&durationValue)) && durationValue.vt==VT_UI8)
@@ -295,38 +320,50 @@ inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std
     append(outW);append(outH);append(requested);
     auto pixelBytes=std::size_t(outW)*outH*4;
     if (16+std::size_t(requested)*(4+pixelBytes)>videoPayloadLimit) return fail("La resolucion y cantidad de cuadros supera el limite local de 24 MB.");
+    Bytes lastFrame;
+    LONGLONG lastTime=-1;
+    bool endOfStream=false;
     for (unsigned frameIndex=0;frameIndex<requested;++frameIndex) {
         auto target=duration*frameIndex/requested;
-        Com<IMFSample> sample;
-        LONGLONG timestamp=0;
-        DWORD flags=0,stream=0;
-        for (unsigned attempts=0;attempts<100000;++attempts) {
+        for (unsigned attempts=0;!endOfStream && lastTime<static_cast<LONGLONG>(target) && attempts<100000;++attempts) {
+            Com<IMFSample> sample;
+            LONGLONG timestamp=0;
+            DWORD flags=0,stream=0;
             if (FAILED(reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM,0,&stream,&flags,&timestamp,sample.put()))) return fail("El video se interrumpio durante la decodificacion.");
-            if (flags&MF_SOURCE_READERF_ENDOFSTREAM) return fail("El video termino antes de completar los fotogramas elegidos.");
-            if (sample.value && timestamp>=static_cast<LONGLONG>(target)) break;
-            if (sample.value) sample.value->Release();
-            sample.value=nullptr;
-        }
-        if (!sample.value) return fail("No se encontro un fotograma decodificable en una de las posiciones solicitadas.");
-        Com<IMFMediaBuffer> buffer;
-        if (FAILED(sample->ConvertToContiguousBuffer(buffer.put()))) return fail("No se pudo leer un fotograma del video.");
-        BYTE* sourcePixels=nullptr;DWORD maximum=0,length=0;
-        if (FAILED(buffer->Lock(&sourcePixels,&maximum,&length))) return fail("No se pudo acceder a los pixeles del video.");
-        auto unlock=[&]{buffer->Unlock();};
-        auto absStride=static_cast<std::size_t>(std::abs(stride));
-        if (length<absStride*height || absStride<width*4) {unlock();return fail("El decodificador entrego un fotograma incompleto.");}
-        append(delay);
-        auto start=payload.size();payload.resize(start+pixelBytes);
-        for (unsigned y=0;y<outH;++y) {
-            auto sy=std::min(height-1,static_cast<unsigned>((std::uint64_t(y)*height)/outH));
-            auto row=sourcePixels+(stride<0?std::size_t(height-1-sy)*absStride:std::size_t(sy)*absStride);
-            for (unsigned x=0;x<outW;++x) {
-                auto sx=std::min(width-1,static_cast<unsigned>((std::uint64_t(x)*width)/outW));
-                auto input=row+std::size_t(sx)*4;auto outputPixel=payload.data()+start+(std::size_t(y)*outW+x)*4;
-                outputPixel[0]=input[2];outputPixel[1]=input[1];outputPixel[2]=input[0];outputPixel[3]=255;
+            if (flags&MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
+                Com<IMFMediaType> changed;
+                UINT32 newWidth=0,newHeight=0,newStride=0;
+                if (FAILED(reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,changed.put())) ||
+                    FAILED(MFGetAttributeSize(changed.value,MF_MT_FRAME_SIZE,&newWidth,&newHeight)) ||
+                    newWidth!=width || newHeight!=height)
+                    return fail("El video cambia de resolucion durante la reproduccion.");
+                if (SUCCEEDED(changed->GetUINT32(MF_MT_DEFAULT_STRIDE,&newStride))) stride=static_cast<LONG>(newStride);
             }
+            endOfStream=(flags&MF_SOURCE_READERF_ENDOFSTREAM)!=0;
+            if (!sample.value) continue;
+            if (timestamp<static_cast<LONGLONG>(target) && frameIndex+1<requested && !lastFrame.empty()) continue;
+            Com<IMFMediaBuffer> buffer;
+            if (FAILED(sample->ConvertToContiguousBuffer(buffer.put()))) return fail("No se pudo leer un fotograma del video.");
+            BYTE* sourcePixels=nullptr;DWORD maximum=0,length=0;
+            if (FAILED(buffer->Lock(&sourcePixels,&maximum,&length))) return fail("No se pudo acceder a los pixeles del video.");
+            auto absStride=static_cast<std::size_t>(std::abs(std::int64_t(stride)));
+            if (length<absStride*(height-1)+width*4 || absStride<width*4) {buffer->Unlock();return fail("El decodificador entrego un fotograma incompleto.");}
+            lastFrame.resize(pixelBytes);
+            for (unsigned y=0;y<outH;++y) {
+                auto sy=std::min(height-1,static_cast<unsigned>((std::uint64_t(y)*height)/outH));
+                auto row=sourcePixels+(stride<0?std::size_t(height-1-sy)*absStride:std::size_t(sy)*absStride);
+                for (unsigned x=0;x<outW;++x) {
+                    auto sx=std::min(width-1,static_cast<unsigned>((std::uint64_t(x)*width)/outW));
+                    auto input=row+std::size_t(sx)*4;auto pixel=lastFrame.data()+(std::size_t(y)*outW+x)*4;
+                    pixel[0]=input[2];pixel[1]=input[1];pixel[2]=input[0];pixel[3]=255;
+                }
+            }
+            buffer->Unlock();
+            lastTime=timestamp;
         }
-        unlock();
+        if (lastFrame.empty()) return fail("No se encontro ningun fotograma decodificable.");
+        append(delay);
+        payload.insert(payload.end(),lastFrame.begin(),lastFrame.end());
     }
     error.clear();return payload;
 }

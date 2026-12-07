@@ -177,6 +177,7 @@ class AnimationPanel final : public WorkspacePopup {
     void editCurves(CCObject*) {
         if (recorder->physical || recorder->frames.size()<2) {recorder->status="Graba al menos dos poses para editar el tramo.";refresh();return;}
         recorder->curveEditing=!recorder->curveEditing;
+        if (recorder->curveEditing) focusCurve(CurveOwner::Keyframes);
         recorder->focus(index?index:1);
         if (!recorder->curveEditing) {refresh();return;}
         onClose(nullptr);
@@ -362,7 +363,8 @@ class PropsPanel final : public WorkspacePopup {
     std::string picked,statusText;
     std::vector<picker::props::Preset> m_visible;
     CCLabelTTF *status=nullptr,*pages=nullptr;
-    TextInput *title=nullptr,*artW=nullptr,*artH=nullptr,*hitW=nullptr,*hitH=nullptr,*pulse=nullptr,*opacity=nullptr;
+    TextInput *title=nullptr,*artW=nullptr,*artH=nullptr,*pulse=nullptr,*opacity=nullptr;
+    CCLabelTTF* hitHint=nullptr;
     Slider* frameSlider=nullptr;
     CCLabelTTF* frameValue=nullptr;
     Chip place,savePreset,framePrev,frameToggle,frameNext;
@@ -400,9 +402,9 @@ class PropsPanel final : public WorkspacePopup {
         savePreset.item->setEnabled(exists);
         paint(place,exists?skin::lavender:skin::button,exists?skin::surface:skin::dim);
         for (auto field:{title,artW,artH}) field->setEnabled(exists);
-        for (auto field:{hitW,hitH}) field->setEnabled(exists && (mode==Kind::Solid || mode==Kind::Hazard));
+        hitHint->setVisible(mode==Kind::Solid || mode==Kind::Hazard);
         pulse->setEnabled(exists && mode==Kind::Music);
-        opacity->setEnabled(exists && mode==Kind::Reference);
+        opacity->setEnabled(exists);
         if (frameValue) frameValue->setString(fmt::format("{}",framesToSample()).c_str());
         bounded(status,statusText.empty()?mode==Kind::Reference?"Referencia privada: se muestra en el editor y no en el gameplay.":"Arte local: los demas solo reciben el objeto nativo, no la imagen.":statusText,494);
     }
@@ -416,8 +418,6 @@ class PropsPanel final : public WorkspacePopup {
         title->setString(p->label.c_str());
         artW->setString(fmt::format("{:.2f}",p->width).c_str());
         artH->setString(fmt::format("{:.2f}",p->height).c_str());
-        hitW->setString(fmt::format("{:.2f}",p->hitWidth).c_str());
-        hitH->setString(fmt::format("{:.2f}",p->hitHeight).c_str());
         pulse->setString(fmt::format("{:.0f}",100*p->pulse).c_str());
         opacity->setString(fmt::format("{:.0f}",100*p->opacity).c_str());
         thumbMedia=library.spriteMedia(picked);
@@ -425,6 +425,7 @@ class PropsPanel final : public WorkspacePopup {
         if (thumbMedia) {
             thumbnail=CCSprite::createWithTexture(thumbMedia->at());
             if (thumbnail) {
+                picker::props::media::straightAlpha(thumbnail);
                 auto dim=thumbnail->getContentSize();
                 thumbnail->setScale(32.f/std::max({dim.width,dim.height,1.f}));
                 thumbnail->setPosition({231,203});
@@ -439,7 +440,9 @@ class PropsPanel final : public WorkspacePopup {
     void advanceThumb(float dt) {
         if (!thumbnail || !thumbMedia || thumbPaused) return;
         thumbClock+=std::clamp<double>(dt,0.,.15)*1000.;
-        if (auto frame=thumbMedia->at(thumbClock);frame!=thumbnail->getTexture()) thumbnail->setTexture(frame);
+        if (auto frame=thumbMedia->at(thumbClock);frame!=thumbnail->getTexture()) {
+            thumbnail->setTexture(frame);picker::props::media::straightAlpha(thumbnail);
+        }
         auto seek=static_cast<unsigned>(std::fmod(thumbClock,double(thumbMedia->frames.back().endMs)));
         auto frame=std::upper_bound(thumbMedia->frames.begin(),thumbMedia->frames.end(),seek,[](unsigned t,auto const& f){return t<f.endMs;});
         thumbIndex=frame==thumbMedia->frames.end()?0:std::size_t(frame-thumbMedia->frames.begin());
@@ -449,6 +452,7 @@ class PropsPanel final : public WorkspacePopup {
         thumbPaused=true;thumbIndex=index%thumbMedia->frames.size();
         thumbClock=thumbIndex?thumbMedia->frames[thumbIndex-1].endMs:0.;
         thumbnail->setTexture(thumbMedia->frames[thumbIndex].texture.data());
+        picker::props::media::straightAlpha(thumbnail);
         frameToggle.text->setString("▶");
     }
     void prevFrame(CCObject*) {if (thumbMedia && thumbMedia->animated()) frameAt((thumbIndex+thumbMedia->frames.size()-1)%thumbMedia->frames.size());}
@@ -467,7 +471,6 @@ class PropsPanel final : public WorkspacePopup {
         if (!label.empty()) next.label=label.substr(0,48);
         next.kind=mode;
         next.width=number(artW,p->width,4,480);next.height=number(artH,p->height,4,480);
-        next.hitWidth=number(hitW,p->hitWidth,3,240);next.hitHeight=number(hitH,p->hitHeight,3,240);
         next.pulse=number(pulse,p->pulse*100,0,150)*.01;
         next.opacity=number(opacity,p->opacity*100,5,100)*.01;
         return next;
@@ -565,12 +568,11 @@ class PropsPanel final : public WorkspacePopup {
         }
         label("Imagen W / H",204,106,8.6f,skin::dim,true);
         artW=input(312,106,55,"60");artH=input(369,106,55,"60");
-        label("Hitbox W / H",204,80,8.6f,skin::dim,true);
-        hitW=input(312,80,55,"30");hitH=input(369,80,55,"30");
+        hitHint=label("Colision nativa: ajustada a la imagen",204,80,8.2f,skin::dim,true);
         label("Pulso %",464,124,8.6f);
         pulse=input(465,106,68,"35");
         label("Opacidad %",464,98,8.2f);
-        opacity=input(465,80,68,"55");
+        opacity=input(465,80,68,"100");
         label("Cuadros a muestrear",204,64,8.2f,skin::dim,true);
         frameSlider=Slider::create(this,menu_selector(PropsPanel::frameSlide),.30f);
         if (!frameSlider) return false;

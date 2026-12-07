@@ -4,25 +4,24 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
 
 namespace picker::studio {
 using namespace geode::prelude;
 
-// Non-destructive opacity per native editor layer.
-// The opacity is written to the object and to every sprite child (colour
-// sprites are separate nodes, which is why setting only the object looked like
-// nothing happened), and the values are stored per level.
 class LayerOpacity final : public CCNode {
     struct Entry {
-        WeakRef<CCSprite> node;
+        Ref<CCSprite> node;
         GLubyte opacity=255;
+        float factor=1.f;
     };
     EditorUI* m_ui=nullptr;
     std::array<float,100> m_opacity{};
-    std::unordered_map<GameObject*,std::vector<Entry>> m_original;
+    std::vector<Entry> m_draw;
+    std::unordered_set<CCSprite*> m_seen;
     bool m_enabled=false;
+    bool m_dimmed=false;
+    bool m_drawing=false;
     std::string m_level;
 
     static std::string levelKey(LevelEditorLayer* editor) {
@@ -32,46 +31,14 @@ class LayerOpacity final : public CCNode {
         return fmt::format("{}-{}",static_cast<int>(level->m_levelID),name);
     }
     std::string key(unsigned index) const {return fmt::format("layer-opacity/{}/{}",m_level,index);}
-    static void collect(CCNode* node,std::vector<Entry>& out) {
-        if (auto sprite=typeinfo_cast<CCSprite*>(node)) out.push_back({WeakRef<CCSprite>(sprite),sprite->getOpacity()});
+    void collect(CCNode* node,float amount) {
+        if (!node) return;
+        if (auto sprite=typeinfo_cast<CCSprite*>(node);sprite && m_seen.insert(sprite).second)
+            m_draw.push_back({Ref<CCSprite>(sprite),sprite->getOpacity(),amount});
         if (auto children=node->getChildren()) for (unsigned i=0;i<children->count();++i)
-            collect(static_cast<CCNode*>(children->objectAtIndex(i)),out);
+            collect(static_cast<CCNode*>(children->objectAtIndex(i)),amount);
     }
-    void restore() {
-        for (auto const& pair:m_original)
-            for (auto const& entry:pair.second) if (auto sprite=entry.node.lock()) sprite->setOpacity(entry.opacity);
-        m_original.clear();
-    }
-    void apply() {
-        auto editor=m_ui?m_ui->m_editorLayer:nullptr;
-        if (!editor || !editor->m_objects || !m_enabled || editor->m_playbackMode!=PlaybackMode::Not) {
-            restore();
-            return;
-        }
-        std::unordered_set<GameObject*> present;
-        present.reserve(editor->m_objects->count());
-        for (unsigned i=0;i<editor->m_objects->count();++i) {
-            auto object=static_cast<GameObject*>(editor->m_objects->objectAtIndex(i));
-            if (!object) continue;
-            present.insert(object);
-            auto found=m_original.find(object);
-            if (found==m_original.end()) {
-                std::vector<Entry> entries;
-                collect(object,entries);
-                found=m_original.emplace(object,std::move(entries)).first;
-            }
-            auto layer=static_cast<unsigned>(std::clamp(static_cast<int>(object->m_editorLayer),0,99));
-            auto factor=m_opacity[layer];
-            for (auto const& entry:found->second) if (auto sprite=entry.node.lock())
-                sprite->setOpacity(static_cast<GLubyte>(std::lround(entry.opacity*factor)));
-        }
-        for (auto it=m_original.begin();it!=m_original.end();) {
-            if (present.contains(it->first)) {++it;continue;}
-            for (auto const& entry:it->second) if (auto sprite=entry.node.lock()) sprite->setOpacity(entry.opacity);
-            it=m_original.erase(it);
-        }
-    }
-    void tick(float) {if (m_enabled) apply();}
+    void refreshDimmed() {m_dimmed=std::ranges::any_of(m_opacity,[](float v){return v<.999f;});}
 public:
     static LayerOpacity* install(EditorUI* ui) {
         if (!ui) return nullptr;
@@ -83,9 +50,9 @@ public:
         node->m_enabled=Mod::get()->getSavedValue<bool>(fmt::format("layer-onion/{}",node->m_level),false);
         for (unsigned i=0;i<node->m_opacity.size();++i)
             node->m_opacity[i]=float(std::clamp(Mod::get()->getSavedValue<double>(node->key(i),1.),0.,1.));
+        node->refreshDimmed();
         node->setID("akiomae.color-picker/layer-opacity");
         ui->addChild(node);
-        node->schedule(schedule_selector(LayerOpacity::tick),.2f);
         node->release();
         return node;
     }
@@ -95,21 +62,45 @@ public:
     }
     bool enabled() const {return m_enabled;}
     float opacity(unsigned index) const {return index<m_opacity.size()?m_opacity[index]:1.f;}
+    float factor(GameObject* object) const {
+        if (!object || !m_enabled || !m_dimmed || !m_ui->m_editorLayer ||
+            m_ui->m_editorLayer->m_playbackMode!=PlaybackMode::Not) return 1.f;
+        auto value=opacity(static_cast<unsigned>(object->m_editorLayer));
+        if (object->m_editorLayer2>0) value=std::min(value,opacity(static_cast<unsigned>(object->m_editorLayer2)));
+        return value;
+    }
+    template<class Draw>
+    void render(LevelEditorLayer* editor,Draw draw) {
+        if (m_drawing || !m_enabled || !m_dimmed || editor->m_playbackMode!=PlaybackMode::Not) {draw();return;}
+        m_drawing=true;
+        m_draw.clear();m_seen.clear();
+        auto count=std::min(std::size_t(std::max(0,editor->m_activeObjectsCount)),std::size_t(editor->m_activeObjects.size()));
+        for (std::size_t i=0;i<count;++i) {
+            auto object=editor->m_activeObjects[i];
+            auto amount=factor(object);
+            if (amount>=.999f) continue;
+            collect(object,amount);
+            collect(object->m_colorSprite,amount);
+            collect(object->m_glowSprite,amount);
+        }
+        // Bypass GameObject::setOpacity (it honours the gameplay flags and can
+        // skip writing to the sprite quad) and restore engine alpha after drawing.
+        for (auto const& entry:m_draw)
+            entry.node->CCSprite::setOpacity(static_cast<GLubyte>(std::lround(entry.opacity*entry.factor)));
+        draw();
+        for (auto const& entry:m_draw) entry.node->CCSprite::setOpacity(entry.opacity);
+        m_draw.clear();m_seen.clear();m_drawing=false;
+    }
     void setEnabled(bool value) {
         m_enabled=value;
         Mod::get()->setSavedValue<bool>(fmt::format("layer-onion/{}",m_level),value);
-        if (!value) restore(); else apply();
     }
     void setOpacity(unsigned index,float value) {
         if (index>=m_opacity.size()) return;
         value=std::clamp(value,0.f,1.f);
         m_opacity[index]=value;
+        refreshDimmed();
         Mod::get()->setSavedValue<double>(key(index),value);
-        if (m_enabled) apply();
-    }
-    void onExit() override {
-        restore();
-        CCNode::onExit();
     }
 };
 }

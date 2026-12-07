@@ -74,7 +74,8 @@ inline std::vector<Pose> bendObjects(std::span<Pose const> input,ObjectLine line
 
 inline std::vector<Anchor> sampleCurve(Vec a,Vec b,Curve const& curve,double spacing,bool tangent) {
     if (!valid(Pose{a,0,1,1}) || !valid(Pose{b,0,1,1}) || !std::isfinite(spacing) || spacing<1.) return {};
-    std::vector<std::pair<double,Vec>> arc{{0.,a}};
+    struct Sample {double length,t;Vec point;};
+    std::vector<Sample> arc{{0.,0.,a}};
     Vec previous=a;
     double length=0.;
     for (std::size_t i=0;i<=curve.knots.size();++i) {
@@ -82,9 +83,10 @@ inline std::vector<Anchor> sampleCurve(Vec a,Vec b,Curve const& curve,double spa
         auto bend=std::max(norm(piece.p-lerp(piece.a,piece.b,1./3.)),norm(piece.q-lerp(piece.a,piece.b,2./3.)));
         auto steps=std::clamp(24+static_cast<int>(std::sqrt(bend)*2.),24,256);
         for (int j=1;j<=steps;++j) {
-            auto point=piece.at(double(j)/steps);
+            auto t=double(j)/steps;
+            auto point=piece.at(t);
             length+=norm(point-previous);
-            arc.push_back({length,point});
+            arc.push_back({length,std::lerp(piece.first,piece.last,t),point});
             previous=point;
         }
     }
@@ -95,15 +97,62 @@ inline std::vector<Anchor> sampleCurve(Vec a,Vec b,Curve const& curve,double spa
     result.reserve(count+1);
     for (unsigned i=0;i<=count;++i) {
         auto distance=length*double(i)/count;
-        auto it=std::lower_bound(arc.begin()+1,arc.end(),distance,[](auto const& point,double d){return point.first<d;});
+        auto it=std::lower_bound(arc.begin()+1,arc.end(),distance,[](auto const& point,double d){return point.length<d;});
         if (it==arc.end()) it=arc.end()-1;
         auto const& left=*(it-1);
-        auto span=it->first-left.first;
-        auto t=span>.000001?std::clamp((distance-left.first)/span,0.,1.):1.;
-        auto point=lerp(left.second,it->second,t);
-        auto phase=length>0.?distance/length:0.;
+        auto span=it->length-left.length;
+        auto t=span>.000001?std::clamp((distance-left.length)/span,0.,1.):1.;
+        auto point=lerp(left.point,it->point,t);
+        auto phase=std::lerp(left.t,it->t,t);
         auto angle=tangent?shortest(bearing(curveTangent(a,b,curve,phase))-baseline):0.;
         result.push_back({point,angle});
+    }
+    return result;
+}
+
+struct RibbonStamp {Vec center;double angle,length,thickness;};
+inline std::vector<RibbonStamp> curveRibbon(Vec a,Vec b,Curve const& curve,double thickness,unsigned quality) {
+    if (thickness<=0. || !std::isfinite(thickness)) return {};
+    auto q=std::clamp(quality,1u,100u)/100.;
+    auto error=std::lerp(std::max(.7,thickness*.8),.14,q*q);
+    auto turnLimit=std::lerp(42.,7.,q*q);
+    auto maxLength=std::lerp(70.,18.,q);
+    constexpr std::size_t maxPieces=1200;
+    std::vector<Vec> points{a};
+    auto flatten=[&](auto&& self,Cubic const& c,double l,double r,unsigned depth)->bool {
+        auto from=c.at(l),to=c.at(r);
+        auto chord=to-from;
+        auto length=norm(chord);
+        auto m=(l+r)*.5;
+        auto deviation=std::max({distanceToSegment(c.at(std::lerp(l,r,.25)),from,to),
+            distanceToSegment(c.at(m),from,to),distanceToSegment(c.at(std::lerp(l,r,.75)),from,to)});
+        auto angle=bearing(chord);
+        auto turn=std::max(std::abs(shortest(bearing(c.at(std::lerp(l,r,.12))-from)-angle)),
+            std::abs(shortest(bearing(to-c.at(std::lerp(l,r,.88)))-angle)));
+        if (depth<13 && (length>maxLength || deviation>error || (length>.25 && turn>turnLimit))) {
+            return self(self,c,l,m,depth+1) && self(self,c,m,r,depth+1);
+        }
+        if (length>.005) points.push_back(to);
+        return points.size()<=maxPieces+1;
+    };
+    for (std::size_t i=0;i<=curve.knots.size();++i)
+        if (!flatten(flatten,curvePiece(a,b,curve,i),0.,1.,0)) return {};
+    std::vector<RibbonStamp> result;
+    for (std::size_t i=1;i<points.size();++i) {
+        auto from=points[i-1],to=points[i],delta=to-from;
+        auto length=norm(delta);
+        if (length<.005) continue;
+        auto angle=bearing(delta);
+        auto seam=[&](Vec neighbor) {return std::min(85.,std::abs(shortest(bearing(neighbor)-angle)));};
+        auto left=i>1?seam(from-points[i-2]):0.;
+        auto right=i+1<points.size()?seam(points[i+1]-to):0.;
+        auto width=thickness*(1.-.20*std::max(left,right)/85.);
+        auto overlap=[&](double degrees) {
+            return std::min(width*.65,(width*.5)*std::tan(degrees*std::numbers::pi/360.)+.12);
+        };
+        auto before=i>1?overlap(left):0.;
+        auto after=i+1<points.size()?overlap(right):0.;
+        result.push_back({(from+to)*.5+delta*((after-before)*.5/length),angle,length+before+after,width});
     }
     return result;
 }
