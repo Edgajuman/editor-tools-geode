@@ -6,6 +6,7 @@
 #include <Geode/binding/GJGameLevel.hpp>
 #include <filesystem>
 #include <fstream>
+#include <unordered_set>
 
 namespace picker::props {
 using namespace geode::prelude;
@@ -281,6 +282,7 @@ class Overlay final : public CCNode {
         std::shared_ptr<Media> media;
         double sx=1,sy=1;
         int frame=-1;
+        int placement=-1;
         CCLabelBMFont *counter=nullptr,*play=nullptr;
         CCNode* bar=nullptr;
     };
@@ -415,28 +417,29 @@ public:
         auto level=levelName(m_game);
         auto& library=Library::get();
         std::unordered_map<int,std::vector<Placement const*>> groups;
-        for (auto const& bind:library.bindings()) groups[bind.a].push_back(&bind);
+        for (auto const& bind:library.bindings()) {
+            if (!bind.portable && bind.level!=level) continue;
+            groups[bind.a].push_back(&bind);
+        }
         if (groups.empty()) return;
+        std::unordered_set<Placement const*> claimed;
         bool musical=false;
         for (unsigned i=0;i<m_game->m_objects->count();++i) {
             auto obj=static_cast<GameObject*>(m_game->m_objects->objectAtIndex(i));
             if (!obj || !obj->m_groups || obj->m_groupCount<2) continue;
             auto ids=reinterpret_cast<short const*>(obj->m_groups);
             Placement const* selected=nullptr;
-            int priority=0;
-            bool ambiguous=false;
-            for (int j=0;j<std::clamp<int>(obj->m_groupCount,0,studio::groupLimit);++j) {
+            for (int j=0;j<std::clamp<int>(obj->m_groupCount,0,studio::groupLimit) && !selected;++j) {
                 auto it=groups.find(ids[j]);
                 if (it==groups.end()) continue;
-                for (auto candidate:it->second) if (candidate->key==obj->m_objectID && studio::member(obj,candidate->b)) {
-                    auto score=candidate->portable?3:candidate->level==level?2:obj->m_isHide?1:0;
-                    if (!score) continue;
-                    if (score>priority) {selected=candidate;priority=score;ambiguous=false;}
-                    else if (score==priority && score==1 && selected->art.id!=candidate->art.id) ambiguous=true;
-                    else if (score==priority && score==2) selected=candidate;
+                for (auto candidate:it->second) {
+                    if (candidate->key!=obj->m_objectID || (!candidate->portable && !obj->m_isHide) ||
+                        !studio::member(obj,candidate->b) || claimed.contains(candidate)) continue;
+                    selected=candidate;
+                    break;
                 }
             }
-            if (!selected || ambiguous) continue;
+            if (!selected) continue;
             auto const& preset=selected->art;
             if (preset.kind==Kind::Reference && !m_game->m_isEditor) continue;
             if (preset.kind==Kind::Reference && !preset.visible) continue;
@@ -446,7 +449,9 @@ public:
             if (!asset) continue;
             auto art=CCSprite::createWithTexture(asset->at(m_elapsed));
             if (!art) continue;
+            claimed.insert(selected);
             m_items.push_back({obj,WeakRef<GameObject>(obj),art,preset,std::move(asset),selected->sx,selected->sy});
+            m_items.back().placement=static_cast<int>(selected-library.bindings().data());
             if (preset.kind==Kind::Reference && m_items.back().media && m_items.back().media->animated())
                 buildBar(m_items.back(),m_items.size()-1);
             auto [z,order]=preview::renderOrder({obj,{}});
