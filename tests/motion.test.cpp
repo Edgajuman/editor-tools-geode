@@ -146,18 +146,18 @@ int main() {
     assert(gridH[0].p.x==-10. && gridH[1].p.x==40. && gridH[2].p.x==-10. && gridH[3].p.x==40.);
     auto gridV=distributeAxis(gridH,1,60.);
     assert(gridV[0].p.y==-15. && gridV[1].p.y==-15. && gridV[2].p.y==45. && gridV[3].p.y==45.);
-    std::array close{Pose{{51,71},0,1,1},Pose{{54,74},0,1,1},Pose{{55,74},0,1,1}};
+    std::array crowded{Pose{{51,71},0,1,1},Pose{{54,74},0,1,1},Pose{{55,74},0,1,1}};
     std::array footprints{GridFootprint{{36,56},{66,86}},GridFootprint{{24,59},{84,89}},GridFootprint{{40,59},{70,89}}};
-    auto row=packOnGrid(close,footprints,0);
+    auto row=packOnGrid(crowded,footprints,0);
     assert(row.size()==3 && row[0].p.x==15. && row[1].p.x==60. && row[2].p.x==105.);
     assert(row[0].p.y==75. && row[1].p.y==75. && row[2].p.y==75.);
-    auto column=packOnGrid(close,footprints,1);
+    auto column=packOnGrid(crowded,footprints,1);
     assert(column.size()==3 && column[0].p.y==45. && column[1].p.y==75. && column[2].p.y==105.);
     assert(column[0].p.x==60. && column[1].p.x==60. && column[2].p.x==60.);
-    auto angled=close;
+    auto angled=crowded;
     angled[0].angle=45.;
     auto padded=footprints;
     padded[0]={{32.,52.},{70.,90.}};
     assert(packOnGrid(angled,padded,0)[0].angle==45.);
-    assert(packOnGrid(close,footprints,2).empty());
+    assert(packOnGrid(crowded,footprints,2).empty());
 }
