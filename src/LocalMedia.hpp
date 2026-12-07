@@ -14,6 +14,7 @@
 #include <memory>
 #include <tuple>
 #include <cstdint>
+#include "FrameSampling.hpp"
 
 namespace picker::props {
 using namespace geode::prelude;
@@ -21,13 +22,17 @@ using Bytes=std::vector<unsigned char>;
 inline constexpr std::size_t byteLimit=5u*1024*1024;
 inline constexpr std::size_t videoPayloadLimit=24u*1024*1024;
 inline constexpr unsigned dimensionLimit=2048,frameLimit=180;
+inline constexpr unsigned packedEdge=768,packedFrames=45;
+inline void append32(Bytes& bytes,std::uint32_t value) {
+    for (unsigned i=0;i<4;++i) bytes.push_back(static_cast<unsigned char>(value>>(8*i)));
+}
 inline std::uint32_t little32(Bytes const& bytes,std::size_t at) {
     return std::uint32_t(bytes[at])|(std::uint32_t(bytes[at+1])<<8)|(std::uint32_t(bytes[at+2])<<16)|(std::uint32_t(bytes[at+3])<<24);
 }
 inline bool videoPayload(Bytes const& bytes) {
-    if (bytes.size()<16 || bytes[0]!='A' || bytes[1]!='K' || bytes[2]!='R' || bytes[3]!='F') return false;
+    if (bytes.size()<16 || bytes.size()>videoPayloadLimit || bytes[0]!='A' || bytes[1]!='K' || bytes[2]!='R' || bytes[3]!='F') return false;
     auto width=little32(bytes,4),height=little32(bytes,8),count=little32(bytes,12);
-    if (!width || !height || width>480 || height>270 || !count || count>45) return false;
+    if (!width || !height || width>packedEdge || height>packedEdge || !count || count>packedFrames) return false;
     auto frame=std::size_t(width)*height*4;
     return bytes.size()==16+std::size_t(count)*(4+frame);
 }
@@ -127,19 +132,26 @@ inline void combine(Bytes& canvas,unsigned width,Tile tile,Bytes const& rgba) {
         }
     }
 }
-inline std::shared_ptr<Media> decode(Bytes& bytes) {
+inline std::shared_ptr<Media> decode(Bytes& bytes,unsigned maxFrames=0,Bytes* sampledGif=nullptr) {
+    if (sampledGif) sampledGif->clear();
     if (bytes.empty()) return {};
     if (videoPayload(bytes)) {
         auto width=little32(bytes,4),height=little32(bytes,8),count=little32(bytes,12);
         auto result=std::make_shared<Media>();
-        result->frames.reserve(count);
-        std::size_t cursor=16;unsigned elapsed=0;
         auto pixels=std::size_t(width)*height*4;
+        std::vector<unsigned> delays;
+        delays.reserve(count);
         for (unsigned i=0;i<count;++i) {
-            auto delay=std::clamp(little32(bytes,cursor),20u,10000u);cursor+=4;
-            auto texture=upload(Bytes(bytes.begin()+static_cast<std::ptrdiff_t>(cursor),bytes.begin()+static_cast<std::ptrdiff_t>(cursor+pixels)),width,height);
+            delays.push_back(std::clamp(little32(bytes,16+i*(pixels+4)),20u,frameLimit*10000u));
+        }
+        auto samples=sampleFrames(delays,maxFrames);
+        result->frames.reserve(samples.size());
+        for (auto sample:samples) {
+            auto offset=20+std::size_t(sample.index)*(pixels+4);
+            auto begin=bytes.begin()+static_cast<std::ptrdiff_t>(offset);
+            auto texture=upload(Bytes(begin,begin+static_cast<std::ptrdiff_t>(pixels)),width,height);
             if (!texture.data()) return {};
-            cursor+=pixels;elapsed+=delay;result->frames.push_back({std::move(texture),elapsed});
+            result->frames.push_back({std::move(texture),sample.endMs});
         }
         return result;
     }
@@ -163,6 +175,8 @@ inline std::shared_ptr<Media> decode(Bytes& bytes) {
     }
     if (!dimensionsOK(width,height)) return {};
     std::vector<Tile> tiles(count);
+    std::vector<unsigned> delays;
+    delays.reserve(count);
     bool transparent=!gif;
     for (unsigned i=0;i<count;++i) {
         auto& tile=tiles[i];
@@ -178,10 +192,12 @@ inline std::shared_ptr<Media> decode(Bytes& bytes) {
             }
         }
         if (!tile.w || !tile.h || tile.x>=width || tile.y>=height || tile.w>width-tile.x || tile.h>height-tile.y) return {};
+        delays.push_back(tile.delay);
     }
+    auto samples=sampleFrames(delays,gif?maxFrames:0);
     constexpr double pixelsBudget=8.*1024*1024/4;
-    auto edge=gif?768.:1024.;
-    auto ratio=std::min({1.,edge/std::max(width,height),std::sqrt(pixelsBudget/(double(count)*width*height))});
+    auto edge=gif?double(packedEdge):1024.;
+    auto ratio=std::min({1.,edge/std::max(width,height),std::sqrt(pixelsBudget/(double(samples.size())*width*height))});
     auto w=std::max(1u,static_cast<unsigned>(std::floor(width*ratio)));
     auto h=std::max(1u,static_cast<unsigned>(std::floor(height*ratio)));
     std::array<unsigned char,4> background{};
@@ -202,8 +218,17 @@ inline std::shared_ptr<Media> decode(Bytes& bytes) {
     Bytes canvas(std::size_t(w)*h*4),previous,patch;
     fill(canvas,w,{0,0,w,h},background);
     auto result=std::make_shared<Media>();
-    result->frames.reserve(count);
-    unsigned elapsed=0;
+    result->frames.reserve(samples.size());
+    Bytes packed;
+    if (gif && sampledGif && samples.size()<count && samples.size()<=packedFrames) {
+        packed.reserve(16+samples.size()*(4+canvas.size()));
+        packed.insert(packed.end(),{'A','K','R','F'});
+        append32(packed,w);append32(packed,h);append32(packed,static_cast<unsigned>(samples.size()));
+    }
+    std::size_t next=0;
+    unsigned previousEnd=0;
+    // GIF tiles are deltas: compose every source frame in order, and only
+    // upload and persist the full canvases selected by the sampling plan.
     for (unsigned i=0;i<count;++i) {
         auto tile=tiles[i];
         auto x=std::min(w-1,tile.x*w/width),y=std::min(h-1,tile.y*h/height);
@@ -213,13 +238,21 @@ inline std::shared_ptr<Media> decode(Bytes& bytes) {
         if (FAILED(decoder->GetFrame(i,frame.put())) || !readPixels(factory.value,frame.value,tile,patch)) return {};
         if (tile.disposal==3) previous=canvas;
         combine(canvas,w,tile,patch);
-        auto texture=upload(canvas,w,h);
-        if (!texture.data()) return {};
-        elapsed+=tile.delay;
-        result->frames.push_back({std::move(texture),elapsed});
+        if (next<samples.size() && samples[next].index==i) {
+            auto texture=upload(canvas,w,h);
+            if (!texture.data()) return {};
+            auto end=samples[next++].endMs;
+            result->frames.push_back({std::move(texture),end});
+            if (!packed.empty()) {
+                append32(packed,end-previousEnd);
+                packed.insert(packed.end(),canvas.begin(),canvas.end());
+            }
+            previousEnd=end;
+        }
         if (tile.disposal==2) fill(canvas,w,tile,background);
         else if (tile.disposal==3) canvas.swap(previous);
     }
+    if (sampledGif) *sampledGif=std::move(packed);
     return result;
 }
 inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std::string& error) {

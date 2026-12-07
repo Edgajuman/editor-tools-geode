@@ -474,7 +474,7 @@ class PropsPanel final : public WorkspacePopup {
     }
     unsigned framesToSample() const {
         if (!frameSlider) return 30u;
-        return 1u+static_cast<unsigned>(std::lround(std::clamp(frameSlider->getValue(),0.f,1.f)*59.f));
+        return 1u+static_cast<unsigned>(std::lround(std::clamp(frameSlider->getValue(),0.f,1.f)*44.f));
     }
     void frameSlide(CCObject*) {
         if (frameValue) frameValue->setString(fmt::format("{}",framesToSample()).c_str());
@@ -498,7 +498,7 @@ class PropsPanel final : public WorkspacePopup {
             std::ranges::transform(extension,extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
             bool video=extension==".mp4" || extension==".m4v" || extension==".mov" || extension==".avi" || extension==".wmv";
             auto frames=self->framesToSample();
-            auto id=video?library.importVideo(source,frames,error,preview):library.import(source,error,preview);
+            auto id=video?library.importVideo(source,frames,error,preview):library.import(source,frames,error,preview);
             if (id.empty()) {self->statusText=std::move(error);self->refresh();return;}
             if (self->referenceOnly) {
                 if (auto created=library.lookup(id)) {
@@ -508,7 +508,8 @@ class PropsPanel final : public WorkspacePopup {
                 }
             }
             self->page=(library.assets().size()-1)/self->rows.size();
-            self->statusText=video?fmt::format("Video muestreado a {} cuadros. Ajusta opacidad y tamano.",frames):"Imagen/GIF importado. Ajusta tipo, opacidad y tamano.";
+            self->statusText=fmt::format("{} importado: {} cuadro(s). Ajusta opacidad y tamano.",
+                video?"Video":"Imagen",preview->frames.size());
             self->select(std::move(id));
         });
     }
@@ -573,7 +574,7 @@ class PropsPanel final : public WorkspacePopup {
         label("Cuadros a muestrear",204,64,8.2f,skin::dim,true);
         frameSlider=Slider::create(this,menu_selector(PropsPanel::frameSlide),.30f);
         if (!frameSlider) return false;
-        frameSlider->setPosition({318,64});frameSlider->setValue((30.f-1.f)/59.f);
+        frameSlider->setPosition({318,64});frameSlider->setValue((30.f-1.f)/44.f);
         frameSlider->setLiveDragging(true);m_mainLayer->addChild(frameSlider,1);
         frameValue=label("30",372,64,8.6f,skin::mint);
         framePrev=chip("‹",210,173,19,17,menu_selector(PropsPanel::prevFrame));

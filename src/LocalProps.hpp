@@ -191,11 +191,13 @@ public:
             placements[index].art.opacity=value;
         return value;
     }
-    std::string import(std::filesystem::path const& source,std::string& error,std::shared_ptr<Media>& preview) {
+    std::string import(std::filesystem::path const& source,unsigned maxFrames,std::string& error,std::shared_ptr<Media>& preview) {
         if (presets.size()>=40) {error="La biblioteca admite hasta 40 imagenes.";return {};}
         auto bytes=read(source);
-        preview=media::decode(bytes);
+        Bytes sampled;
+        preview=media::decode(bytes,maxFrames,&sampled);
         if (!preview) {error="Elige PNG, JPG o GIF valido: maximo 2048x2048, 5 MB y 180 cuadros.";return {};}
+        if (!sampled.empty()) bytes=std::move(sampled);
         auto texture=preview->at();
         auto seed=std::chrono::steady_clock::now().time_since_epoch().count();
         auto id=fmt::format("{:016x}{:08x}",static_cast<std::uint64_t>(seed),static_cast<unsigned>(presets.size()+1));
@@ -253,13 +255,13 @@ public:
         }
         presets.push_back(std::move(p));loaded[id]=preview;save();error.clear();return id;
     }
-    std::shared_ptr<Media> spriteMedia(std::string_view id) {
+    std::shared_ptr<Media> spriteMedia(std::string_view id,unsigned maxFrames=0) {
         if (!validFileId(id)) return {};
         auto key=std::string(id);
-        if (auto found=loaded.find(key);found!=loaded.end()) if (auto asset=found->second.lock()) return asset;
+        if (!maxFrames) if (auto found=loaded.find(key);found!=loaded.end()) if (auto asset=found->second.lock()) return asset;
         auto bytes=read(file(id));
-        auto asset=media::decode(bytes);
-        if (asset) loaded[key]=asset;
+        auto asset=media::decode(bytes,maxFrames);
+        if (asset && !maxFrames) loaded[key]=asset;
         return asset;
     }
     bool place(LevelEditorLayer* layer,Preset preset,std::string& error);

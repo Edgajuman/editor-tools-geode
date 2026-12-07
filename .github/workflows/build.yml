@@ -28,6 +28,8 @@ jobs:
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/timeline.test.cpp -o "$RUNNER_TEMP/timeline" && "$RUNNER_TEMP/timeline"
       - name: Verify curve subdivision, radial patterns, grid spacing, and audio time
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/motion.test.cpp -o "$RUNNER_TEMP/motion" && "$RUNNER_TEMP/motion"
+      - name: Verify GIF frame selection and timing
+        run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/frames.test.cpp -o "$RUNNER_TEMP/frames" && "$RUNNER_TEMP/frames"
   windows:
     name: Windows x64 · 2.2091 / Geode 6
     needs: tests
