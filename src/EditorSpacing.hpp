@@ -22,6 +22,8 @@ class SpacingOverlay final : public CCNode {
     bool m_on=false,m_committed=false;
     bool m_mouseWasDown=false;
     int m_axis=-1;
+    float m_probe=0.f;
+    std::optional<CCRect> m_bounds;
     static constexpr float panelWidth=194.f,panelHeight=50.f;
 
     LevelEditorLayer* layer() const {return m_ui?m_ui->m_editorLayer:nullptr;}
@@ -59,7 +61,7 @@ class SpacingOverlay final : public CCNode {
         return std::clamp(value,1.,320.);
     }
     void reset() {
-        m_actors.clear();m_originals.clear();m_committed=false;m_axis=-1;
+        m_actors.clear();m_originals.clear();m_committed=false;m_axis=-1;m_probe=0.f;m_bounds.reset();
     }
     void seed() {
         std::vector<double> xs,ys;
@@ -75,19 +77,31 @@ class SpacingOverlay final : public CCNode {
         if (m_x) m_x->setValue(float(std::clamp(x/320.,0.,1.)));
         if (m_y) m_y->setValue(float(std::clamp(y/320.,0.,1.)));
     }
-    void place() {
+    void measure() {
         auto editor=layer();
-        if (!editor || !editor->m_objectLayer || m_actors.empty()) return;
+        if (!editor || !editor->m_objectLayer || m_actors.empty()) {m_bounds.reset();return;}
+        auto canvas=editor->m_objectLayer;
         CCPoint low{1.e9f,1.e9f},high{-1.e9f,-1.e9f};
         for (auto object:m_actors) {
             auto bounds=object->boundingBox();
             auto parent=object->getParent();
-            if (!parent) parent=editor->m_objectLayer;
             for (auto x:{bounds.getMinX(),bounds.getMaxX()}) for (auto y:{bounds.getMinY(),bounds.getMaxY()}) {
-                auto point=m_ui->convertToNodeSpace(parent->convertToWorldSpace({x,y}));
+                auto point=parent && parent!=canvas?canvas->convertToNodeSpace(parent->convertToWorldSpace({x,y})):CCPoint{x,y};
                 low.x=std::min(low.x,point.x);low.y=std::min(low.y,point.y);
                 high.x=std::max(high.x,point.x);high.y=std::max(high.y,point.y);
             }
+        }
+        m_bounds=CCRect{low.x,low.y,high.x-low.x,high.y-low.y};
+    }
+    void place() {
+        auto editor=layer();
+        if (!editor || !editor->m_objectLayer || !m_bounds) {setVisible(false);return;}
+        auto canvas=editor->m_objectLayer;
+        CCPoint low{1.e9f,1.e9f},high{-1.e9f,-1.e9f};
+        for (auto x:{m_bounds->getMinX(),m_bounds->getMaxX()}) for (auto y:{m_bounds->getMinY(),m_bounds->getMaxY()}) {
+            auto point=m_ui->convertToNodeSpace(canvas->convertToWorldSpace({x,y}));
+            low.x=std::min(low.x,point.x);low.y=std::min(low.y,point.y);
+            high.x=std::max(high.x,point.x);high.y=std::max(high.y,point.y);
         }
         auto viewport=CCDirector::sharedDirector()->getWinSize();
         setVisible(high.x>=0 && high.y>=0 && low.x<=viewport.width && low.y<=viewport.height);
@@ -101,17 +115,24 @@ class SpacingOverlay final : public CCNode {
         setPosition({std::clamp((low.x+high.x)*.5f,halfW+6.f,viewport.width-halfW-6.f),
             std::clamp(targetY,halfH+6.f,std::max(halfH+6.f,top))});
     }
-    void tick(float) {
+    void tick(float dt) {
         auto editor=layer();
-        bool usable=m_on && editor && editor->m_playbackMode==PlaybackMode::Not;
-        auto chosen=usable?picked(editor):std::vector<GameObject*>{};
-        if (chosen.size()<2) {
-            setVisible(false);reset();return;
+        if (!m_on || !editor || editor->m_playbackMode!=PlaybackMode::Not) {
+            if (!m_actors.empty()) reset();
+            setVisible(false);return;
         }
-        if (!sameSet(chosen,m_actors)) {
-            reset();m_actors=chosen;
-            for (auto object:chosen) m_originals.push_back(poseOf(object));
-            seed();values();
+        if ((m_probe-=dt)<=0.f) {
+            auto chosen=picked(editor);
+            if (chosen.size()<2) {
+                setVisible(false);reset();m_probe=.07f;return;
+            }
+            if (!sameSet(chosen,m_actors)) {
+                reset();m_actors=std::move(chosen);
+                for (auto object:m_actors) m_originals.push_back(poseOf(object));
+                seed();values();
+            }
+            measure();
+            m_probe=.07f;
         }
         auto pressed=(GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0;
         if (!pressed && m_mouseWasDown) {m_committed=false;m_axis=-1;}
@@ -135,6 +156,7 @@ class SpacingOverlay final : public CCNode {
         if (!m_committed) {remember();m_committed=true;}
         for (std::size_t i=0;i<m_actors.size();++i) setPose(editor,m_actors[i],poses[i]);
         editor->updateVisibility(0.f);
+        measure();
         place();
         return true;
     }
@@ -165,7 +187,8 @@ class SpacingOverlay final : public CCNode {
         std::vector<GridFootprint> bounds;
         for (auto object:m_actors) {
             auto pose=poseOf(object);
-            const auto box=object->getObjectRect();
+            auto box=object->getObjectRect();
+            if (box.size.width<=0.f || box.size.height<=0.f) box=object->boundingBox();
             poses.push_back(pose);
             bounds.push_back({{box.getMinX(),box.getMinY()},{box.getMaxX(),box.getMaxY()}});
         }

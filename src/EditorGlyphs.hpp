@@ -106,7 +106,7 @@ inline void rounded(CCDrawNode* node,CCPoint center,float w,float h,float radius
         float y=(corner<2)?h*.5f-radius:radius-h*.5f;
         for (unsigned step=0;step<6;++step) {
             auto angle=(float(corner)+float(step)/5.f)*std::numbers::pi_v<float>*.5f;
-            verts[i++]={center.x+x+std::cos(angle)*radius,center.y+y+std::sin(angle)*radius};
+            verts[i++]=CCPoint{center.x+x+std::cos(angle)*radius,center.y+y+std::sin(angle)*radius};
         }
     }
     node->drawPolygon(verts,i,fill,stroke,outline);
