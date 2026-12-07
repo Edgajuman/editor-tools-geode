@@ -360,6 +360,7 @@ class PropsPanel final : public WorkspacePopup {
     std::array<Chip,5> modes {};
     std::size_t page=0;
     std::string picked,statusText;
+    std::vector<picker::props::Preset> m_visible;
     CCLabelTTF *status=nullptr,*pages=nullptr;
     TextInput *title=nullptr,*artW=nullptr,*artH=nullptr,*hitW=nullptr,*hitH=nullptr,*pulse=nullptr,*opacity=nullptr;
     Slider* frameSlider=nullptr;
@@ -373,8 +374,14 @@ class PropsPanel final : public WorkspacePopup {
     Kind mode=Kind::Decoration;
     bool closed=false,referenceOnly=false;
 
+    void gather() {
+        m_visible.clear();
+        for (auto const& asset:picker::props::Library::get().assets())
+            if (!referenceOnly || asset.kind==Kind::Reference) m_visible.push_back(asset);
+    }
     void refresh() {
-        auto const& assets=picker::props::Library::get().assets();
+        gather();
+        auto const& assets=m_visible;
         auto total=std::max<std::size_t>(1,(assets.size()+rows.size()-1)/rows.size());
         page=std::min(page,total-1);
         pages->setString(fmt::format("{} / {}",page+1,total).c_str());
@@ -493,13 +500,20 @@ class PropsPanel final : public WorkspacePopup {
             auto frames=self->framesToSample();
             auto id=video?library.importVideo(source,frames,error,preview):library.import(source,error,preview);
             if (id.empty()) {self->statusText=std::move(error);self->refresh();return;}
+            if (self->referenceOnly) {
+                if (auto created=library.lookup(id)) {
+                    auto next=*created;
+                    next.kind=Kind::Reference;
+                    library.update(next);
+                }
+            }
             self->page=(library.assets().size()-1)/self->rows.size();
             self->statusText=video?fmt::format("Video muestreado a {} cuadros. Ajusta opacidad y tamano.",frames):"Imagen/GIF importado. Ajusta tipo, opacidad y tamano.";
             self->select(std::move(id));
         });
     }
     void row(CCObject* sender) {
-        auto const& assets=picker::props::Library::get().assets();
+        auto const& assets=m_visible;
         auto at=page*rows.size()+static_cast<std::size_t>(static_cast<CCNode*>(sender)->getTag());
         if (at<assets.size()) select(assets[at].id);
     }
@@ -569,8 +583,8 @@ class PropsPanel final : public WorkspacePopup {
         savePreset=chip("Guardar ajustes",289,42,157,21,menu_selector(PropsPanel::save));
         place=chip("Colocar objeto",448,42,139,21,menu_selector(PropsPanel::insert));
         status=label("",24,16,8.9f,skin::dim,true);
-        auto const& list=picker::props::Library::get().assets();
-        if (!list.empty()) select(list.front().id);else refresh();
+        gather();
+        if (!m_visible.empty()) select(m_visible.front().id);else refresh();
         return true;
     }
     void onExit() override {closed=true;WorkspacePopup::onExit();}

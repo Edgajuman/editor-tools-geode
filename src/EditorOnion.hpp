@@ -5,8 +5,8 @@
 #include "EditorLayers.hpp"
 
 namespace picker::studio {
-// Per-layer opacity strip for the editor. It stays out of the tools window: it
-// docks on the left edge, one row per native layer, and drives LayerOpacity.
+// Per-layer opacity strip for the editor. One row per native layer, docked to an
+// edge of the screen and remembered per level.
 class OnionOverlay final : public CCNode {
     static constexpr unsigned Rows=10;
     EditorUI* m_ui=nullptr;
@@ -14,7 +14,8 @@ class OnionOverlay final : public CCNode {
     std::array<Slider*,Rows> m_sliders{};
     std::array<CCLabelBMFont*,Rows> m_values{};
     CCLabelBMFont* m_title=nullptr;
-    bool m_on=false;
+    CCMenuItemSpriteExtra* m_flip=nullptr;
+    bool m_on=false,m_right=true;
 
     void changed(CCObject* sender) {
         auto row=static_cast<unsigned>(static_cast<CCNode*>(sender)->getTag());
@@ -31,6 +32,16 @@ class OnionOverlay final : public CCNode {
             m_values[i]->setString(fmt::format("{}%",int(std::lround(value*100))).c_str());
         }
     }
+    void anchor() {
+        auto size=CCDirector::sharedDirector()->getWinSize();
+        auto height=Rows*22.f+30.f;
+        setPosition({m_right?size.width-176.f:8.f,std::max(60.f,size.height*.5f-height*.5f)});
+    }
+    void flip(CCObject*) {
+        m_right=!m_right;
+        Mod::get()->setSavedValue("layer-onion-right",m_right);
+        anchor();
+    }
     void tick(float) {
         if (!m_controller) m_controller=LayerOpacity::from(m_ui?m_ui->m_editorLayer:nullptr);
         setVisible(m_on && m_controller);
@@ -39,24 +50,33 @@ class OnionOverlay final : public CCNode {
         if (!CCNode::init()) return false;
         m_ui=ui;
         setID("akiomae.color-picker/onion-overlay");
+        m_right=Mod::get()->getSavedValue<bool>("layer-onion-right",true);
         m_title=CCLabelBMFont::create("CAPAS","goldFont.fnt");
-        m_title->setScale(.36f);m_title->setPosition({84,Rows*23.f+8.f});
+        m_title->setScale(.34f);m_title->setAnchorPoint({0.f,.5f});m_title->setPosition({8.f,Rows*22.f+16.f});
         addChild(m_title,2);
+        auto menu=CCMenu::create();
+        menu->setPosition({0,0});
+        addChild(menu,3);
+        auto handle=CCDrawNode::create();
+        handle->drawDot({0,0},8.f,ccc4f(.16f,.11f,.24f,.95f));
+        handle->drawSegment({-3.4f,0},{3.4f,0},1.3f,ccc4f(.75f,.62f,1.f,1.f));
+        m_flip=CCMenuItemSpriteExtra::create(handle,this,menu_selector(OnionOverlay::flip));
+        m_flip->setPosition({158.f,Rows*22.f+16.f});
+        menu->addChild(m_flip);
         for (unsigned i=0;i<Rows;++i) {
-            auto y=float(Rows-i-1)*23.f+12.f;
+            auto y=float(Rows-i-1)*22.f+10.f;
             auto name=CCLabelBMFont::create(fmt::format("L{}",i).c_str(),"bigFont.fnt");
-            name->setScale(.30f);name->setPosition({14,y});addChild(name,2);
-            auto slider=Slider::create(this,menu_selector(OnionOverlay::changed),.34f);
+            name->setScale(.28f);name->setAnchorPoint({0.f,.5f});name->setPosition({8.f,y});addChild(name,2);
+            auto slider=Slider::create(this,menu_selector(OnionOverlay::changed),.32f);
             if (!slider) return false;
-            slider->setPosition({88,y});slider->setTag(int(i));slider->setLiveDragging(true);
+            slider->setPosition({96.f,y});slider->setTag(int(i));slider->setLiveDragging(true);
             addChild(slider,1);
             m_sliders[i]=slider;
             auto value=CCLabelBMFont::create("100%","bigFont.fnt");
-            value->setScale(.26f);value->setPosition({152,y});addChild(value,2);
+            value->setScale(.25f);value->setAnchorPoint({1.f,.5f});value->setPosition({170.f,y});addChild(value,2);
             m_values[i]=value;
         }
-        auto size=CCDirector::sharedDirector()->getWinSize();
-        setPosition({10.f,std::max(96.f,size.height*.5f-Rows*11.5f)});
+        anchor();
         setVisible(false);
         schedule(schedule_selector(OnionOverlay::tick),.2f);
         return true;
@@ -85,8 +105,8 @@ public:
         node->setVisible(node->m_on);
         if (node->m_controller) node->m_controller->setEnabled(node->m_on);
         if (node->m_on) node->sync();
-        Notification::create(node->m_on?"Opacidad por capa activa: mueve las barras de la izquierda.":
-            "Vista previa de capas restaurada.",NotificationIcon::Info,3.f)->show();
+        Notification::create(node->m_on?"Opacidad por capa: mueve las barras. Se guarda por nivel.":
+            "Opacidad de capas restaurada.",NotificationIcon::Info,3.f)->show();
     }
     bool active() const {return m_on;}
     void onExit() override {

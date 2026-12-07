@@ -12,12 +12,19 @@ namespace picker::studio {
 class SpacingOverlay final : public CCNode {
     EditorUI* m_ui=nullptr;
     Slider *m_x=nullptr,*m_y=nullptr;
-    CCLabelBMFont *m_xTitle=nullptr,*m_yTitle=nullptr,*m_xValue=nullptr,*m_yValue=nullptr;
+    CCLabelBMFont *m_xTitle=nullptr,*m_yTitle=nullptr;
+    TextInput *m_xField=nullptr,*m_yField=nullptr;
     std::vector<GameObject*> m_actors;
     std::vector<Pose> m_originals;
     bool m_on=false,m_committed=false;
 
     LevelEditorLayer* layer() const {return m_ui?m_ui->m_editorLayer:nullptr;}
+    static bool sameSet(std::vector<GameObject*> const& a,std::vector<GameObject*> const& b) {
+        if (a.size()!=b.size()) return false;
+        auto left=a,right=b;
+        std::ranges::sort(left);std::ranges::sort(right);
+        return left==right;
+    }
     static std::vector<GameObject*> picked(LevelEditorLayer* editor) {
         std::vector<GameObject*> items;
         auto array=editor && editor->m_editorUI?editor->m_editorUI->getSelectedObjects():nullptr;
@@ -33,8 +40,17 @@ class SpacingOverlay final : public CCNode {
         addChild(field,2);
     }
     void values() {
-        if (m_xValue) m_xValue->setString(fmt::format("{:.0f}",gap(m_x)).c_str());
-        if (m_yValue) m_yValue->setString(fmt::format("{:.0f}",gap(m_y)).c_str());
+        if (m_xField) m_xField->setString(fmt::format("{:.0f}",gap(m_x)).c_str());
+        if (m_yField) m_yField->setString(fmt::format("{:.0f}",gap(m_y)).c_str());
+    }
+    static double typed(TextInput* field,double fallback) {
+        if (!field) return fallback;
+        auto text=std::string(field->getString());
+        if (text.empty()) return fallback;
+        double value=0.;
+        auto result=std::from_chars(text.data(),text.data()+text.size(),value);
+        if (result.ec!=std::errc{} || result.ptr!=text.data()+text.size() || !std::isfinite(value)) return fallback;
+        return std::clamp(value,1.,320.);
     }
     void reset() {
         m_actors.clear();m_originals.clear();m_committed=false;
@@ -75,10 +91,18 @@ class SpacingOverlay final : public CCNode {
         if (chosen.size()<2) {
             setVisible(false);reset();return;
         }
-        if (chosen!=m_actors) {
+        if (!sameSet(chosen,m_actors)) {
             m_actors=chosen;m_originals.clear();m_committed=false;
             for (auto object:chosen) m_originals.push_back(poseOf(object));
             seed();values();
+        }
+        if (m_xField && m_yField) {
+            auto wantX=typed(m_xField,gap(m_x)),wantY=typed(m_yField,gap(m_y));
+            if (std::abs(wantX-gap(m_x))>.5 || std::abs(wantY-gap(m_y))>.5) {
+                if (std::abs(wantX-gap(m_x))>.5) m_x->setValue(float(std::clamp(wantX/320.,0.,1.)));
+                if (std::abs(wantY-gap(m_y))>.5) m_y->setValue(float(std::clamp(wantY/320.,0.,1.)));
+                moved(nullptr);
+            }
         }
         setVisible(true);
         place();
@@ -87,6 +111,9 @@ class SpacingOverlay final : public CCNode {
         auto editor=layer();
         if (!editor || m_originals.size()<2) return;
         if (!m_committed) {
+            auto array=CCArray::create();
+            for (auto actor:m_actors) array->addObject(actor);
+            m_ui->deselectAll();m_ui->selectObjects(array,true);
             m_ui->createUndoObject(UndoCommand::Transform,true);
             m_committed=true;
         }
@@ -108,8 +135,12 @@ class SpacingOverlay final : public CCNode {
         m_x->setPosition({0,2});m_x->setLiveDragging(true);addChild(m_x,1);
         label(m_yTitle,"goldFont.fnt","SEP Y:",-92,44,.42f);
         label(m_xTitle,"goldFont.fnt","SEP X:",-92,16,.42f);
-        label(m_yValue,"bigFont.fnt","0",86,44,.40f);
-        label(m_xValue,"bigFont.fnt","0",86,16,.40f);
+        m_yField=TextInput::create(52.f,"0","bigFont.fnt");
+        m_yField->setScale(.52f);m_yField->setPosition({86,44});m_yField->setFilter("0123456789.");m_yField->setMaxCharCount(5);
+        m_yField->setString("0");addChild(m_yField,2);
+        m_xField=TextInput::create(52.f,"0","bigFont.fnt");
+        m_xField->setScale(.52f);m_xField->setPosition({86,16});m_xField->setFilter("0123456789.");m_xField->setMaxCharCount(5);
+        m_xField->setString("0");addChild(m_xField,2);
         setVisible(false);
         schedule(schedule_selector(SpacingOverlay::tick),.12f);
         return true;

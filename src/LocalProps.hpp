@@ -280,6 +280,9 @@ class Overlay final : public CCNode {
         Preset preset;
         std::shared_ptr<Media> media;
         double sx=1,sy=1;
+        int frame=-1;
+        CCLabelBMFont *counter=nullptr,*play=nullptr;
+        CCNode* bar=nullptr;
     };
     GJBaseGameLayer* m_game=nullptr;
     std::vector<Sprite> m_items;
@@ -301,9 +304,15 @@ class Overlay final : public CCNode {
         m_level=std::lerp(m_level,value,std::clamp(dt*(value>m_level?14.f:5.f),0.f,1.f));
         for (auto it=m_items.begin();it!=m_items.end();) {
             auto obj=it->actor.lock();
-            if (!obj.data()) { it->art->removeFromParent();it=m_items.erase(it);continue; }
+            if (!obj.data()) {
+                it->art->removeFromParent();
+                if (it->bar) it->bar->removeFromParent();
+                it=m_items.erase(it);continue;
+            }
             auto node=it->art;
-            if (auto frame=it->media->at(m_elapsed);frame!=node->getTexture()) node->setTexture(frame);
+            auto frame=it->frame>=0 && it->frame<int(it->media->frames.size())?
+                it->media->frames[it->frame].texture.data():it->media->at(m_elapsed);
+            if (frame && frame!=node->getTexture()) node->setTexture(frame);
             auto size=node->getContentSize();
             auto p=obj->getPosition();
             auto parent=obj->getParent();
@@ -317,6 +326,12 @@ class Overlay final : public CCNode {
             node->setScaleX(float(pulse*x*it->preset.width/std::max(1.f,size.width)));
             node->setScaleY(float(pulse*y*it->preset.height/std::max(1.f,size.height)));
             node->setOpacity(static_cast<GLubyte>(std::lround(std::clamp(it->preset.opacity,0.,1.)*255.)));
+            if (it->bar) {
+                auto zoom=std::max(.05f,std::abs(m_game->m_objectLayer->getScale()));
+                auto half=size.height*std::abs(node->getScaleY())*.5f;
+                it->bar->setPosition({p.x,p.y+half+18.f/zoom});
+                it->bar->setScale(1.f/zoom);
+            }
             ++it;
         }
         if (m_items.empty()) {releaseMeter();unschedule(schedule_selector(Overlay::tick));}
@@ -329,6 +344,47 @@ class Overlay final : public CCNode {
     static Overlay* get(GJBaseGameLayer* game) {
         if (!game || !game->m_objectLayer) return nullptr;
         return static_cast<Overlay*>(game->m_objectLayer->getChildByID("akiomae.color-picker/local-art"));
+    }
+    void step(CCObject* sender) {
+        auto node=static_cast<CCNode*>(sender);
+        auto tag=node->getTag();
+        auto index=static_cast<std::size_t>(tag>>1);
+        if (index>=m_items.size()) return;
+        auto& item=m_items[index];
+        if (!item.media || !item.media->animated()) return;
+        auto count=int(item.media->frames.size());
+        auto current=item.frame<0?0:item.frame;
+        item.frame=(current+count+((tag&1)?1:-1))%count;
+        if (item.counter) item.counter->setString(fmt::format("{}",item.frame+1).c_str());
+    }
+    void play(CCObject* sender) {
+        auto index=static_cast<std::size_t>(static_cast<CCNode*>(sender)->getTag());
+        if (index>=m_items.size()) return;
+        auto& item=m_items[index];
+        item.frame=item.frame<0?0:-1;
+        if (item.play) item.play->setString(item.frame<0?"||":">");
+    }
+    void buildBar(Sprite& sprite,std::size_t index) {
+        auto bar=CCNode::create();
+        auto plate=CCDrawNode::create();
+        CCPoint shape[]={{-62,-13},{62,-13},{62,13},{-62,13}};
+        plate->drawPolygon(shape,4,ccc4f(.10f,.08f,.16f,.93f),1.f,ccc4f(.45f,.36f,.62f,1.f));
+        bar->addChild(plate);
+        auto menu=CCMenu::create();menu->setPosition({0,0});bar->addChild(menu);
+        auto arrow=[&](char const* text,float x,int tag) {
+            auto item=CCMenuItemLabel::create(CCLabelBMFont::create(text,"bigFont.fnt"),this,menu_selector(Overlay::step));
+            item->setTag(tag);item->setPosition({x,0});menu->addChild(item);
+        };
+        arrow("<",-50,(int(index)<<1));
+        arrow(">",50,(int(index)<<1)|1);
+        sprite.counter=CCLabelBMFont::create("1","bigFont.fnt");
+        sprite.counter->setScale(.30f);sprite.counter->setPosition({-8,0});bar->addChild(sprite.counter);
+        sprite.play=CCLabelBMFont::create("||","bigFont.fnt");
+        sprite.play->setScale(.28f);
+        auto toggle=CCMenuItemLabel::create(sprite.play,this,menu_selector(Overlay::play));
+        toggle->setTag(static_cast<int>(index));toggle->setPosition({24,0});menu->addChild(toggle);
+        addChild(bar,90000);
+        sprite.bar=bar;
     }
 public:
     void rebuild() {
@@ -374,6 +430,8 @@ public:
             auto art=CCSprite::createWithTexture(asset->at(m_elapsed));
             if (!art) continue;
             m_items.push_back({obj,WeakRef<GameObject>(obj),art,preset,std::move(asset),selected->sx,selected->sy});
+            if (preset.kind==Kind::Reference && m_items.back().media && m_items.back().media->animated())
+                buildBar(m_items.back(),m_items.size()-1);
             auto [z,order]=preview::renderOrder({obj,{}});
             auto reference=preset.kind==Kind::Reference?preset.referenceOrder:0;
             addChild(art,std::clamp(z*1000+order+reference,-100000,100000));
