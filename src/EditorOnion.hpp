@@ -34,7 +34,7 @@ class OnionOverlay final : public CCNode {
         if (!m_controller) m_controller=LayerOpacity::from(m_ui?m_ui->m_editorLayer:nullptr);
         if (!m_on || !m_controller) {setVisible(false);return;}
         auto menu=m_ui->getChildByIDRecursive("layer-menu");
-        auto label=m_ui->getChildByIDRecursive("layer-index-label");
+        auto label=typeinfo_cast<CCLabelBMFont*>(m_ui->getChildByIDRecursive("layer-index-label"));
         if (!menu || !label) {setVisible(false);return;}
         auto text=std::string(label->getString());
         int layer=0;
@@ -42,7 +42,7 @@ class OnionOverlay final : public CCNode {
         if (parsed.ec!=std::errc{} || layer<0 || layer>99) layer=m_layer;
         if (layer!=m_layer) {m_layer=layer;sync();}
         auto box=menu->boundingBox();
-        setPosition({box.getMidX(),box.getMinY()-17.f});
+        setPosition({box.getMidX(),std::max(12.f,box.getMinY()-17.f)});
         setVisible(true);
     }
     bool init(EditorUI* ui) {

@@ -125,6 +125,7 @@ class SpacingOverlay final : public CCNode {
         editor->updateVisibility(0.f);
         values();
     }
+public:
     void tap(CCObject*) {toggle();}
     static void attachToToolbar(EditorUI* ui) {
         if (!ui) return;
@@ -141,6 +142,7 @@ class SpacingOverlay final : public CCNode {
         // new row and grows upward on its own.
         menu->updateLayout();
     }
+private:
     bool init(EditorUI* ui) {
         if (!CCNode::init()) return false;
         m_ui=ui;
