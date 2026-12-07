@@ -38,6 +38,7 @@
 #include "EditorPatterns.hpp"
 #include "EditorTransport.hpp"
 #include "EditorLayers.hpp"
+#include "EditorSpacing.hpp"
 #include "LassoCompat.hpp"
 #include "LocalProps.hpp"
 #include "Palette.hpp"
@@ -131,22 +132,12 @@ std::optional<RGB> readGamePixel(int x,int y) {
 }
 
 namespace skin {
-// Palette taken from the editor chrome: dark blue panels, green buttons and a
-// gold outline for the active state, so the panels read as part of the game.
-constexpr unsigned surface=0x16202E, border=0x44658A, panel=0x223146, button=0x63C21F;
-constexpr unsigned bright=0xFFFFFF, dim=0xCFE0F0, lavender=0x9C7BF0, mint=0x8FE9D8, warn=0xF8B1AA;
-constexpr unsigned active=0x2C86E6, gold=0xFFD75E;
+constexpr unsigned surface=0x151221, border=0x37304B, panel=0x201A30, button=0x302640;
+constexpr unsigned bright=0xF9F5FF, dim=0xC5B8DB, lavender=0xBF9AFF, mint=0x95EBDD, warn=0xF8B1AA;
 
 ccColor4F ink(unsigned color,float alpha=1.f) {
     auto c=RGB::fromPacked(color);
     return {c.r/255.f,c.g/255.f,c.b/255.f,alpha};
-}
-unsigned mix(unsigned from,unsigned to,float amount) {
-    auto a=RGB::fromPacked(from),b=RGB::fromPacked(to);
-    auto blend=[&](double x,double y) {
-        return static_cast<unsigned>(std::lround(std::clamp(x+(y-x)*double(amount),0.,255.)));
-    };
-    return (blend(a.r,b.r)<<16)|(blend(a.g,b.g)<<8)|blend(a.b,b.b);
 }
 void round(CCDrawNode* draw,float x,float y,float w,float h,float radius,unsigned fill,unsigned line,float lineWidth=.6f) {
     std::array<CCPoint,20> vertices;
@@ -158,18 +149,6 @@ void round(CCDrawNode* draw,float x,float y,float w,float h,float radius,unsigne
         vertices[corner*5+step]=CCPoint{centers[corner].x+radius*std::cos(angle),centers[corner].y+radius*std::sin(angle)};
     }
     draw->drawPolygon(vertices.data(),static_cast<unsigned>(vertices.size()),ink(fill),lineWidth,ink(line));
-}
-// Rounded button with the same bevel the editor uses: dark rim, flat body,
-// a light strip on top and a shadow strip at the bottom.
-void bevel(CCDrawNode* draw,float x,float y,float w,float h,float radius,unsigned fill,unsigned line,float lineWidth=.9f) {
-    round(draw,x,y,w,h,radius,line,line,0);
-    auto inset=std::min({1.7f,w*.06f,h*.12f});
-    round(draw,x+inset,y+inset,w-2*inset,h-2*inset,std::max(1.f,radius-inset),fill,fill,0);
-    auto top=y+h-inset-1.6f,bottom=y+inset+1.4f;
-    if (w>2*radius) {
-        draw->drawSegment({x+radius,top},{x+w-radius,top},1.5f,ink(mix(fill,0xFFFFFF,.42f),.72f));
-        draw->drawSegment({x+radius,bottom},{x+w-radius,bottom},1.3f,ink(mix(fill,0x000000,.28f),.55f));
-    }
 }
 void eyedropper(CCDrawNode* draw,float x,float y,float scale,unsigned color) {
     auto point=[&](float dx,float dy) { return CCPoint{x+dx*scale,y+dy*scale}; };
@@ -212,8 +191,7 @@ protected:
     }
     static void paint(Chip const& chip,unsigned background,unsigned foreground,bool outline=false) {
         chip.draw->clear();
-        auto line=outline?skin::gold:skin::mix(background,0x081018,.55f);
-        skin::bevel(chip.draw,0,0,chip.w,chip.h,6,background,line,outline?1.2f:.9f);
+        skin::round(chip.draw,0,0,chip.w,chip.h,6,background,outline?skin::lavender:skin::border,outline?.8f:.45f);
         chip.text->setColor(picker::editor::native(RGB::fromPacked(foreground)));
     }
     Chip chip(char const* title,float x,float y,float w,float h,SEL_MenuHandler callback,unsigned accent=0) {
@@ -285,9 +263,9 @@ class LibraryPanel final : public ChildPopup {
         m_empty->setVisible(m_list.empty());
         m_previous.item->setEnabled(m_page>0);
         m_next.item->setEnabled(m_page+1<pages);
-        paint(m_recent,m_filter==Filter::Recent?skin::active:skin::button,skin::bright,m_filter==Filter::Recent);
-        paint(m_pinned,m_filter==Filter::Pinned?skin::active:skin::button,skin::bright,m_filter==Filter::Pinned);
-        paint(m_favorites,m_filter==Filter::Favorites?skin::active:skin::button,skin::bright,m_filter==Filter::Favorites);
+        paint(m_recent,m_filter==Filter::Recent?0x493268:skin::button,skin::bright,m_filter==Filter::Recent);
+        paint(m_pinned,m_filter==Filter::Pinned?0x493268:skin::button,skin::bright,m_filter==Filter::Pinned);
+        paint(m_favorites,m_filter==Filter::Favorites?0x493268:skin::button,skin::bright,m_filter==Filter::Favorites);
         for (unsigned i=0;i<Page;++i) {
             auto& cell=m_cells[i];
             auto at=m_page*Page+i;
@@ -379,8 +357,8 @@ class OptimizePanel final : public ChildPopup {
         if (shown<total && total>PreviewLimit)
             m_ratio->setString(fmt::format("{} menos  /  Vista parcial",m_plan.removed).c_str());
         m_zoom->setString(fmt::format("{}%",m_view->level()).c_str());
-        paint(m_original,!m_showResult?skin::active:skin::button,skin::bright,!m_showResult);
-        paint(m_result,m_showResult?skin::active:skin::button,skin::bright,m_showResult);
+        paint(m_original,!m_showResult?0x493268:skin::button,skin::bright,!m_showResult);
+        paint(m_result,m_showResult?0x493268:skin::button,skin::bright,m_showResult);
     }
     void recalculate(bool fit=false) {
         m_plan=m_draft->plan(m_target,m_visual);
@@ -402,7 +380,7 @@ class OptimizePanel final : public ChildPopup {
         m_reduce.item->setEnabled(available && m_plan.removed>0);
         paint(m_reduce,available && m_plan.removed?skin::lavender:skin::button,available && m_plan.removed?skin::surface:skin::dim);
         paint(m_create,skin::button,available?skin::bright:skin::dim);
-        paint(m_visualMode,m_visual?skin::active:skin::button,skin::bright,m_visual);
+        paint(m_visualMode,m_visual?0x493268:skin::button,skin::bright,m_visual);
         m_visualMode.text->setString(m_visual?"Modo: ajuste visual":"Modo: fiel");
         renderView(fit);
     }
@@ -468,7 +446,7 @@ class OptimizePanel final : public ChildPopup {
         m_target=static_cast<unsigned>(std::clamp<int64_t>(Mod::get()->getSavedValue<int64_t>("optimization-target",50),0,100));
         skin::round(m_background,12,242,488,42,9,skin::panel,skin::border,.45f);
         skin::round(m_background,12,51,200,184,9,skin::panel,skin::border,.45f);
-        skin::round(m_background,220,51,280,184,9,0x0E1622,skin::border,.45f);
+        skin::round(m_background,220,51,280,184,9,0x181425,skin::border,.45f);
         skin::round(m_background,12,11,488,31,8,skin::panel,skin::border,.45f);
         label("Optimizar dibujo",24,268,17.f,skin::bright,true);
         label("REDUCE EN EL LUGAR  /  O CREA UNA COPIA APARTE",25,253,7.7f,skin::mint,true);
@@ -554,10 +532,10 @@ class PickerPanel final : public StudioPopup {
         m_zoom->setString(fmt::format("{}%",m_view->level()).c_str());
     }
     void refresh() {
-        paint(m_channel,m_mode==Mode::Channel?skin::active:skin::panel,skin::bright,m_mode==Mode::Channel);
-        paint(m_hsv,m_mode==Mode::HSV?skin::active:skin::panel,skin::bright,m_mode==Mode::HSV);
-        paint(m_base,m_part==Part::Base?skin::active:skin::panel,skin::bright,m_part==Part::Base);
-        paint(m_detail,m_part==Part::Detail?skin::active:skin::panel,skin::bright,m_part==Part::Detail);
+        paint(m_channel,m_mode==Mode::Channel?0x493268:skin::panel,skin::bright,m_mode==Mode::Channel);
+        paint(m_hsv,m_mode==Mode::HSV?0x493268:skin::panel,skin::bright,m_mode==Mode::HSV);
+        paint(m_base,m_part==Part::Base?0x493268:skin::panel,skin::bright,m_part==Part::Base);
+        paint(m_detail,m_part==Part::Detail?0x493268:skin::panel,skin::bright,m_part==Part::Detail);
         auto editor=currentEditor();
         auto ui=editor?editor->m_editorUI:nullptr;
         auto selected=ui?ui->getSelectedObjects():nullptr;
@@ -585,8 +563,8 @@ class PickerPanel final : public StudioPopup {
         paint(m_apply,canApply?skin::lavender:skin::button,canApply?skin::surface:skin::dim);
         paint(m_undo,skin::panel,canUndo?skin::bright:skin::dim);
         paint(m_copy,skin::button,m_sample?skin::bright:skin::dim);
-        paint(m_pin,pinned?skin::active:skin::button,m_sample?skin::bright:skin::dim,pinned);
-        paint(m_favorite,favorite?skin::active:skin::button,m_sample?skin::bright:skin::dim,favorite);
+        paint(m_pin,pinned?0x493268:skin::button,m_sample?skin::bright:skin::dim,pinned);
+        paint(m_favorite,favorite?0x493268:skin::button,m_sample?skin::bright:skin::dim,favorite);
         paint(m_optimize,skin::button,count>=2?skin::mint:skin::dim);
         m_pin.text->setString(pinned?"Fijado":"Fijar");
         m_favorite.text->setString(favorite?"Favorito":"Favorito +");
@@ -699,7 +677,7 @@ class PickerPanel final : public StudioPopup {
         if (!prepare(Width,Height)) return false;
         skin::round(m_background,12,247,508,41,9,skin::panel,skin::border,.45f);
         skin::round(m_background,12,55,240,184,9,skin::panel,skin::border,.45f);
-        skin::round(m_background,260,55,260,184,9,0x0E1622,skin::border,.45f);
+        skin::round(m_background,260,55,260,184,9,0x181425,skin::border,.45f);
         skin::round(m_background,12,11,508,35,8,skin::panel,skin::border,.45f);
         skin::round(m_background,22,255,24,24,6,0x4A3365,skin::border,.3f);
         skin::eyedropper(m_background,34,267,1.f,skin::lavender);
@@ -807,6 +785,7 @@ class $modify(PickerEditorHook,EditorUI) {
         picker::studio::CurveStampDraft::install(this);
         picker::studio::Transport::install(this);
         picker::studio::LayerOpacity::install(this);
+        picker::studio::SpacingOverlay::install(this);
         EditorToolsDock::install(this);
         return true;
     }

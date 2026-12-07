@@ -15,14 +15,14 @@ class EditorToolsDock final : public CCNode {
     CCPoint m_homePoint{};
     CCSize m_screen{};
     float m_refresh=1.f,m_open=0.f;
-    bool m_canExpand=false,m_lastCamera=false,m_lastSong=false,m_lastPreview=false,m_lastPreviewPaused=false;
+    bool m_canExpand=false,m_lastCamera=false,m_lastSong=false,m_lastPreview=false,m_lastPreviewPaused=false,m_lastSpacing=false;
     static constexpr float size=24.f, gap=4.f;
 
     void draw(Button const& b,int icon,unsigned tint,bool active) {
         auto d=b.art;
         d->clear();
-        skin::bevel(d,0,0,size,size,6,active?skin::button:skin::panel,active?skin::gold:skin::border,active?1.1f:.75f);
-        auto ink=skin::ink(active?0x14210C:tint);
+        skin::round(d,0,0,size,size,6,active?0x4B3369:skin::panel,active?tint:skin::border,.65f);
+        auto ink=skin::ink(tint);
         auto line=[&](float x,float y,float u,float v,float weight=.76f) {d->drawSegment({x,y},{u,v},weight,ink);};
         auto square=[&](float x,float y,float w,float h) {line(x,y,x+w,y);line(x+w,y,x+w,y+h);line(x+w,y+h,x,y+h);line(x,y+h,x,y);};
         switch (icon) {
@@ -243,6 +243,10 @@ class EditorToolsDock final : public CCNode {
         }
         m_open=std::clamp(m_open+(hovering?1.f:-1.f)*std::clamp(dt,0.f,.08f)*6.f,0.f,1.f);
         const auto t=1.f-(1.f-m_open)*(1.f-m_open)*(1.f-m_open);
+        if (auto spacing=picker::studio::SpacingOverlay::from(m_ui->m_editorLayer);spacing && spacing->active()!=m_lastSpacing) {
+            m_lastSpacing=spacing->active();
+            draw(m_tools[12],12,skin::mint,m_lastSpacing);
+        }
         for (std::size_t i=0;i<m_tools.size();++i) {
             auto item=m_tools[i].item;
             bool show=m_pin[i] && m_canExpand && m_open>.01f;

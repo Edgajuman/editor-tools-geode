@@ -92,8 +92,8 @@ class ObjectCurvePanel final : public WorkspacePopup {
         for (auto button:{edit.item,apply.item}) button->setEnabled(available);
         orient.text->setString(draft->orient?"Orientar con la curva: SI":"Orientar con la curva: NO");
         spacing.text->setString(draft->even?"Separacion proporcional: SI":"Separacion proporcional: NO");
-        paint(orient,draft->orient?skin::active:skin::button,skin::bright,draft->orient);
-        paint(spacing,draft->even?skin::active:skin::button,skin::bright,draft->even);
+        paint(orient,draft->orient?0x463560:skin::button,skin::bright,draft->orient);
+        paint(spacing,draft->even?0x463560:skin::button,skin::bright,draft->even);
         bounded(status,draft->note.empty()?"No se crean copias. Los objetos conservan sus grupos, escalas y colores.":draft->note,461);
     }
     void take(CCObject*) {
@@ -150,7 +150,7 @@ class CurveGeneratorPanel final : public WorkspacePopup {
     void refresh() {
         density->setString(fmt::format("{} piezas / calidad {}%",draft->count(),draft->getQuality()).c_str());
         align.text->setString(draft->alignToCurve()?"Orientar con la tangente: SI":"Orientar con la tangente: NO");
-        paint(align,draft->alignToCurve()?skin::active:skin::button,skin::bright,draft->alignToCurve());
+        paint(align,draft->alignToCurve()?0x493268:skin::button,skin::bright,draft->alignToCurve());
         bounded(status,draft->status.empty()?"Selecciona una plantilla decorativa y curva la linea.":draft->status,485);
     }
     void take(CCObject*) {if (draft->begin()) {draft->setEditing(true);onClose(nullptr);}else refresh();}

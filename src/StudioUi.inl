@@ -23,12 +23,10 @@ protected:
     bool surface(float w,float h,char const* title,char const* sub,unsigned accent) {
         if (!prepare(w,h)) return false;
         popupWidth=w;popupHeight=h;
-        skin::round(m_background,12,h-55,w-24,43,9,skin::panel,skin::border,.55f);
-        skin::round(m_background,12,10,w-24,30,8,skin::panel,skin::border,.45f);
-        m_background->drawSegment({17,h-48},{17,h-19},2.4f,skin::ink(accent,.95f));
-        m_background->drawSegment({26,h-55},{w-14,h-55},1.1f,skin::ink(accent,.30f));
-        label(title,27,h-29,17.f,skin::bright,true);
-        label(sub,27,h-44,7.7f,accent,true);
+        skin::round(m_background,12,h-55,w-24,43,9,skin::panel,skin::border,.4f);
+        skin::round(m_background,12,10,w-24,30,8,skin::panel,skin::border,.4f);
+        label(title,24,h-29,17.f,skin::bright,true);
+        label(sub,25,h-44,7.7f,accent,true);
         chip("x",w-32,h-33,22,22,menu_selector(WorkspacePopup::closeTap));
         return true;
     }
@@ -58,7 +56,7 @@ protected:
     }
     void help(GuidePage page,std::optional<Tool> origin={}) {
         auto guide=chip("?",popupWidth-59.f,popupHeight-33.f,21,22,menu_selector(WorkspacePopup::helpTap));
-        paint(guide,skin::active,skin::bright,true);
+        paint(guide,0x33264a,skin::lavender,true);
         guide.item->setTag(static_cast<int>(page)*16+(origin?static_cast<int>(*origin)+1:0));
     }
 };
@@ -89,15 +87,15 @@ class AnimationPanel final : public WorkspacePopup {
         bounded(status,recorder->status.empty()?"Captura una pose con F6 y vuelve al editor para mover la seleccion.":recorder->status,478);
         loop.text->setString(recorder->loop?"Ruta cerrada":"Ruta abierta");
         easing.text->setString(recorder->easing?"Suave":"Lineal");
-        paint(loop,recorder->loop?skin::active:skin::button,skin::bright,recorder->loop);
-        paint(easing,recorder->easing?skin::active:skin::button,skin::bright,recorder->easing!=0);
+        paint(loop,recorder->loop?0x493268:skin::button,skin::bright,recorder->loop);
+        paint(easing,recorder->easing?0x493268:skin::button,skin::bright,recorder->easing!=0);
         record.text->setString(length?"Capturar pose":"Iniciar toma");
         ghost.text->setString(recorder->ghostPoses()?"Poses fantasma: si":"Poses fantasma: no");
-        paint(ghost,recorder->ghostPoses()?skin::active:skin::button,skin::bright,recorder->ghostPoses());
+        paint(ghost,recorder->ghostPoses()?0x493268:skin::button,skin::bright,recorder->ghostPoses());
         curvesButton.text->setString(recorder->curveEditing?"Curvas activas":"Editar curvas");
-        paint(curvesButton,recorder->curveEditing?skin::active:skin::button,skin::bright,recorder->curveEditing);
+        paint(curvesButton,recorder->curveEditing?0x493268:skin::button,skin::bright,recorder->curveEditing);
         timelineMode.text->setString(advancedTimeline?"Linea de tiempo":"Lista de poses");
-        paint(timelineMode,advancedTimeline?skin::active:skin::button,skin::bright,advancedTimeline);
+        paint(timelineMode,advancedTimeline?0x493268:skin::button,skin::bright,advancedTimeline);
         auto timelineVisible=advancedTimeline && length>1;
         timelineArt->setVisible(advancedTimeline);
         timelineSlider->setVisible(timelineVisible);
@@ -125,7 +123,7 @@ class AnimationPanel final : public WorkspacePopup {
             auto point=center(f.poses);
             auto text=fmt::format("{:02}   {:.2f} s      ({:.0f}, {:.0f})",at+1,f.at,point.x,point.y);
             bounded(button.text,text,215);
-            paint(button,at==index?skin::active:skin::button,skin::bright,at==index);
+            paint(button,at==index?0x493268:skin::button,skin::bright,at==index);
         }
     }
     void pick(CCObject* sender) {
@@ -281,7 +279,7 @@ class PhysicsPanel final : public WorkspacePopup {
     void refresh() {
         auto flag=[](Chip const& button,char const* title,bool on) {
             button.text->setString(fmt::format("{}: {}",title,on?"si":"no").c_str());
-            paint(button,on?skin::active:skin::button,on?skin::bright:skin::dim,on);
+            paint(button,on?0x493268:skin::button,on?skin::bright:skin::dim,on);
         };
         flag(floor,"Suelo",hitFloor);flag(solid,"Bloques",hitSolid);
         flag(ramps,"Rampas",hitRamps);flag(rotation,"Giro",spin);
@@ -387,9 +385,9 @@ class PropsPanel final : public WorkspacePopup {
             row.item->setEnabled(at<assets.size());
             if (at>=assets.size()) continue;
             bounded(row.text,assets[at].label.empty()?"Imagen local":assets[at].label,150);
-            paint(row,assets[at].id==picked?skin::active:skin::button,skin::bright,assets[at].id==picked);
+            paint(row,assets[at].id==picked?0x493268:skin::button,skin::bright,assets[at].id==picked);
         }
-        for (std::size_t i=0;i<modes.size();++i) paint(modes[i],i==unsigned(mode)?skin::active:skin::button,skin::bright,i==unsigned(mode));
+        for (std::size_t i=0;i<modes.size();++i) paint(modes[i],i==unsigned(mode)?0x493268:skin::button,skin::bright,i==unsigned(mode));
         auto exists=!picked.empty();
         place.item->setEnabled(exists);
         savePreset.item->setEnabled(exists);
@@ -618,7 +616,7 @@ class Hub final : public WorkspacePopup {
             "Resume tipos, capas, limites, grupos y escala de una seleccion.",
             "Controla la opacidad temporal de cada capa nativa del editor.",
             "Ordena, oculta y ajusta la opacidad de cada referencia."};
-        for (std::size_t i=0;i<tabs.size();++i) paint(tabs[i],section==int(i)?skin::active:skin::button,skin::bright,section==int(i));
+        for (std::size_t i=0;i<tabs.size();++i) paint(tabs[i],section==int(i)?0x493268:skin::button,skin::bright,section==int(i));
         for (std::size_t i=0;i<rows.size();++i) {
             auto at=std::size_t(section)*rows.size()+i;
             auto& row=rows[i];
@@ -632,7 +630,7 @@ class Hub final : public WorkspacePopup {
             row.icon.text->setString(icons[at]);primary(row.icon,hues[at]);
             auto flag=Mod::get()->getSettingValue<bool>(quick[at]);
             row.pin.text->setString(flag?"Fijado":"Fijar");
-            paint(row.pin,flag?skin::active:skin::button,skin::bright,flag);
+            paint(row.pin,flag?0x493268:skin::button,skin::bright,flag);
         }
     }
     void tab(CCObject* sender) {section=static_cast<CCNode*>(sender)->getTag();refresh();}
@@ -698,7 +696,7 @@ void open(Tool tool) {
         case Tool::ObjectBend: ObjectCurvePanel::open();break;
         case Tool::CurveGenerator: CurveGeneratorPanel::open();break;
         case Tool::Reference: PropsPanel::openReference();break;
-        case Tool::Spacing: SpacingPanel::open();break;
+        case Tool::Spacing: SpacingOverlay::toggle();break;
         case Tool::BatchInspector: BatchInspectorPanel::open();break;
         case Tool::OnionLayers: OnionLayersPanel::open();break;
         case Tool::ReferenceLayers: ReferenceLayersPanel::open();break;

@@ -163,11 +163,11 @@ class PatternPanel final : public WorkspacePopup {
         return orbit(pivot,options.radius,options.end,first,options.angle,amount,options.spin,baking || !closed);
     }
     void refresh() {
-        paint(circular,options.mode==0?skin::active:skin::button,skin::bright,options.mode==0);
-        paint(path,options.mode==1?skin::active:skin::button,skin::bright,options.mode==1);
-        paint(grid,options.mode==2?skin::active:skin::button,skin::bright,options.mode==2);
-        paint(spin,options.spin?skin::active:skin::button,skin::bright,options.spin);
-        paint(groups,options.groups?skin::active:skin::button,skin::bright,options.groups);
+        paint(circular,options.mode==0?0x493268:skin::button,skin::bright,options.mode==0);
+        paint(path,options.mode==1?0x493268:skin::button,skin::bright,options.mode==1);
+        paint(grid,options.mode==2?0x493268:skin::button,skin::bright,options.mode==2);
+        paint(spin,options.spin?0x493268:skin::button,skin::bright,options.spin);
+        paint(groups,options.groups?0x493268:skin::button,skin::bright,options.groups);
         spin.text->setString(options.mode==1?"Orientar a la curva":"Girar cada copia");
         auto isGrid=options.mode==2,isCurve=options.mode==1;
         choosePivot.item->setEnabled(!isCurve && !isGrid);
@@ -298,8 +298,8 @@ class RhythmPanel final : public WorkspacePopup {
     void refresh() {
         visible.text->setString(on?"Marcadores visibles":"Marcadores ocultos");
         snap.text->setString(quantize?"Ajuste al pulso: si":"Ajuste al pulso: no");
-        paint(visible,on?skin::active:skin::button,skin::bright,on);
-        paint(snap,quantize?skin::active:skin::button,skin::bright,quantize);
+        paint(visible,on?0x493268:skin::button,skin::bright,on);
+        paint(snap,quantize?0x493268:skin::button,skin::bright,quantize);
     }
     void showMarks(CCObject*) {on=!on;refresh();}
     void snapPose(CCObject*) {quantize=!quantize;refresh();}
@@ -454,7 +454,7 @@ class TemplatePanel final : public WorkspacePopup {
             auto const& take=library[at];
             bounded(row.text,fmt::format("{}   /   {} poses   /   {:.2f} s   /   {} objetos",take.name,take.frames.size(),
                 take.frames.back().at,take.frames.front().poses.size()),487);
-            paint(row,picked==at?skin::active:skin::button,skin::bright,picked==at);
+            paint(row,picked==at?0x493268:skin::button,skin::bright,picked==at);
         }
         auto enabled=picked && *picked<library.size();
         loadButton.item->setEnabled(enabled);
@@ -593,7 +593,7 @@ class OnionLayersPanel final : public WorkspacePopup {
     void refresh() {
         auto enabled=controller->enabled();
         active.text->setString(enabled?"Onion preview: activo":"Onion preview: apagado");
-        paint(active,enabled?skin::active:skin::button,skin::bright,enabled);
+        paint(active,enabled?0x493268:skin::button,skin::bright,enabled);
         auto pages=(layersCount+rowsCount-1)/rowsCount;
         page=std::min(page,pages-1);
         pageText->setString(fmt::format("Capas {}–{}   /   pagina {}/{}",page*rowsCount,std::min(layersCount-1,(page+1)*rowsCount-1),page+1,pages).c_str());
@@ -668,7 +668,7 @@ class ReferenceLayersPanel final : public WorkspacePopup {
             row.name->setVisible(exists);row.amount->setVisible(exists);
             if (!exists) continue;
             auto const& asset=references[at];row.name->setString(asset.label.c_str());
-            row.visible.text->setString(asset.visible?"Visible":"Oculta");paint(row.visible,asset.visible?skin::active:skin::button,skin::bright,asset.visible);
+            row.visible.text->setString(asset.visible?"Visible":"Oculta");paint(row.visible,asset.visible?0x493268:skin::button,skin::bright,asset.visible);
             row.opacity->setValue(float(asset.opacity));row.amount->setString(fmt::format("{}%",int(std::lround(asset.opacity*100))).c_str());
             row.lower.text->setString("−");row.raise.text->setString("+");
         }
