@@ -698,7 +698,7 @@ void open(Tool tool) {
         case Tool::Reference: PropsPanel::openReference();break;
         case Tool::Spacing: SpacingOverlay::toggle();break;
         case Tool::BatchInspector: BatchInspectorPanel::open();break;
-        case Tool::OnionLayers: OnionLayersPanel::open();break;
+        case Tool::OnionLayers: OnionOverlay::toggle();break;
         case Tool::ReferenceLayers: ReferenceLayersPanel::open();break;
     }
 }
