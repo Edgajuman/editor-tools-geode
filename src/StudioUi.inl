@@ -23,10 +23,12 @@ protected:
     bool surface(float w,float h,char const* title,char const* sub,unsigned accent) {
         if (!prepare(w,h)) return false;
         popupWidth=w;popupHeight=h;
-        skin::round(m_background,12,h-55,w-24,43,9,skin::panel,skin::border,.4f);
-        skin::round(m_background,12,10,w-24,30,8,skin::panel,skin::border,.4f);
-        label(title,24,h-29,17.f,skin::bright,true);
-        label(sub,25,h-44,7.7f,accent,true);
+        skin::round(m_background,12,h-55,w-24,43,9,skin::panel,skin::border,.55f);
+        skin::round(m_background,12,10,w-24,30,8,skin::panel,skin::border,.45f);
+        m_background->drawSegment({17,h-48},{17,h-19},2.4f,skin::ink(accent,.95f));
+        m_background->drawSegment({26,h-55},{w-14,h-55},1.1f,skin::ink(accent,.30f));
+        label(title,27,h-29,17.f,skin::bright,true);
+        label(sub,27,h-44,7.7f,accent,true);
         chip("x",w-32,h-33,22,22,menu_selector(WorkspacePopup::closeTap));
         return true;
     }
@@ -56,7 +58,7 @@ protected:
     }
     void help(GuidePage page,std::optional<Tool> origin={}) {
         auto guide=chip("?",popupWidth-59.f,popupHeight-33.f,21,22,menu_selector(WorkspacePopup::helpTap));
-        paint(guide,0x33264a,skin::lavender,true);
+        paint(guide,skin::active,skin::bright,true);
         guide.item->setTag(static_cast<int>(page)*16+(origin?static_cast<int>(*origin)+1:0));
     }
 };
@@ -87,15 +89,15 @@ class AnimationPanel final : public WorkspacePopup {
         bounded(status,recorder->status.empty()?"Captura una pose con F6 y vuelve al editor para mover la seleccion.":recorder->status,478);
         loop.text->setString(recorder->loop?"Ruta cerrada":"Ruta abierta");
         easing.text->setString(recorder->easing?"Suave":"Lineal");
-        paint(loop,recorder->loop?0x493268:skin::button,skin::bright,recorder->loop);
-        paint(easing,recorder->easing?0x493268:skin::button,skin::bright,recorder->easing!=0);
+        paint(loop,recorder->loop?skin::active:skin::button,skin::bright,recorder->loop);
+        paint(easing,recorder->easing?skin::active:skin::button,skin::bright,recorder->easing!=0);
         record.text->setString(length?"Capturar pose":"Iniciar toma");
         ghost.text->setString(recorder->ghostPoses()?"Poses fantasma: si":"Poses fantasma: no");
-        paint(ghost,recorder->ghostPoses()?0x493268:skin::button,skin::bright,recorder->ghostPoses());
+        paint(ghost,recorder->ghostPoses()?skin::active:skin::button,skin::bright,recorder->ghostPoses());
         curvesButton.text->setString(recorder->curveEditing?"Curvas activas":"Editar curvas");
-        paint(curvesButton,recorder->curveEditing?0x493268:skin::button,skin::bright,recorder->curveEditing);
+        paint(curvesButton,recorder->curveEditing?skin::active:skin::button,skin::bright,recorder->curveEditing);
         timelineMode.text->setString(advancedTimeline?"Linea de tiempo":"Lista de poses");
-        paint(timelineMode,advancedTimeline?0x493268:skin::button,skin::bright,advancedTimeline);
+        paint(timelineMode,advancedTimeline?skin::active:skin::button,skin::bright,advancedTimeline);
         auto timelineVisible=advancedTimeline && length>1;
         timelineArt->setVisible(advancedTimeline);
         timelineSlider->setVisible(timelineVisible);
@@ -123,7 +125,7 @@ class AnimationPanel final : public WorkspacePopup {
             auto point=center(f.poses);
             auto text=fmt::format("{:02}   {:.2f} s      ({:.0f}, {:.0f})",at+1,f.at,point.x,point.y);
             bounded(button.text,text,215);
-            paint(button,at==index?0x493268:skin::button,skin::bright,at==index);
+            paint(button,at==index?skin::active:skin::button,skin::bright,at==index);
         }
     }
     void pick(CCObject* sender) {
@@ -279,7 +281,7 @@ class PhysicsPanel final : public WorkspacePopup {
     void refresh() {
         auto flag=[](Chip const& button,char const* title,bool on) {
             button.text->setString(fmt::format("{}: {}",title,on?"si":"no").c_str());
-            paint(button,on?0x493268:skin::button,on?skin::bright:skin::dim,on);
+            paint(button,on?skin::active:skin::button,on?skin::bright:skin::dim,on);
         };
         flag(floor,"Suelo",hitFloor);flag(solid,"Bloques",hitSolid);
         flag(ramps,"Rampas",hitRamps);flag(rotation,"Giro",spin);
@@ -361,7 +363,9 @@ class PropsPanel final : public WorkspacePopup {
     std::size_t page=0;
     std::string picked,statusText;
     CCLabelTTF *status=nullptr,*pages=nullptr;
-    TextInput *title=nullptr,*artW=nullptr,*artH=nullptr,*hitW=nullptr,*hitH=nullptr,*pulse=nullptr,*opacity=nullptr,*frameCount=nullptr;
+    TextInput *title=nullptr,*artW=nullptr,*artH=nullptr,*hitW=nullptr,*hitH=nullptr,*pulse=nullptr,*opacity=nullptr;
+    Slider* frameSlider=nullptr;
+    CCLabelTTF* frameValue=nullptr;
     Chip place,savePreset,framePrev,frameToggle,frameNext;
     CCSprite* thumbnail=nullptr;
     std::shared_ptr<picker::props::Media> thumbMedia;
@@ -383,9 +387,9 @@ class PropsPanel final : public WorkspacePopup {
             row.item->setEnabled(at<assets.size());
             if (at>=assets.size()) continue;
             bounded(row.text,assets[at].label.empty()?"Imagen local":assets[at].label,150);
-            paint(row,assets[at].id==picked?0x493268:skin::button,skin::bright,assets[at].id==picked);
+            paint(row,assets[at].id==picked?skin::active:skin::button,skin::bright,assets[at].id==picked);
         }
-        for (std::size_t i=0;i<modes.size();++i) paint(modes[i],i==unsigned(mode)?0x493268:skin::button,skin::bright,i==unsigned(mode));
+        for (std::size_t i=0;i<modes.size();++i) paint(modes[i],i==unsigned(mode)?skin::active:skin::button,skin::bright,i==unsigned(mode));
         auto exists=!picked.empty();
         place.item->setEnabled(exists);
         savePreset.item->setEnabled(exists);
@@ -394,6 +398,7 @@ class PropsPanel final : public WorkspacePopup {
         for (auto field:{hitW,hitH}) field->setEnabled(exists && (mode==Kind::Solid || mode==Kind::Hazard));
         pulse->setEnabled(exists && mode==Kind::Music);
         opacity->setEnabled(exists && mode==Kind::Reference);
+        if (frameValue) frameValue->setString(fmt::format("{}",framesToSample()).c_str());
         bounded(status,statusText.empty()?mode==Kind::Reference?"Referencia privada: se muestra en el editor y no en el gameplay.":"Arte local: los demas solo reciben el objeto nativo, no la imagen.":statusText,494);
     }
     void select(std::string id) {
@@ -462,6 +467,13 @@ class PropsPanel final : public WorkspacePopup {
         next.opacity=number(opacity,p->opacity*100,5,100)*.01;
         return next;
     }
+    unsigned framesToSample() const {
+        if (!frameSlider) return 30u;
+        return 1u+static_cast<unsigned>(std::lround(std::clamp(frameSlider->getValue(),0.f,1.f)*59.f));
+    }
+    void frameSlide(CCObject*) {
+        if (frameValue) frameValue->setString(fmt::format("{}",framesToSample()).c_str());
+    }
     void importFile(CCObject*) {
         if (choosing) return;
         using namespace geode::utils::file;
@@ -480,7 +492,7 @@ class PropsPanel final : public WorkspacePopup {
             auto extension=source.extension().string();
             std::ranges::transform(extension,extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
             bool video=extension==".mp4" || extension==".m4v" || extension==".mov" || extension==".avi" || extension==".wmv";
-            auto frames=static_cast<unsigned>(std::lround(number(self->frameCount,30,1,45)));
+            auto frames=self->framesToSample();
             auto id=video?library.importVideo(source,frames,error,preview):library.import(source,error,preview);
             if (id.empty()) {self->statusText=std::move(error);self->refresh();return;}
             self->page=(library.assets().size()-1)/self->rows.size();
@@ -546,8 +558,12 @@ class PropsPanel final : public WorkspacePopup {
         pulse=input(465,106,68,"35");
         label("Opacidad %",464,98,8.2f);
         opacity=input(465,80,68,"55");
-        label("Cuadros",205,64,8.2f,skin::dim,true);
-        frameCount=input(253,64,50,"30");frameCount->setFilter("0123456789");frameCount->setMaxCharCount(2);
+        label("Cuadros a muestrear",204,64,8.2f,skin::dim,true);
+        frameSlider=Slider::create(this,menu_selector(PropsPanel::frameSlide),.30f);
+        if (!frameSlider) return false;
+        frameSlider->setPosition({318,64});frameSlider->setValue((30.f-1.f)/59.f);
+        frameSlider->setLiveDragging(true);m_mainLayer->addChild(frameSlider,1);
+        frameValue=label("30",372,64,8.6f,skin::mint);
         framePrev=chip("‹",210,173,19,17,menu_selector(PropsPanel::prevFrame));
         frameToggle=chip("Ⅱ",234,173,19,17,menu_selector(PropsPanel::toggleFrames));
         frameNext=chip("›",258,173,19,17,menu_selector(PropsPanel::nextFrame));
@@ -602,7 +618,7 @@ class Hub final : public WorkspacePopup {
             "Resume tipos, capas, limites, grupos y escala de una seleccion.",
             "Controla la opacidad temporal de cada capa nativa del editor.",
             "Ordena, oculta y ajusta la opacidad de cada referencia."};
-        for (std::size_t i=0;i<tabs.size();++i) paint(tabs[i],section==int(i)?0x493268:skin::button,skin::bright,section==int(i));
+        for (std::size_t i=0;i<tabs.size();++i) paint(tabs[i],section==int(i)?skin::active:skin::button,skin::bright,section==int(i));
         for (std::size_t i=0;i<rows.size();++i) {
             auto at=std::size_t(section)*rows.size()+i;
             auto& row=rows[i];
@@ -616,7 +632,7 @@ class Hub final : public WorkspacePopup {
             row.icon.text->setString(icons[at]);primary(row.icon,hues[at]);
             auto flag=Mod::get()->getSettingValue<bool>(quick[at]);
             row.pin.text->setString(flag?"Fijado":"Fijar");
-            paint(row.pin,flag?0x493268:skin::button,skin::bright,flag);
+            paint(row.pin,flag?skin::active:skin::button,skin::bright,flag);
         }
     }
     void tab(CCObject* sender) {section=static_cast<CCNode*>(sender)->getTag();refresh();}

@@ -6,9 +6,22 @@ class SpacingPanel final : public WorkspacePopup {
     CCDrawNode* preview=nullptr;
     CCLabelTTF *count=nullptr,*status=nullptr,*hValue=nullptr,*vValue=nullptr;
     std::vector<Pose> result() const {
-        auto out=distributeAxis(original,0,horizontal?horizontal->getValue()*320.:80.);
-        if (vertical) out=distributeAxis(out,1,vertical->getValue()*320.);
+        auto out=distributeAxis(original,0,std::max(1.,horizontal?horizontal->getValue()*320.:80.));
+        if (vertical) out=distributeAxis(out,1,std::max(1.,vertical->getValue()*320.));
         return out;
+    }
+    double averageGap(unsigned axis) const {
+        std::vector<double> values;
+        values.reserve(original.size());
+        for (auto const& pose:original) values.push_back(axis?pose.p.y:pose.p.x);
+        std::ranges::sort(values);
+        double total=0.;
+        unsigned count=0;
+        for (std::size_t i=1;i<values.size();++i) {
+            auto gap=values[i]-values[i-1];
+            if (gap>1.) {total+=gap;++count;}
+        }
+        return count?total/count:0.;
     }
     void refresh() {
         if (!preview) return;
@@ -73,12 +86,14 @@ class SpacingPanel final : public WorkspacePopup {
         label("Separacion horizontal (centro a centro)",24,187,8.5f,skin::dim,true);
         horizontal=Slider::create(this,menu_selector(SpacingPanel::onSlider),.72f);
         if (!horizontal) return false;
-        horizontal->setPosition({145,169});horizontal->setValue(.25f);m_mainLayer->addChild(horizontal,1);
+        horizontal->setPosition({145,169});horizontal->setValue(float(std::clamp(averageGap(0)/320.,0.,1.)));
+        horizontal->setLiveDragging(true);m_mainLayer->addChild(horizontal,1);
         hValue=label("80",278,169,8.8f,skin::mint);
         label("Separacion vertical (centro a centro)",24,145,8.5f,skin::dim,true);
         vertical=Slider::create(this,menu_selector(SpacingPanel::onSlider),.72f);
         if (!vertical) return false;
-        vertical->setPosition({145,127});vertical->setValue(.25f);m_mainLayer->addChild(vertical,1);
+        vertical->setPosition({145,127});vertical->setValue(float(std::clamp(averageGap(1)/320.,0.,1.)));
+        vertical->setLiveDragging(true);m_mainLayer->addChild(vertical,1);
         vValue=label("80",278,127,8.8f,skin::mint);
         label("Centros alineados sin cambiar la otra coordenada.",24,92,8.2f,skin::dim,true);
         alignX=chip("Alinear centros X",106,73,129,20,menu_selector(SpacingPanel::align));alignX.item->setTag(0);
@@ -148,11 +163,11 @@ class PatternPanel final : public WorkspacePopup {
         return orbit(pivot,options.radius,options.end,first,options.angle,amount,options.spin,baking || !closed);
     }
     void refresh() {
-        paint(circular,options.mode==0?0x493268:skin::button,skin::bright,options.mode==0);
-        paint(path,options.mode==1?0x493268:skin::button,skin::bright,options.mode==1);
-        paint(grid,options.mode==2?0x493268:skin::button,skin::bright,options.mode==2);
-        paint(spin,options.spin?0x493268:skin::button,skin::bright,options.spin);
-        paint(groups,options.groups?0x493268:skin::button,skin::bright,options.groups);
+        paint(circular,options.mode==0?skin::active:skin::button,skin::bright,options.mode==0);
+        paint(path,options.mode==1?skin::active:skin::button,skin::bright,options.mode==1);
+        paint(grid,options.mode==2?skin::active:skin::button,skin::bright,options.mode==2);
+        paint(spin,options.spin?skin::active:skin::button,skin::bright,options.spin);
+        paint(groups,options.groups?skin::active:skin::button,skin::bright,options.groups);
         spin.text->setString(options.mode==1?"Orientar a la curva":"Girar cada copia");
         auto isGrid=options.mode==2,isCurve=options.mode==1;
         choosePivot.item->setEnabled(!isCurve && !isGrid);
@@ -283,8 +298,8 @@ class RhythmPanel final : public WorkspacePopup {
     void refresh() {
         visible.text->setString(on?"Marcadores visibles":"Marcadores ocultos");
         snap.text->setString(quantize?"Ajuste al pulso: si":"Ajuste al pulso: no");
-        paint(visible,on?0x493268:skin::button,skin::bright,on);
-        paint(snap,quantize?0x493268:skin::button,skin::bright,quantize);
+        paint(visible,on?skin::active:skin::button,skin::bright,on);
+        paint(snap,quantize?skin::active:skin::button,skin::bright,quantize);
     }
     void showMarks(CCObject*) {on=!on;refresh();}
     void snapPose(CCObject*) {quantize=!quantize;refresh();}
@@ -406,7 +421,7 @@ class InspectorPanel final : public WorkspacePopup {
         chip(">",482,55,55,19,menu_selector(InspectorPanel::next));
         status=label("",24,24,8.5f,skin::dim,true);
         refresh();
-        schedule(schedule_selector(InspectorPanel::refresh),.22f);
+        schedule(schedule_selector(InspectorPanel::refresh),.45f);
         return true;
     }
 public:
@@ -439,7 +454,7 @@ class TemplatePanel final : public WorkspacePopup {
             auto const& take=library[at];
             bounded(row.text,fmt::format("{}   /   {} poses   /   {:.2f} s   /   {} objetos",take.name,take.frames.size(),
                 take.frames.back().at,take.frames.front().poses.size()),487);
-            paint(row,picked==at?0x493268:skin::button,skin::bright,picked==at);
+            paint(row,picked==at?skin::active:skin::button,skin::bright,picked==at);
         }
         auto enabled=picked && *picked<library.size();
         loadButton.item->setEnabled(enabled);
@@ -557,7 +572,7 @@ class BatchInspectorPanel final : public WorkspacePopup {
         for (std::size_t i=0;i<lines.size();++i) lines[i]=label("",24,183.f-float(i)*29.f,8.8f,skin::dim,true);
         label("Incluye tipo, capa nativa, limites, rotacion, grupos y escala.",24,77,8.f,skin::dim,true);
         primary(chip("Alinear / distribuir",270,70,195,22,menu_selector(BatchInspectorPanel::align)),skin::mint);
-        refresh();schedule(schedule_selector(BatchInspectorPanel::refresh),.35f);return true;
+        refresh();schedule(schedule_selector(BatchInspectorPanel::refresh),.6f);return true;
     }
 public:
     static void open() {
@@ -578,7 +593,7 @@ class OnionLayersPanel final : public WorkspacePopup {
     void refresh() {
         auto enabled=controller->enabled();
         active.text->setString(enabled?"Onion preview: activo":"Onion preview: apagado");
-        paint(active,enabled?0x493268:skin::button,skin::bright,enabled);
+        paint(active,enabled?skin::active:skin::button,skin::bright,enabled);
         auto pages=(layersCount+rowsCount-1)/rowsCount;
         page=std::min(page,pages-1);
         pageText->setString(fmt::format("Capas {}–{}   /   pagina {}/{}",page*rowsCount,std::min(layersCount-1,(page+1)*rowsCount-1),page+1,pages).c_str());
@@ -653,7 +668,7 @@ class ReferenceLayersPanel final : public WorkspacePopup {
             row.name->setVisible(exists);row.amount->setVisible(exists);
             if (!exists) continue;
             auto const& asset=references[at];row.name->setString(asset.label.c_str());
-            row.visible.text->setString(asset.visible?"Visible":"Oculta");paint(row.visible,asset.visible?0x493268:skin::button,skin::bright,asset.visible);
+            row.visible.text->setString(asset.visible?"Visible":"Oculta");paint(row.visible,asset.visible?skin::active:skin::button,skin::bright,asset.visible);
             row.opacity->setValue(float(asset.opacity));row.amount->setString(fmt::format("{}%",int(std::lround(asset.opacity*100))).c_str());
             row.lower.text->setString("−");row.raise.text->setString("+");
         }

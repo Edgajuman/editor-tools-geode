@@ -1,6 +1,6 @@
 # Editor Tools
 
-One workspace for the Geometry Dash editor. Use **F7** or the Editor Tools button to open it. Pin your favorite tools for quick access. Version 2.3.0 adds grid patterns, batch inspection, native layer onion previews, reference-layer controls, and an optional keyframe timeline.
+One workspace for the Geometry Dash editor. Use **F7** or the Editor Tools button to open it. Pin your favorite tools for quick access. Version 2.3.2 matches the editor chrome: green buttons with a gold outline for the active state, dark blue panels, and a density slider for sampled GIF/video frames.
 
 - **Color Picker:** In-game and desktop eyedroppers with a pixel magnifier. Save favorite colors, apply RGB or HSV, and preview your selection.
 - **Optimizer:** Compare the original and a reduced version before you change anything.

@@ -9,6 +9,7 @@ class CurveStampDraft final : public CCNode {
     std::vector<WeakRef<GameObject>> actors;
     std::vector<Pose> originals;
     std::vector<CCNode*> ghosts;
+    std::vector<GameObject*> ghostSources;
     Ref<CCNode> view;
     CCDrawNode* guide=nullptr;
     Vec a{},b{},dragStart{};
@@ -59,11 +60,14 @@ class CurveStampDraft final : public CCNode {
             guide->drawDot(cp(point),3.4f/zoom,ccc4f(1.f,.76f,.42f,1.f));
         }
         auto list=anchors();
-        auto limit=std::min<std::size_t>(list.size(),160);
-        if (ghosts.size()!=limit) {
+        auto selected=selection(layer());
+        auto limit=std::min<std::size_t>(list.size(),96);
+        bool stale=ghosts.size()!=limit || ghostSources.size()!=selected.size();
+        for (std::size_t i=0;!stale && i<selected.size();++i) stale=ghostSources[i]!=selected[i];
+        if (stale) {
             for (auto node:ghosts) if (node) node->removeFromParent();
-            ghosts.clear();
-            auto selected=selection(layer());
+            ghosts.clear();ghostSources.clear();
+            for (auto object:selected) ghostSources.push_back(object);
             for (std::size_t i=0;i<limit && !selected.empty();++i) {
                 auto ghost=preview::clone({selected[i%selected.size()],{},{}},layer()->m_effectManager);
                 if (!ghost) continue;
@@ -72,7 +76,6 @@ class CurveStampDraft final : public CCNode {
                 ghosts.push_back(ghost);
             }
         }
-        auto selected=selection(layer());
         auto origin=std::vector<Pose>{};
         for (auto object:selected) origin.push_back(poseOf(object));
         auto centerPoint=center(origin);
@@ -178,7 +181,7 @@ public:
     }
     void clear() {
         if (view.data()) view->removeFromParent();
-        view=nullptr;guide=nullptr;ghosts.clear();actors.clear();originals.clear();curve={};grabbed.reset();endpoint=-1;editing=false;
+        view=nullptr;guide=nullptr;ghosts.clear();ghostSources.clear();actors.clear();originals.clear();curve={};grabbed.reset();endpoint=-1;editing=false;
     }
     void onExit() override {clear();CCNode::onExit();}
 };

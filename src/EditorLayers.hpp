@@ -52,7 +52,7 @@ class LayerOpacity final : public CCNode {
             it=m_original.erase(it);
         }
     }
-    void tick(float) {apply();}
+    void tick(float) {if (m_enabled) apply();}
 public:
     static LayerOpacity* install(EditorUI* ui) {
         if (!ui) return nullptr;
@@ -66,7 +66,7 @@ public:
         }
         node->setID("akiomae.color-picker/layer-opacity");
         ui->addChild(node);
-        node->schedule(schedule_selector(LayerOpacity::tick),.12f);
+        node->schedule(schedule_selector(LayerOpacity::tick),.25f);
         node->release();
         return node;
     }
