@@ -108,7 +108,7 @@ public:
     static void open() {
         auto node=new SpacingPanel;
         if (!node->init()) {delete node;return;}
-        node->autorelease();node->setID("akiomae.color-picker/spacing");node->activate();
+        node->autorelease();node->setID("akiomae.editor-tools/spacing");node->activate();
     }
 };
 
@@ -286,7 +286,7 @@ public:
         if (!t || !r || t->testing()) return;
         auto node=new PatternPanel;
         if (!node->init(t,r)) {delete node;return;}
-        node->autorelease();node->setID("akiomae.color-picker/patterns");node->activate();
+        node->autorelease();node->setID("akiomae.editor-tools/patterns");node->activate();
     }
 };
 
@@ -343,7 +343,7 @@ public:
         if (!transport) return;
         auto node=new RhythmPanel;
         if (!node->init(transport)) {delete node;return;}
-        node->autorelease();node->setID("akiomae.color-picker/rhythm");node->activate();
+        node->autorelease();node->setID("akiomae.editor-tools/rhythm");node->activate();
     }
 };
 
@@ -430,7 +430,7 @@ public:
         if (!t) return;
         auto node=new InspectorPanel;
         if (!node->init(t)) {delete node;return;}
-        node->autorelease();node->setID("akiomae.color-picker/trigger-inspector");node->activate();
+        node->autorelease();node->setID("akiomae.editor-tools/trigger-inspector");node->activate();
     }
 };
 
@@ -513,7 +513,7 @@ public:
         if (!r || !r->layer() || r->layer()->m_playbackMode!=PlaybackMode::Not) return;
         auto node=new TemplatePanel;
         if (!node->init(r)) {delete node;return;}
-        node->autorelease();node->setID("akiomae.color-picker/templates");node->activate();
+        node->autorelease();node->setID("akiomae.editor-tools/templates");node->activate();
     }
 };
 
@@ -578,7 +578,7 @@ public:
     static void open() {
         auto node=new BatchInspectorPanel;
         if (!node->init()) {delete node;return;}
-        node->autorelease();node->setID("akiomae.color-picker/batch-inspector");node->activate();
+        node->autorelease();node->setID("akiomae.editor-tools/batch-inspector");node->activate();
     }
 };
 
@@ -643,6 +643,6 @@ public:
         if (editor && editor->m_editorUI) LayerOpacity::install(editor->m_editorUI);
         auto node=new OnionLayersPanel;
         if (!node->init()) {delete node;return;}
-        node->autorelease();node->setID("akiomae.color-picker/onion-layers");node->activate();
+        node->autorelease();node->setID("akiomae.editor-tools/onion-layers");node->activate();
     }
 };

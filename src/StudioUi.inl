@@ -7,7 +7,9 @@ enum class GuidePage : int { Start, Test, Bend, Animation, Patterns, Studio };
 constexpr std::array<char const*,16> names {"Color Picker","Optimizador","Keyframes","Fisicas","Objetos locales",
     "Generador de patrones","Marcadores de ritmo","Inspector de triggers","Plantillas","Curvar objetos",
     "Generador de curvas","Assets Reference","Distribuir objetos","Inspeccion por lotes","Capas onion","Capas de referencia"};
-constexpr std::array<char const*,16> icons {"RGB","OPT","KEY","PHY","ART","PAT","BPM","LOG","TPL","CRV","GEN","REF","SPC","BCH","ONI","LAY"};
+using G=glyphs::Icon;
+constexpr std::array toolGlyphs{G::Dropper,G::Optimize,G::Keyframe,G::Physics,G::Object,G::Pattern,G::Rhythm,
+    G::Inspect,G::Template,G::Bend,G::Ribbon,G::Reference,G::PackX,G::Batch,G::Onion,G::Layers};
 constexpr std::array<char const*,16> quick {"quick-colors","quick-optimize","quick-keyframes","quick-physics","quick-objects",
     "quick-patterns","quick-rhythm","quick-inspector","quick-templates","quick-bend","quick-curve-generator","quick-reference","quick-spacing",
     "quick-batch-inspector","quick-onion-layers","quick-reference-layers"};
@@ -47,6 +49,18 @@ protected:
         return r.ec==std::errc{} && r.ptr==text.data()+text.size() && std::isfinite(n)?std::clamp(n,min,max):value;
     }
     static void primary(Chip const& item,unsigned accent=skin::lavender) { paint(item,accent,skin::surface); }
+    static void setGlyph(Chip const& item,glyphs::Icon icon,unsigned tint=skin::lavender) {
+        auto face=item.text->getParent();
+        auto art=static_cast<CCDrawNode*>(face->getChildByID("akiomae.editor-tools/chip-glyph"));
+        if (!art) {
+            art=CCDrawNode::create();art->setID("akiomae.editor-tools/chip-glyph");face->addChild(art,2);
+        }
+        item.text->setVisible(false);
+        item.item->m_animationEnabled=false;
+        art->clear();
+        glyphs::paint(art,icon,{item.w*.5f,item.h*.5f},std::min(item.w,item.h)*.65f,
+            ccc4f(.96f,.93f,1.f,1.f),skin::ink(tint));
+    }
     void helpTap(CCObject* sender) {
         auto data=static_cast<CCNode*>(sender)->getTag();
         auto page=static_cast<GuidePage>(data/16);
@@ -265,7 +279,7 @@ public:
         auto node=new AnimationPanel;
         if (!node->init(state)) {delete node;return;}
         node->autorelease();
-        node->setID("akiomae.color-picker/keyframes");
+        node->setID("akiomae.editor-tools/keyframes");
         node->activate();
     }
 };
@@ -348,7 +362,7 @@ public:
             auto node=new PhysicsPanel;
             if (!node->init(state)) {delete node;return;}
             node->autorelease();
-            node->setID("akiomae.color-picker/physics");
+            node->setID("akiomae.editor-tools/physics");
             node->activate();
         }
     }
@@ -453,13 +467,13 @@ class PropsPanel final : public WorkspacePopup {
         thumbClock=thumbIndex?thumbMedia->frames[thumbIndex-1].endMs:0.;
         thumbnail->setTexture(thumbMedia->frames[thumbIndex].texture.data());
         picker::props::media::straightAlpha(thumbnail);
-        frameToggle.text->setString("▶");
+        setGlyph(frameToggle,G::Play);
     }
     void prevFrame(CCObject*) {if (thumbMedia && thumbMedia->animated()) frameAt((thumbIndex+thumbMedia->frames.size()-1)%thumbMedia->frames.size());}
     void nextFrame(CCObject*) {if (thumbMedia && thumbMedia->animated()) frameAt((thumbIndex+1)%thumbMedia->frames.size());}
     void toggleFrames(CCObject*) {
         thumbPaused=!thumbPaused;
-        frameToggle.text->setString(thumbPaused?"▶":"Ⅱ");
+        setGlyph(frameToggle,thumbPaused?G::Play:G::Pause);
         if (!thumbPaused && thumbMedia && thumbIndex<thumbMedia->frames.size())
             thumbClock=thumbIndex?thumbMedia->frames[thumbIndex-1].endMs:0.;
     }
@@ -579,9 +593,10 @@ class PropsPanel final : public WorkspacePopup {
         frameSlider->setPosition({318,64});frameSlider->setValue((30.f-1.f)/44.f);
         frameSlider->setLiveDragging(true);m_mainLayer->addChild(frameSlider,1);
         frameValue=label("30",372,64,8.6f,skin::mint);
-        framePrev=chip("‹",210,173,19,17,menu_selector(PropsPanel::prevFrame));
-        frameToggle=chip("Ⅱ",234,173,19,17,menu_selector(PropsPanel::toggleFrames));
-        frameNext=chip("›",258,173,19,17,menu_selector(PropsPanel::nextFrame));
+        framePrev=chip("",210,173,19,17,menu_selector(PropsPanel::prevFrame));
+        frameToggle=chip("",234,173,19,17,menu_selector(PropsPanel::toggleFrames));
+        frameNext=chip("",258,173,19,17,menu_selector(PropsPanel::nextFrame));
+        setGlyph(framePrev,G::Previous);setGlyph(frameToggle,G::Pause);setGlyph(frameNext,G::Next);
         framePrev.item->setVisible(false);frameToggle.item->setVisible(false);frameNext.item->setVisible(false);
         savePreset=chip("Guardar ajustes",289,42,157,21,menu_selector(PropsPanel::save));
         place=chip("Colocar objeto",448,42,139,21,menu_selector(PropsPanel::insert));
@@ -596,7 +611,7 @@ public:
         auto node=new PropsPanel;
         if (!node->init()) {delete node;return;}
         node->autorelease();
-        node->setID("akiomae.color-picker/props");
+        node->setID("akiomae.editor-tools/props");
         node->activate();
     }
     static void openReference() {
@@ -604,7 +619,7 @@ public:
         node->referenceOnly=true;
         if (!node->init(Kind::Reference)) {delete node;return;}
         node->autorelease();
-        node->setID("akiomae.color-picker/reference-assets");
+        node->setID("akiomae.editor-tools/reference-assets");
         node->activate();
     }
 };
@@ -647,7 +662,8 @@ class Hub final : public WorkspacePopup {
             }
             if (!visible) continue;
             row.headline->setString(names[at]);row.detail->setString(desc[at]);
-            row.icon.text->setString(icons[at]);primary(row.icon,hues[at]);
+            paint(row.icon,0x30223f,skin::bright,true);
+            setGlyph(row.icon,toolGlyphs[at],hues[at]);
             auto flag=Mod::get()->getSettingValue<bool>(quick[at]);
             row.pin.text->setString(flag?"Fijado":"Fijar");
             paint(row.pin,flag?0x493268:skin::button,skin::bright,flag);
@@ -702,7 +718,7 @@ public:
         if (!picker::preview::editorLayer()) return PickerPanel::toggle();
         auto node=new Hub;
         if (!node->init()) {delete node;return false;}
-        node->autorelease();node->setID("akiomae.color-picker/hub");node->activate();
+        node->autorelease();node->setID("akiomae.editor-tools/hub");node->activate();
         return true;
     }
 };

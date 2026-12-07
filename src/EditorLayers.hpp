@@ -42,7 +42,7 @@ class LayerOpacity final : public CCNode {
 public:
     static LayerOpacity* install(EditorUI* ui) {
         if (!ui) return nullptr;
-        if (auto current=static_cast<LayerOpacity*>(ui->getChildByID("akiomae.color-picker/layer-opacity"))) return current;
+        if (auto current=static_cast<LayerOpacity*>(ui->getChildByID("akiomae.editor-tools/layer-opacity"))) return current;
         auto node=new LayerOpacity;
         if (!node->init()) {delete node;return nullptr;}
         node->m_ui=ui;
@@ -51,14 +51,14 @@ public:
         for (unsigned i=0;i<node->m_opacity.size();++i)
             node->m_opacity[i]=float(std::clamp(Mod::get()->getSavedValue<double>(node->key(i),1.),0.,1.));
         node->refreshDimmed();
-        node->setID("akiomae.color-picker/layer-opacity");
+        node->setID("akiomae.editor-tools/layer-opacity");
         ui->addChild(node);
         node->release();
         return node;
     }
     static LayerOpacity* from(LevelEditorLayer* layer) {
         auto ui=layer?layer->m_editorUI:nullptr;
-        return ui?static_cast<LayerOpacity*>(ui->getChildByID("akiomae.color-picker/layer-opacity")):nullptr;
+        return ui?static_cast<LayerOpacity*>(ui->getChildByID("akiomae.editor-tools/layer-opacity")):nullptr;
     }
     bool enabled() const {return m_enabled;}
     float opacity(unsigned index) const {return index<m_opacity.size()?m_opacity[index]:1.f;}

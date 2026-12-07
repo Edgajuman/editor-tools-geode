@@ -63,12 +63,12 @@ public:
         auto node=new ObjectCurveDraft;
         if (!node->init()) {delete node;return;}
         node->ui=editor;
-        node->setID("akiomae.color-picker/object-curve");
+        node->setID("akiomae.editor-tools/object-curve");
         editor->addChild(node);
         node->release();
     }
     static ObjectCurveDraft* from(LevelEditorLayer* editor) {
-        auto node=editor && editor->m_editorUI?editor->m_editorUI->getChildByID("akiomae.color-picker/object-curve"):nullptr;
+        auto node=editor && editor->m_editorUI?editor->m_editorUI->getChildByID("akiomae.editor-tools/object-curve"):nullptr;
         return static_cast<ObjectCurveDraft*>(node);
     }
     bool active() const {return line.has_value();}

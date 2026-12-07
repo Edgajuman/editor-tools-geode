@@ -41,6 +41,7 @@
 #include "EditorSpacing.hpp"
 #include "EditorOnion.hpp"
 #include "LassoCompat.hpp"
+#include "LegacyMigration.hpp"
 #include "LocalProps.hpp"
 #include "Palette.hpp"
 #include "WindowsPick.hpp"
@@ -55,6 +56,7 @@ using namespace geode::prelude;
 
 namespace {
 using picker::RGB;
+namespace glyphs=picker::glyphs;
 using picker::editor::Mode;
 using picker::editor::Part;
 using picker::win::State;
@@ -328,7 +330,7 @@ public:
         auto panel=new LibraryPanel;
         if (!panel->init(std::move(picked))) { delete panel; return false; }
         panel->autorelease();
-        panel->setID("akiomae.color-picker/library");
+        panel->setID("akiomae.editor-tools/library");
         panel->m_return=std::move(returned);
         panel->activate();
         return true;
@@ -493,7 +495,7 @@ public:
         auto panel=new OptimizePanel;
         if (!panel->init(std::move(onCopied))) { delete panel; return false; }
         panel->autorelease();
-        panel->setID("akiomae.color-picker/optimizer");
+        panel->setID("akiomae.editor-tools/optimizer");
         panel->m_return=std::move(returned);
         panel->activate();
         return true;
@@ -757,7 +759,7 @@ public:
         auto picker=new PickerPanel;
         if (!picker->init()) { delete picker; return false; }
         picker->autorelease();
-        picker->setID("akiomae.color-picker/panel");
+        picker->setID("akiomae.editor-tools/panel");
         s_open=picker;
         picker->show();
         return true;
@@ -880,10 +882,12 @@ class $modify(PickerEditorHook,EditorUI) {
     }
     void undoLastAction(CCObject* sender) {
         EditorUI::undoLastAction(sender);
+        if (auto spacing=picker::studio::SpacingOverlay::from(m_editorLayer)) spacing->reseed();
         picker::props::Overlay::changed(m_editorLayer);
     }
     void redoLastAction(CCObject* sender) {
         EditorUI::redoLastAction(sender);
+        if (auto spacing=picker::studio::SpacingOverlay::from(m_editorLayer)) spacing->reseed();
         picker::props::Overlay::changed(m_editorLayer);
     }
 };
@@ -919,11 +923,11 @@ class $modify(EditorToolsTriggerPopup,SetupTriggerPopup) {
     void show() {
         SetupTriggerPopup::show();
         if (!m_buttonMenu || !LevelEditorLayer::get() || (!m_gameObject && (!m_gameObjects || !m_gameObjects->count())) ||
-            m_buttonMenu->getChildByID("akiomae.color-picker/trigger-test")) return;
+            m_buttonMenu->getChildByID("akiomae.editor-tools/trigger-test")) return;
         auto skin=ButtonSprite::create("Probar trigger","goldFont.fnt","GJ_button_04.png",.48f);
         if (!skin) return;
         auto it=CCMenuItemSpriteExtra::create(skin,this,menu_selector(EditorToolsTriggerPopup::launchProbe));
-        it->setID("akiomae.color-picker/trigger-test");
+        it->setID("akiomae.editor-tools/trigger-test");
         auto size=CCDirector::sharedDirector()->getWinSize();
         auto width=std::max(64.f,skin->getContentSize().width+12.f);
         auto x=std::clamp(size.width*.5f+std::max(0.f,m_width*.5f-width*.5f),width*.5f,size.width-width*.5f);
@@ -1141,6 +1145,7 @@ class $modify(EditorToolsLocalPlay,PlayLayer) {
 };
 
 $on_mod(Loaded) {
+    picker::migrateEditorToolsData();
     listenForKeybindSettingPresses("open-picker",[](Keybind const&,bool down,bool repeat,double) {
         if (!down || repeat) return false;
         return tools_ui::Hub::toggle();

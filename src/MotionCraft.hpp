@@ -280,6 +280,45 @@ inline std::vector<Pose> distributeAxis(std::span<Pose const> input,unsigned axi
     }
     return result;
 }
+struct GridFootprint {Vec min,max;};
+inline std::vector<Pose> packOnGrid(std::span<Pose const> poses,std::span<GridFootprint const> bounds,
+    unsigned axis,double cell=30.) {
+    if (poses.size()<2 || poses.size()!=bounds.size() || axis>1 || !std::isfinite(cell) || cell<=0.) return {};
+    auto at=[](Vec point,unsigned direction){return direction?point.y:point.x;};
+    auto middle=[&](std::size_t i,unsigned direction){return (at(bounds[i].min,direction)+at(bounds[i].max,direction))*.5;};
+    auto spans=[&](std::size_t i,unsigned direction){return at(bounds[i].max,direction)-at(bounds[i].min,direction);};
+    std::vector<std::size_t> order(poses.size());
+    std::iota(order.begin(),order.end(),0);
+    double min=std::numeric_limits<double>::infinity(),max=-min;
+    double crossMin=min,crossMax=max,crossSpan=0.,width=0.;
+    std::vector<double> cells(poses.size());
+    for (std::size_t i=0;i<poses.size();++i) {
+        if (!valid(poses[i])) return {};
+        auto main=spans(i,axis),cross=spans(i,1-axis);
+        if (main<0. || cross<0. || !std::isfinite(main+cross) || main>10000. || cross>10000.) return {};
+        cells[i]=std::max(1.,std::ceil(main/cell-1.e-5))*cell;
+        width+=cells[i];
+        min=std::min(min,at(bounds[i].min,axis));max=std::max(max,at(bounds[i].max,axis));
+        crossMin=std::min(crossMin,at(bounds[i].min,1-axis));crossMax=std::max(crossMax,at(bounds[i].max,1-axis));
+        crossSpan=std::max(crossSpan,cross);
+    }
+    std::ranges::stable_sort(order,[&](auto a,auto b) {
+        if (middle(a,axis)!=middle(b,axis)) return middle(a,axis)<middle(b,axis);
+        return middle(a,1-axis)<middle(b,1-axis);
+    });
+    auto cursor=std::round(((min+max)*.5-width*.5)/cell)*cell;
+    auto laneWidth=std::max(1.,std::ceil(crossSpan/cell-1.e-5))*cell;
+    auto lane=std::round(((crossMin+crossMax)*.5-laneWidth*.5)/cell)*cell+laneWidth*.5;
+    auto out=std::vector<Pose>(poses.begin(),poses.end());
+    for (auto index:order) {
+        auto offset=cursor+cells[index]*.5-middle(index,axis);
+        auto side=lane-middle(index,1-axis);
+        out[index].p=out[index].p+(axis?Vec{side,offset}:Vec{offset,side});
+        cursor+=cells[index];
+        if (!valid(out[index])) return {};
+    }
+    return out;
+}
 inline double bearing(Vec v) {return -std::atan2(v.y,v.x)*180./std::numbers::pi;}
 inline std::vector<Anchor> repeat(std::span<Vec const> path,unsigned copies,bool tangent,bool closed=false) {
     if (path.size()<2 || !copies) return {};

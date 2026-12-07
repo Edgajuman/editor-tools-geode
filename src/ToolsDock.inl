@@ -21,48 +21,21 @@ class EditorToolsDock final : public CCNode {
     void draw(Button const& b,int icon,unsigned tint,bool active) {
         auto d=b.art;
         d->clear();
-        skin::round(d,0,0,size,size,6,active?0x4B3369:skin::panel,active?tint:skin::border,.65f);
-        auto ink=skin::ink(tint);
-        auto line=[&](float x,float y,float u,float v,float weight=.76f) {d->drawSegment({x,y},{u,v},weight,ink);};
-        auto square=[&](float x,float y,float w,float h) {line(x,y,x+w,y);line(x+w,y,x+w,y+h);line(x+w,y+h,x,y+h);line(x,y+h,x,y);};
-        switch (icon) {
-            case Logo: for (float x:{7.5f,14.f}) for (float y:{7.5f,14.f}) square(x,y,3,3);break;
-            case 0: skin::eyedropper(d,12,11.6f,.79f,tint);break;
-            case 1: square(6.5f,6.5f,11,11);line(9,15,15,9);line(12,9,15,9);line(15,9,15,12);break;
-            case 2: line(6.5f,8,17.5f,16);d->drawDot({6.5f,8},2.f,ink);d->drawDot({17.5f,16},2.f,ink);break;
-            case 3: line(6.5f,6.5f,17.5f,6.5f);line(7,7.5f,13,15);d->drawDot({14.5f,15.5f},2.4f,ink);break;
-            case 4: square(6,7,12,10);line(7.5f,9,11,13);line(11,13,16,8);break;
-            case 5: d->drawDot({7,7},1.5f,ink);d->drawDot({12,16},1.5f,ink);d->drawDot({17,9},1.5f,ink);
-                line(7,7,12,16);line(12,16,17,9);break;
-            case 6: line(6,9,6,13);line(10,7,10,17);line(14,9,14,15);line(18,11,18,13);break;
-            case 7: line(6,7,13,7);line(6,11,11,11);line(6,15,11,15);d->drawDot({16,14},2.8f,ink);line(16.8f,12,19,9);break;
-            case 8: square(7,8,10,10);line(7,14,17,14);line(7,10,17,10);break;
-            case 9: line(6,8,10,15);line(10,15,14,16);line(14,16,19,9);
-                d->drawDot({6,8},1.5f,ink);d->drawDot({19,9},1.5f,ink);break;
-            case 10: for (float y:{7.f,12.f,17.f}) line(6,y,18,y,.8f);line(9,6,9,18,.8f);line(15,6,15,18,.8f);break;
-            case 11: square(6,7,12,10);d->drawDot({12,12},2.1f,ink);line(12,14,12,18);break;
-            case 12: line(6,7,18,7);line(6,12,18,12);line(6,17,18,17);d->drawDot({9,7},1.6f,ink);d->drawDot({15,12},1.6f,ink);break;
-            case 13: square(6,6,12,12);line(8,10,11,13);line(11,13,16,8);d->drawDot({18,17},1.8f,ink);break;
-            case 14: square(6,6,12,12);line(12,2,12,22,.7f);line(2,12,22,12,.7f);break;
-            case 15: square(5,6,13,10);line(5,10,18,10);line(5,17,10,17);line(13,17,18,17);break;
-            case Lock: case Unlock:
-                square(7.5f,6.5f,9,7);line(9.5f,13.5f,9.5f,17);line(9.5f,17,14.5f,17);
-                if (icon==Lock) line(14.5f,17,14.5f,13.5f);
-                else line(14.5f,17,14.5f,15.7f);
-                d->drawDot({12,10},.9f,ink);break;
-            case Pause: line(9,8,9,16,1.3f);line(15,8,15,16,1.3f);break;
-            case Play: {CCPoint shape[]={{9,7},{17,12},{9,17}};d->drawPolygon(shape,3,ink,0,ink);break;}
-            case Capture: d->drawDot({12,12},4,ink);line(5,12,7,12);line(17,12,19,12);break;
-            case ZoomIn: line(12,7,12,17,1.f); [[fallthrough]];
-            case ZoomOut: line(7,12,17,12,1.f);break;
-            case PreviewPlay: line(7,6,7,18);line(11,8,17,12);line(17,12,11,16);line(11,16,11,8);break;
-            case PreviewStop: {CCPoint shape[]={{8,8},{16,8},{16,16},{8,16}};d->drawPolygon(shape,4,ink,0,ink);break;}
-        }
+        auto press=skin::ink(tint);
+        glyphs::rounded(d,{size*.5f,size*.5f},size,size,6.f,
+            active?ccc4f(.26f,.19f,.40f,.99f):ccc4f(.13f,.11f,.21f,.98f),
+            active?press:ccc4f(.43f,.36f,.59f,.92f),.55f);
+        using G=glyphs::Icon;
+        static constexpr std::array commands {G::Workspace,G::Lock,G::Unlock,G::Pause,G::Play,G::Record,
+            G::ZoomOut,G::ZoomIn,G::Preview,G::Stop};
+        auto symbol=icon>=Logo?commands[static_cast<std::size_t>(icon-Logo)]:tools_ui::toolGlyphs[static_cast<std::size_t>(icon)];
+        glyphs::paint(d,symbol,{size*.5f,size*.5f},15.f,ccc4f(.92f,.89f,1.f,1.f),press);
     }
     Button control(char const* id,int icon,unsigned tint,SEL_MenuHandler click,int index=0) {
         auto body=CCNode::create();body->setContentSize({size,size});
         auto art=CCDrawNode::create();body->addChild(art);
         auto item=CCMenuItemSpriteExtra::create(body,this,click);
+        item->m_animationEnabled=false;
         item->setID(id);item->setTag(index);item->setVisible(false);item->setEnabled(false);
         m_menu->addChild(item);
         draw({item,art},icon,tint,false);
@@ -296,11 +269,11 @@ public:
         auto dock=new EditorToolsDock;
         if (!dock->init()) {delete dock;return;}
         dock->m_ui=ui;
-        dock->setID("akiomae.color-picker/tools-dock");
+        dock->setID("akiomae.editor-tools/tools-dock");
         dock->m_menu=CCMenu::create();
         dock->m_menu->setPosition({0,0});
         dock->addChild(dock->m_menu);
-        dock->m_home=dock->control("akiomae.color-picker/open",Logo,skin::lavender,menu_selector(EditorToolsDock::openHub));
+        dock->m_home=dock->control("akiomae.editor-tools/open",Logo,skin::lavender,menu_selector(EditorToolsDock::openHub));
         dock->m_camera=dock->control("camera-lock",Lock,skin::mint,menu_selector(EditorToolsDock::toggleCamera));
         dock->m_zoomOut=dock->control("camera-zoom-out",ZoomOut,skin::mint,menu_selector(EditorToolsDock::zoom),-1);
         dock->m_zoomIn=dock->control("camera-zoom-in",ZoomIn,skin::mint,menu_selector(EditorToolsDock::zoom),1);

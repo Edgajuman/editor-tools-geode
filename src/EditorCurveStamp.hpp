@@ -145,12 +145,12 @@ public:
         auto node=new CurveStampDraft;
         if (!node->init()) {delete node;return;}
         node->ui=editor;
-        node->setID("akiomae.color-picker/curve-stamp");
+        node->setID("akiomae.editor-tools/curve-stamp");
         editor->addChild(node);
         node->release();
     }
     static CurveStampDraft* from(LevelEditorLayer* editor) {
-        auto node=editor && editor->m_editorUI?editor->m_editorUI->getChildByID("akiomae.color-picker/curve-stamp"):nullptr;
+        auto node=editor && editor->m_editorUI?editor->m_editorUI->getChildByID("akiomae.editor-tools/curve-stamp"):nullptr;
         return static_cast<CurveStampDraft*>(node);
     }
     bool active() const {return !actors.empty();}

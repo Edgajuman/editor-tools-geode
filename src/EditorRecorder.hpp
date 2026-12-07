@@ -50,7 +50,7 @@ class Recorder final : public CCNode {
         if (!editor || !editor->m_objectLayer) return false;
         if (!m_path.data()) {
             m_path=CCDrawNode::create();
-            m_path->setID("akiomae.color-picker/timeline-markers");
+            m_path->setID("akiomae.editor-tools/timeline-markers");
             editor->m_objectLayer->addChild(m_path.data(),200);
         }
         return true;
@@ -133,7 +133,7 @@ public:
         auto node=new Recorder;
         if (!node->init()) {delete node;return nullptr;}
         node->m_ui=ui;
-        node->setID("akiomae.color-picker/recorder");
+        node->setID("akiomae.editor-tools/recorder");
         ui->addChild(node);
         node->release();
         return node;
@@ -141,7 +141,7 @@ public:
     LevelEditorLayer* layer() const { return m_ui?m_ui->m_editorLayer:nullptr; }
     static Recorder* from(LevelEditorLayer* layer) {
         auto ui=layer?layer->m_editorUI:nullptr;
-        return ui?static_cast<Recorder*>(ui->getChildByID("akiomae.color-picker/recorder")):nullptr;
+        return ui?static_cast<Recorder*>(ui->getChildByID("akiomae.editor-tools/recorder")):nullptr;
     }
     static Recorder* current() {return from(LevelEditorLayer::get());}
     bool active() const { return !frames.empty(); }

@@ -1,15 +1,21 @@
-# Editor Tools for Geometry Dash
+# Editor Tools 3.0
 
-Pick pixels, reduce decorative builds, align and duplicate structures, animate with native keyframes, inspect selections in batches, work with on-canvas references, and preview your level with a camera you control. Editor Tools keeps the existing Color Picker palette and settings when you update.
+![Editor Tools](logo.png)
+
+An in-editor toolkit for Geometry Dash. Arrange objects on the grid, draw curves, animate and inspect triggers, optimize decorative builds, and keep image references beside the work. Press **F7** or click the workspace icon to open it.
 
 ## Download
 
-Download **Editor Tools v2.3.6** in [Releases](https://github.com/Edgajuman/editor-tools-geode/releases) and choose the Windows x64 build that matches your game:
+Download **Editor Tools 3.0** from [Releases](https://github.com/Edgajuman/editor-tools-geode/releases) and choose the Windows x64 build that matches your game:
 
 - Geometry Dash **2.2091** with **Geode 6.1.0 or newer compatible 6.x**.
 - Geometry Dash **2.2081** with **Geode 5.x**.
 
-Put the matching `.geode` file in `geode/mods` and restart the game. Replace the old Color Picker package if you had it installed; don't keep both files. Your saved palettes, settings and local art stay in place.
+Put the matching `.geode` file in `geode/mods` and restart the game. Version 3.0 uses the ID `akiomae.editor-tools`. When upgrading from 2.x, remove the old package (`akiomae.color-picker`) **without deleting its saved data**. On first launch, 3.0 imports missing palettes, settings, animation templates, local placements and media. It leaves the original files untouched. Do not enable both packages.
+
+## Arrange objects on the grid
+
+Select two or more objects, then click the two-block **Distribuir objetos** icon next to the editor's Swipe/Rotate controls. The floating panel follows the bounds of your selection as you pan and zoom. Change **X** or **Y** to distribute centers on that axis, or click the grid icon beside that row to pack the selection into a row or column. A 1×1 block reserves one grid cell; larger or rotated pieces reserve more space so they do not overlap. The operation keeps the original objects, rotations and scales and can be undone with **Ctrl+Z**.
 
 ## Use the eyedroppers
 
@@ -53,7 +59,7 @@ Export uses native keyframes for translation and native Rotate triggers for each
 - **Marcadores de ritmo:** enter the BPM, first beat time and subdivisions. Show beat guides at the song positions in a classic level, and optionally quantize new pose timings. The BPM is entered manually.
 - **Plantillas:** save curves, timing, turns and transforms as a named local template. Select matching objects in another level and load it as a new animation draft, without reusing group IDs.
 - **Inspector de triggers:** open the log next to the amber controls or from the tools panel. Filter recent activations by name, ID or group. Select an event to center the editor on it.
-- **Inspeccion por lotes:** summarize selected object IDs, native editor layers, group counts, bounds, rotation and scale, updating live as the selection changes. **Distribuir objetos** also includes one-click alignment of object centers on either axis.
+- **Inspeccion por lotes:** summarize selected object IDs, native editor layers, group counts, bounds, rotation and scale, updating live as the selection changes.
 - **Curvar objetos:** select a row of blocks, spikes or decorations, then click **Tomar selección**. Use **Ctrl + click** on the curve for extra segments and drag the gold points or green handles to shape it. Return to the panel to apply. Use **Orientar con la curva** to turn pieces along the curve. The tool moves the originals; Ctrl+Z undoes the operation.
 
 ## Local objects and editor playback
@@ -64,6 +70,6 @@ Export uses native keyframes for translation and native Rotate triggers for each
 - The amber preview button runs the level with the editor open. It uses the native song time-to-position mapping in classic levels, skips hazards, gravity/vehicle portals and orbs, and supports pause and stop. Use its separate time slider to seek; the preview rebuilds trigger state before resuming. Platformer levels do not have a fixed song route and do not support time seeking. Events that require input or skipped gameplay interactions will not fire.
 - While previewing the song in the editor, click the pause button near the music control. Resume there without starting the song over.
 - To see only one trigger, open its settings and click **Probar trigger**. The isolated test does not activate other triggers. Pause, resume, or stop using the purple bar; stopping restores the editor scene. Use the full preview for dependencies, checkpoints, or end-of-level triggers.
-- **Distribuir objetos** lives beside the native Swipe/Rotate toolbar buttons: click the two-block spacing icon to show the on-canvas horizontal and vertical sliders. **Generador de curvas** stamps a decorative selection along an editable Bezier path with a density control; the originals are preserved. Curve and keyframe paths support additional split points with Ctrl-click and handle edits; use Ctrl+Shift-click on a knot to join segments. Press **?** in Editor Tools for short guides. UI layout editing and audio pulse are provided separately by [Interface Studio](https://github.com/Edgajuman/interface-studio-geode).
+- **Generador de curvas** stamps decorative pieces along an editable Bézier path. With one piece and tangent alignment, it stretches short segments and adapts their lengths around tighter turns. Lower quality produces fewer objects; the originals are preserved. Curve and keyframe paths support extra points with **Ctrl+click** and rejoin them with **Ctrl+Shift+click**. Press **?** in Editor Tools for short guides.
 
 The eyedropper samples the displayed pixel, including its blending and effects. The applied channel is the exact recorded RGB; a sprite's texture, blending, transparency and level effects can make its final appearance differ. The Windows picker can't sample content hidden behind other windows or protected by Windows. There is no background recording, screenshot storage, network access, or telemetry.

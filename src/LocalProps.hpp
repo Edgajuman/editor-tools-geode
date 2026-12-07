@@ -3,6 +3,7 @@
 #include "NativeTimeline.hpp"
 #include "LocalMedia.hpp"
 #include "EditorLayers.hpp"
+#include "EditorGlyphs.hpp"
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
@@ -301,36 +302,20 @@ class Overlay final : public CCNode {
     float m_level=0.;
     double m_elapsed=0.;
 
-    enum class Glyph { Previous, Next, Play, Pause, Gear };
+    using Glyph=glyphs::Icon;
     static void icon(CCDrawNode* ink,Glyph symbol) {
         if (!ink) return;
         ink->clear();
-        auto color=ccc4f(.93f,.90f,1.f,1.f);
-        auto line=[&](CCPoint a,CCPoint b){ink->drawSegment(a,b,.63f,color);};
-        if (symbol==Glyph::Gear) {
-            for (unsigned tooth=0;tooth<8;++tooth) {
-                auto a=std::numbers::pi_v<float>*float(tooth)/4.f;
-                line({9+3.3f*std::cos(a),9+3.3f*std::sin(a)},{9+5.4f*std::cos(a),9+5.4f*std::sin(a)});
-            }
-            ink->drawDot({9,9},4.f,color);
-            ink->drawDot({9,9},1.65f,ccc4f(.20f,.15f,.29f,1.f));
-        } else if (symbol==Glyph::Pause) {
-            line({7,5},{7,13});line({11,5},{11,13});
-        } else if (symbol==Glyph::Play) {
-            CCPoint shape[]={{7,5},{13,9},{7,13}};
-            ink->drawPolygon(shape,3,color,0,color);
-        } else {
-            float dir=symbol==Glyph::Next?1.f:-1.f;
-            line({9-2*dir,5},{9+2*dir,9});
-            line({9+2*dir,9},{9-2*dir,13});
-            line({9+4.5f*dir,5},{9+4.5f*dir,13});
-        }
+        glyphs::paint(ink,symbol,{9,9},13.5f,
+            symbol==Glyph::Play || symbol==Glyph::Pause?ccc4f(.72f,1.f,.92f,1.f):ccc4f(.96f,.93f,1.f,1.f),
+            ccc4f(.68f,.91f,.86f,1.f));
     }
     CCDrawNode* control(CCMenu* menu,Glyph glyph,CCPoint position,int tag,SEL_MenuHandler handler) {
         auto body=CCNode::create();body->setContentSize({18,18});
         auto plate=CCDrawNode::create();
-        CCPoint shape[]={{1,4},{4,1},{14,1},{17,4},{17,14},{14,17},{4,17},{1,14}};
-        plate->drawPolygon(shape,8,ccc4f(.20f,.15f,.29f,1.f),.50f,ccc4f(.50f,.41f,.65f,1.f));
+        bool primary=glyph==Glyph::Play || glyph==Glyph::Pause;
+        glyphs::rounded(plate,{9,9},17,17,5.f,primary?ccc4f(.18f,.28f,.31f,1.f):ccc4f(.17f,.13f,.26f,1.f),
+            primary?ccc4f(.35f,.67f,.60f,1.f):ccc4f(.47f,.37f,.61f,1.f),.45f);
         body->addChild(plate);
         auto art=CCDrawNode::create();body->addChild(art,1);
         icon(art,glyph);
@@ -433,7 +418,7 @@ class Overlay final : public CCNode {
     }
     static Overlay* get(GJBaseGameLayer* game) {
         if (!game || !game->m_objectLayer) return nullptr;
-        return static_cast<Overlay*>(game->m_objectLayer->getChildByID("akiomae.color-picker/local-art"));
+        return static_cast<Overlay*>(game->m_objectLayer->getChildByID("akiomae.editor-tools/local-art"));
     }
     void step(CCObject* sender) {
         auto node=static_cast<CCNode*>(sender);
@@ -463,8 +448,9 @@ class Overlay final : public CCNode {
     void buildBar(Sprite& sprite) {
         auto bar=CCNode::create();
         auto plate=CCDrawNode::create();
-        CCPoint shape[]={{-47,-7},{-43,-11},{43,-11},{47,-7},{47,7},{43,11},{-43,11},{-47,7}};
-        plate->drawPolygon(shape,8,ccc4f(.10f,.08f,.16f,.94f),.65f,ccc4f(.45f,.36f,.62f,1.f));
+        glyphs::rounded(plate,{0,0},94,22,6.f,ccc4f(.085f,.071f,.139f,.97f),
+            ccc4f(.44f,.35f,.59f,.95f),.55f);
+        plate->drawSegment({16,-6},{16,6},.28f,ccc4f(.50f,.40f,.62f,.8f));
         bar->addChild(plate);
         auto menu=CCMenu::create();menu->setID("reference-frame-controls");menu->setPosition({0,0});bar->addChild(menu);
         control(menu,Glyph::Previous,{-36,0},sprite.control<<1,menu_selector(Overlay::step));
@@ -502,8 +488,7 @@ class Overlay final : public CCNode {
         slider->setLiveDragging(true);
         slider->setValue(static_cast<float>(item->preset.opacity));
         auto plate=CCDrawNode::create();
-        CCPoint shape[]={{-57,-13},{57,-13},{57,13},{-57,13}};
-        plate->drawPolygon(shape,4,ccc4f(.10f,.08f,.16f,.93f),1.f,ccc4f(.45f,.36f,.62f,1.f));
+        glyphs::rounded(plate,{0,0},114,26,7.f,ccc4f(.09f,.075f,.15f,.96f),ccc4f(.46f,.37f,.63f,.95f),.55f);
         panel->addChild(plate);
         slider->setPosition({-9,0});panel->addChild(slider,1);
         auto label=CCLabelBMFont::create(fmt::format("{}%",int(std::lround(item->preset.opacity*100))).c_str(),"bigFont.fnt");
@@ -590,7 +575,7 @@ public:
         auto node=new Overlay;
         if (!node->init()) {delete node;return;}
         node->m_game=game;
-        node->setID("akiomae.color-picker/local-art");
+        node->setID("akiomae.editor-tools/local-art");
         game->m_objectLayer->addChild(node,160);
         node->release();
         node->rebuild();

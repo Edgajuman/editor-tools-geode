@@ -89,7 +89,7 @@ public:
     static void open(GuidePage page,std::optional<Tool> back) {
         auto node=new QuickGuide;
         if (!node->init(page,back)) {delete node;return;}
-        node->autorelease();node->setID("akiomae.color-picker/quick-guide");node->activate();
+        node->autorelease();node->setID("akiomae.editor-tools/quick-guide");node->activate();
     }
 };
 void openGuide(GuidePage page,std::optional<Tool> back) {QuickGuide::open(page,back);}
@@ -152,7 +152,7 @@ public:
         if (!state) return;
         auto node=new ObjectCurvePanel;
         if (!node->init(state)) {delete node;return;}
-        node->autorelease();node->setID("akiomae.color-picker/curve-panel");node->activate();
+        node->autorelease();node->setID("akiomae.editor-tools/curve-panel");node->activate();
     }
 };
 
@@ -207,6 +207,6 @@ public:
     static void open() {
         auto node=new CurveGeneratorPanel;
         if (!node->init()) {delete node;return;}
-        node->autorelease();node->setID("akiomae.color-picker/curve-generator");node->activate();
+        node->autorelease();node->setID("akiomae.editor-tools/curve-generator");node->activate();
     }
 };

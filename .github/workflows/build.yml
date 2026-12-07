@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: color-picker-${{ github.ref }}
+  group: editor-tools-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: geode-build-win-gd-2.2081
-          path: ${{ steps.legacy.outputs.build-output }}/akiomae.color-picker.geode
+          path: ${{ steps.legacy.outputs.build-output }}/akiomae.editor-tools.geode
           if-no-files-found: error
   release:
     name: Publish both Windows packages

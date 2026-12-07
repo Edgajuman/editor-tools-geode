@@ -3,8 +3,10 @@
 #include <Geode/Geode.hpp>
 #include <Geode/binding/Slider.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
+#include <windows.h>
 #include "MotionCraft.hpp"
 #include "NativeTimeline.hpp"
+#include "EditorGlyphs.hpp"
 
 namespace picker::studio {
 // Floating spacing control. It lives on the editor UI, follows the selection and
@@ -18,6 +20,9 @@ class SpacingOverlay final : public CCNode {
     std::vector<GameObject*> m_actors;
     std::vector<Pose> m_originals;
     bool m_on=false,m_committed=false;
+    bool m_mouseWasDown=false;
+    int m_axis=-1;
+    static constexpr float panelWidth=194.f,panelHeight=50.f;
 
     LevelEditorLayer* layer() const {return m_ui?m_ui->m_editorLayer:nullptr;}
     static bool sameSet(std::vector<GameObject*> const& a,std::vector<GameObject*> const& b) {
@@ -54,7 +59,7 @@ class SpacingOverlay final : public CCNode {
         return std::clamp(value,1.,320.);
     }
     void reset() {
-        m_actors.clear();m_originals.clear();m_committed=false;
+        m_actors.clear();m_originals.clear();m_committed=false;m_axis=-1;
     }
     void seed() {
         std::vector<double> xs,ys;
@@ -73,17 +78,28 @@ class SpacingOverlay final : public CCNode {
     void place() {
         auto editor=layer();
         if (!editor || !editor->m_objectLayer || m_actors.empty()) return;
-        Vec low{1.e9,1.e9},high{-1.e9,-1.e9};
+        CCPoint low{1.e9f,1.e9f},high{-1.e9f,-1.e9f};
         for (auto object:m_actors) {
-            auto p=object->getPosition();
-            auto world=editor->m_objectLayer->convertToWorldSpace({p.x,p.y});
-            low.x=std::min(low.x,double(world.x));low.y=std::min(low.y,double(world.y));
-            high.x=std::max(high.x,double(world.x));high.y=std::max(high.y,double(world.y));
+            auto bounds=object->boundingBox();
+            auto parent=object->getParent();
+            if (!parent) parent=editor->m_objectLayer;
+            for (auto x:{bounds.getMinX(),bounds.getMaxX()}) for (auto y:{bounds.getMinY(),bounds.getMaxY()}) {
+                auto point=m_ui->convertToNodeSpace(parent->convertToWorldSpace({x,y}));
+                low.x=std::min(low.x,point.x);low.y=std::min(low.y,point.y);
+                high.x=std::max(high.x,point.x);high.y=std::max(high.y,point.y);
+            }
         }
-        auto top=editor->m_objectLayer->convertToWorldSpace({float((low.x+high.x)*.5),float(high.y)});
-        auto point=m_ui->convertToNodeSpace(top);
-        auto limit=CCDirector::sharedDirector()->getWinSize().height-96.f;
-        setPosition({point.x,std::min(point.y+66.f,limit)});
+        auto viewport=CCDirector::sharedDirector()->getWinSize();
+        setVisible(high.x>=0 && high.y>=0 && low.x<=viewport.width && low.y<=viewport.height);
+        auto scale=std::min(1.f,(viewport.width-12.f)/panelWidth);
+        if (scale<=0) {setVisible(false);return;}
+        setScale(scale);
+        auto halfW=panelWidth*scale*.5f,halfH=panelHeight*scale*.5f;
+        auto top=viewport.height-8.f-halfH;
+        auto targetY=high.y+8.f+halfH;
+        if (targetY>top && low.y>panelHeight*scale+16.f) targetY=low.y-8.f-halfH;
+        setPosition({std::clamp((low.x+high.x)*.5f,halfW+6.f,viewport.width-halfW-6.f),
+            std::clamp(targetY,halfH+6.f,std::max(halfH+6.f,top))});
     }
     void tick(float) {
         auto editor=layer();
@@ -93,37 +109,71 @@ class SpacingOverlay final : public CCNode {
             setVisible(false);reset();return;
         }
         if (!sameSet(chosen,m_actors)) {
-            m_actors=chosen;m_originals.clear();m_committed=false;
+            reset();m_actors=chosen;
             for (auto object:chosen) m_originals.push_back(poseOf(object));
             seed();values();
         }
-        if (m_xField && m_yField) {
-            auto wantX=typed(m_xField,gap(m_x)),wantY=typed(m_yField,gap(m_y));
-            if (std::abs(wantX-gap(m_x))>.5 || std::abs(wantY-gap(m_y))>.5) {
-                if (std::abs(wantX-gap(m_x))>.5) m_x->setValue(float(std::clamp(wantX/320.,0.,1.)));
-                if (std::abs(wantY-gap(m_y))>.5) m_y->setValue(float(std::clamp(wantY/320.,0.,1.)));
-                moved(nullptr);
-            }
-        }
-        setVisible(true);
+        auto pressed=(GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0;
+        if (!pressed && m_mouseWasDown) {m_committed=false;m_axis=-1;}
+        m_mouseWasDown=pressed;
         place();
     }
-    void moved(CCObject*) {
+    void remember() {
+        auto array=CCArray::create();
+        for (auto actor:m_actors) array->addObject(actor);
+        m_ui->deselectAll();m_ui->selectObjects(array,true);
+        m_ui->createUndoObject(UndoCommand::Transform,true);
+    }
+    bool commit(std::span<Pose const> poses) {
         auto editor=layer();
-        if (!editor || m_originals.size()<2) return;
-        if (!m_committed) {
-            auto array=CCArray::create();
-            for (auto actor:m_actors) array->addObject(actor);
-            m_ui->deselectAll();m_ui->selectObjects(array,true);
-            m_ui->createUndoObject(UndoCommand::Transform,true);
-            m_committed=true;
-        }
-        auto poses=distributeAxis(m_originals,0,gap(m_x));
-        poses=distributeAxis(poses,1,gap(m_y));
-        if (poses.size()!=m_actors.size()) return;
+        if (!editor || poses.size()!=m_actors.size()) return false;
+        bool changed=false;
+        for (std::size_t i=0;i<poses.size();++i)
+            if (!valid(poses[i])) return false;
+            else if (!equal(poseOf(m_actors[i]),poses[i],.01)) changed=true;
+        if (!changed) return true;
+        if (!m_committed) {remember();m_committed=true;}
         for (std::size_t i=0;i<m_actors.size();++i) setPose(editor,m_actors[i],poses[i]);
         editor->updateVisibility(0.f);
-        values();
+        place();
+        return true;
+    }
+    void adjust(unsigned axis) {
+        if (!m_on || !layer() || layer()->m_playbackMode!=PlaybackMode::Not ||
+            m_actors.size()<2 || !sameSet(picked(layer()),m_actors)) return;
+        if (m_axis!=int(axis)) {
+            m_axis=int(axis);m_committed=false;m_originals.clear();
+            for (auto actor:m_actors) m_originals.push_back(poseOf(actor));
+        }
+        auto slider=axis?m_y:m_x;
+        commit(distributeAxis(m_originals,axis,gap(slider)));
+    }
+    void moveX(CCObject*) {adjust(0);m_xField->setString(fmt::format("{:.0f}",gap(m_x)).c_str());}
+    void moveY(CCObject*) {adjust(1);m_yField->setString(fmt::format("{:.0f}",gap(m_y)).c_str());}
+    void typedAxis(unsigned axis) {
+        auto slider=axis?m_y:m_x;
+        auto value=typed(axis?m_yField:m_xField,gap(slider));
+        if (std::abs(value-gap(slider))<.01) return;
+        slider->setValue(float(value/320.));
+        adjust(axis);
+    }
+    void pack(CCObject* sender) {
+        auto editor=layer();
+        if (!editor || editor->m_playbackMode!=PlaybackMode::Not || !sameSet(picked(editor),m_actors)) return;
+        auto axis=static_cast<unsigned>(static_cast<CCNode*>(sender)->getTag());
+        std::vector<Pose> poses;
+        std::vector<GridFootprint> bounds;
+        for (auto object:m_actors) {
+            auto pose=poseOf(object);
+            const auto box=object->getObjectRect();
+            poses.push_back(pose);
+            bounds.push_back({{box.getMinX(),box.getMinY()},{box.getMaxX(),box.getMaxY()}});
+        }
+        m_committed=false;m_axis=-1;
+        if (!commit(packOnGrid(poses,bounds,axis))) return;
+        m_committed=false;m_originals.clear();
+        for (auto actor:m_actors) m_originals.push_back(poseOf(actor));
+        seed();values();
     }
 public:
     void tap(CCObject*) {toggle();}
@@ -131,28 +181,18 @@ public:
         if (!ui) return;
         auto menu=ui->getChildByIDRecursive("toolbar-toggles-menu");
         if (!menu && ui->m_swipeBtn) menu=ui->m_swipeBtn->getParent();
-        if (!menu || menu->getChildByID("akiomae.color-picker/spacing-button")) return;
+        if (!menu || menu->getChildByID("akiomae.editor-tools/spacing-button")) return;
         auto overlay=install(ui);
         if (!overlay) return;
         auto sprite=ButtonSprite::create(" ",35,true,"bigFont.fnt","GJ_button_01.png",34.f,.4f);
         if (!sprite) return;
         auto icon=CCDrawNode::create();
-        auto ink=ccc4f(1.f,1.f,1.f,.96f);
-        auto block=[&](float left,float right) {
-            CCPoint rect[]={{left,-5},{right,-5},{right,5},{left,5}};
-            icon->drawPolygon(rect,4,ink,.45f,ccc4f(.11f,.24f,.04f,.95f));
-        };
-        block(-13,-6);block(6,13);
-        icon->drawSegment({-3,0},{3,0},.7f,ink);
-        icon->drawSegment({-4.5f,0},{-2.3f,2.3f},.7f,ink);
-        icon->drawSegment({-4.5f,0},{-2.3f,-2.3f},.7f,ink);
-        icon->drawSegment({4.5f,0},{2.3f,2.3f},.7f,ink);
-        icon->drawSegment({4.5f,0},{2.3f,-2.3f},.7f,ink);
         auto size=sprite->getContentSize();
-        icon->setPosition({size.width*.5f,size.height*.5f});
+        glyphs::paint(icon,glyphs::Icon::PackX,{size.width*.5f,size.height*.5f},23,
+            ccc4f(1,1,1,.96f),ccc4f(.72f,1,.85f,1));
         sprite->addChild(icon,1);
         auto item=CCMenuItemSpriteExtra::create(sprite,overlay,menu_selector(SpacingOverlay::tap));
-        item->setID("akiomae.color-picker/spacing-button");
+        item->setID("akiomae.editor-tools/spacing-button");
         menu->addChild(item);
         // The native menu uses a RowLayout with growCrossAxis, so it wraps to a
         // new row and grows upward on its own.
@@ -162,28 +202,47 @@ private:
     bool init(EditorUI* ui) {
         if (!CCNode::init()) return false;
         m_ui=ui;
-        setID("akiomae.color-picker/spacing-overlay");
-        m_x=Slider::create(this,menu_selector(SpacingOverlay::moved),.58f);
-        m_y=Slider::create(this,menu_selector(SpacingOverlay::moved),.58f);
+        setID("akiomae.editor-tools/spacing-overlay");
+        auto plate=CCDrawNode::create();
+        glyphs::rounded(plate,{0,0},panelWidth,panelHeight,7,ccc4f(.08f,.07f,.14f,.97f),
+            ccc4f(.49f,.42f,.66f,.92f),.65f);
+        addChild(plate);
+        m_x=Slider::create(this,menu_selector(SpacingOverlay::moveX),.37f);
+        m_y=Slider::create(this,menu_selector(SpacingOverlay::moveY),.37f);
         if (!m_x || !m_y) return false;
-        m_y->setPosition({0,30});m_y->setLiveDragging(true);addChild(m_y,1);
-        m_x->setPosition({0,2});m_x->setLiveDragging(true);addChild(m_x,1);
-        label(m_yTitle,"goldFont.fnt","SEP Y:",-92,44,.42f);
-        label(m_xTitle,"goldFont.fnt","SEP X:",-92,16,.42f);
+        m_y->setPosition({-25,-12});m_y->setLiveDragging(true);addChild(m_y,1);
+        m_x->setPosition({-25,12});m_x->setLiveDragging(true);addChild(m_x,1);
+        label(m_yTitle,"bigFont.fnt","Y",-80,-12,.28f);
+        label(m_xTitle,"bigFont.fnt","X",-80,12,.28f);
         m_yField=TextInput::create(52.f,"0","bigFont.fnt");
-        m_yField->setScale(.52f);m_yField->setPosition({86,44});m_yField->setFilter("0123456789.");m_yField->setMaxCharCount(5);
+        m_yField->setScale(.65f);m_yField->setPosition({40,-12});m_yField->setFilter("0123456789.");m_yField->setMaxCharCount(5);
         m_yField->setString("0");addChild(m_yField,2);
         m_xField=TextInput::create(52.f,"0","bigFont.fnt");
-        m_xField->setScale(.52f);m_xField->setPosition({86,16});m_xField->setFilter("0123456789.");m_xField->setMaxCharCount(5);
+        m_xField->setScale(.65f);m_xField->setPosition({40,12});m_xField->setFilter("0123456789.");m_xField->setMaxCharCount(5);
         m_xField->setString("0");addChild(m_xField,2);
+        m_xField->setCallback([this](std::string const&){typedAxis(0);});
+        m_yField->setCallback([this](std::string const&){typedAxis(1);});
+        auto menu=CCMenu::create();menu->setPosition({0,0});addChild(menu,3);
+        for (int axis=0;axis<2;++axis) {
+            auto body=CCNode::create();body->setContentSize({24,20});
+            auto art=CCDrawNode::create();body->addChild(art);
+            glyphs::rounded(art,{12,10},23,19,5,ccc4f(.16f,.20f,.27f,1),ccc4f(.37f,.69f,.63f,1),.5f);
+            glyphs::paint(art,axis?glyphs::Icon::PackY:glyphs::Icon::PackX,{12,10},14,
+                ccc4f(.73f,1,.92f,1),ccc4f(.74f,1,.91f,1));
+            auto item=CCMenuItemSpriteExtra::create(body,this,menu_selector(SpacingOverlay::pack));
+            item->m_animationEnabled=false;
+            item->setTag(axis);item->setPosition({74,axis?-12.f:12.f});
+            item->setID(axis?"akiomae.editor-tools/pack-column":"akiomae.editor-tools/pack-row");
+            menu->addChild(item);
+        }
         setVisible(false);
-        schedule(schedule_selector(SpacingOverlay::tick),.12f);
+        schedule(schedule_selector(SpacingOverlay::tick),0.f);
         return true;
     }
 public:
     static SpacingOverlay* install(EditorUI* ui) {
         if (!ui) return nullptr;
-        if (auto current=static_cast<SpacingOverlay*>(ui->getChildByID("akiomae.color-picker/spacing-overlay"))) return current;
+        if (auto current=static_cast<SpacingOverlay*>(ui->getChildByID("akiomae.editor-tools/spacing-overlay"))) return current;
         auto node=new SpacingOverlay;
         if (!node->init(ui)) {delete node;return nullptr;}
         ui->addChild(node,900);
@@ -192,7 +251,7 @@ public:
     }
     static SpacingOverlay* from(LevelEditorLayer* editor) {
         auto ui=editor?editor->m_editorUI:nullptr;
-        return ui?static_cast<SpacingOverlay*>(ui->getChildByID("akiomae.color-picker/spacing-overlay")):nullptr;
+        return ui?static_cast<SpacingOverlay*>(ui->getChildByID("akiomae.editor-tools/spacing-overlay")):nullptr;
     }
     static void toggle() {
         auto editor=LevelEditorLayer::get();
@@ -209,6 +268,7 @@ public:
         Notification::create("Distribuir activo: ajusta SEP X / SEP Y sobre la seleccion.",NotificationIcon::Info,3.f)->show();
     }
     bool active() const {return m_on;}
+    void reseed() {reset();tick(0);}
     void onExit() override {
         reset();
         CCNode::onExit();

@@ -1,15 +1,16 @@
 {
   "geode": "6.1.0",
   "gd": { "win": "2.2091" },
-  "id": "akiomae.color-picker",
+  "id": "akiomae.editor-tools",
   "name": "Editor Tools",
-  "version": "v2.3.7",
+  "version": "v3.0.0",
   "developer": "Akiomae",
-  "description": "A creative editor workspace with color picking, optimization, keyframes, physics, patterns, batch inspection, reference layers, and onion opacity previews.",
+  "description": "A creative Geometry Dash editor toolkit: grid alignment, color picking, optimization, curves, native keyframes, physics, patterns, references and trigger playback.",
   "links": {
     "source": "https://github.com/Edgajuman/editor-tools-geode"
   },
   "tags": ["editor", "utility", "interface"],
+  "incompatibilities": { "akiomae.color-picker": { "version": ">=1.0.0", "breaking": true } },
   "resources": { "files": ["resources/Paimbnails-MIT.txt"] },
   "settings": {
     "open-picker": {

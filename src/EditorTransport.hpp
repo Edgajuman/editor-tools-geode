@@ -148,7 +148,7 @@ private:
         m_seekBar=Slider::create(this,menu_selector(Transport::chooseTime),.58f);
         m_timeLabel=CCLabelBMFont::create("PREVIEW  0:00.0","bigFont.fnt");
         if (!m_seekBar || !m_timeLabel) {m_seekBar=nullptr;m_timeLabel=nullptr;return;}
-        m_seekBar->setID("akiomae.color-picker/preview-seek");
+        m_seekBar->setID("akiomae.editor-tools/preview-seek");
         m_timeLabel->setScale(.23f);
         m_timeLabel->setColor(ccc3(255,195,122));
         addChild(m_seekBar,5);addChild(m_timeLabel,5);
@@ -217,7 +217,7 @@ private:
         bar->addChild(tag);
         m_probeTime=CCLabelBMFont::create("PREPARANDO","bigFont.fnt");
         m_probeTime->setScale(.22f);m_probeTime->setPosition({-70,-6});bar->addChild(m_probeTime);
-        bar->setID("akiomae.color-picker/isolated-trigger");
+        bar->setID("akiomae.editor-tools/isolated-trigger");
         addChild(bar,4);
         m_probeHud=bar;m_lastTenth=-1;m_probeWasPlaying=true;
         placeProbeHud();
@@ -293,14 +293,14 @@ public:
         auto node=new Transport;
         if (!node->init()) {delete node;return nullptr;}
         node->m_ui=ui;
-        node->setID("akiomae.color-picker/transport");
+        node->setID("akiomae.editor-tools/transport");
         ui->addChild(node,14);
         node->release();
         return node;
     }
     static Transport* from(LevelEditorLayer* layer) {
         auto ui=layer?layer->m_editorUI:nullptr;
-        return ui?static_cast<Transport*>(ui->getChildByID("akiomae.color-picker/transport")):nullptr;
+        return ui?static_cast<Transport*>(ui->getChildByID("akiomae.editor-tools/transport")):nullptr;
     }
     LevelEditorLayer* layer() const {return m_ui?m_ui->m_editorLayer:nullptr;}
     bool locked() const {return m_locked;}
@@ -559,7 +559,7 @@ public:
         if (editor->m_isPlatformer && !m_probe) editor->m_player1->pushButton(PlayerButton::Right);
         if (editor->m_background && m_previewState->background) applyView(editor->m_background,*m_previewState->background);
         m_previewLine=m_probe?nullptr:CCDrawNode::create();
-        if (m_previewLine) {m_previewLine->setID("akiomae.color-picker/preview-playhead");addChild(m_previewLine);}
+        if (m_previewLine) {m_previewLine->setID("akiomae.editor-tools/preview-playhead");addChild(m_previewLine);}
         m_locked=true;showSlider();bindWheel();paintCamera();hidePreviewPlayers();
         if (!m_probe) createSeekBar();
         return true;

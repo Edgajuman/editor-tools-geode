@@ -54,7 +54,7 @@ class OnionOverlay final : public CCNode {
     bool init(EditorUI* ui) {
         if (!CCNode::init()) return false;
         m_ui=ui;
-        setID("akiomae.color-picker/onion-overlay");
+        setID("akiomae.editor-tools/onion-overlay");
         auto plate=CCDrawNode::create();
         CCPoint shape[]={{-61,-7},{61,-7},{61,7},{-61,7}};
         plate->drawPolygon(shape,4,ccc4f(.08f,.09f,.15f,.94f),.55f,ccc4f(.51f,.60f,.76f,.90f));
@@ -74,7 +74,7 @@ class OnionOverlay final : public CCNode {
 public:
     static OnionOverlay* install(EditorUI* ui) {
         if (!ui) return nullptr;
-        if (auto current=static_cast<OnionOverlay*>(ui->getChildByID("akiomae.color-picker/onion-overlay"))) return current;
+        if (auto current=static_cast<OnionOverlay*>(ui->getChildByID("akiomae.editor-tools/onion-overlay"))) return current;
         auto node=new OnionOverlay;
         if (!node->init(ui)) {delete node;return nullptr;}
         ui->addChild(node,880);
@@ -83,7 +83,7 @@ public:
     }
     static OnionOverlay* from(LevelEditorLayer* editor) {
         auto ui=editor?editor->m_editorUI:nullptr;
-        return ui?static_cast<OnionOverlay*>(ui->getChildByID("akiomae.color-picker/onion-overlay")):nullptr;
+        return ui?static_cast<OnionOverlay*>(ui->getChildByID("akiomae.editor-tools/onion-overlay")):nullptr;
     }
     static void toggle() {
         auto editor=LevelEditorLayer::get();
