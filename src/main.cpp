@@ -38,6 +38,7 @@
 #include "EditorPatterns.hpp"
 #include "EditorTransport.hpp"
 #include "EditorLayers.hpp"
+#include "LassoCompat.hpp"
 #include "LocalProps.hpp"
 #include "Palette.hpp"
 #include "WindowsPick.hpp"
@@ -1073,6 +1074,7 @@ class $modify(EditorToolsPlayer,PlayerObject) {
 class $modify(EditorToolsLayer,LevelEditorLayer) {
     bool init(GJGameLevel* level,bool noUI) {
         if (!LevelEditorLayer::init(level,noUI)) return false;
+        if (!noUI) picker::compat::repairLassoShader(m_editorUI);
         if (!noUI) picker::props::Overlay::sync(this);
         return true;
     }
