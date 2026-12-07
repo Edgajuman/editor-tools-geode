@@ -720,7 +720,7 @@ void open(Tool tool) {
         case Tool::Spacing: SpacingOverlay::toggle();break;
         case Tool::BatchInspector: BatchInspectorPanel::open();break;
         case Tool::OnionLayers: OnionOverlay::toggle();break;
-        case Tool::ReferenceLayers: ReferenceLayersPanel::open();break;
+        case Tool::ReferenceLayers: break;
     }
 }
 bool toggleHub() {return Hub::toggle();}
