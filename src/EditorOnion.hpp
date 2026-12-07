@@ -2,47 +2,54 @@
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/Slider.hpp>
-#include <charconv>
 #include "EditorLayers.hpp"
 
 namespace picker::studio {
 // One opacity bar, anchored right under the editor's native layer selector.
-// The layer it controls is read from the selector label, so it always matches
-// the layer you are editing.
+// Use the native editor layer, independently of the selector's displayed text.
 class OnionOverlay final : public CCNode {
     EditorUI* m_ui=nullptr;
     LayerOpacity* m_controller=nullptr;
     Slider* m_slider=nullptr;
     CCLabelBMFont *m_name=nullptr,*m_value=nullptr;
     bool m_on=false;
-    int m_layer=0;
+    int m_layer=-2;
 
     void changed(CCObject*) {
-        if (!m_controller) return;
+        if (!m_controller || m_layer<0 || m_layer>=100) return;
         auto value=std::clamp(m_slider->getValue(),0.f,1.f);
-        m_controller->setOpacity(static_cast<unsigned>(std::max(0,m_layer)),value);
+        m_controller->setOpacity(static_cast<unsigned>(m_layer),value);
+        if (!m_controller->enabled()) m_controller->setEnabled(true);
         m_value->setString(fmt::format("{}%",int(std::lround(value*100))).c_str());
     }
     void sync() {
         if (!m_controller || !m_slider) return;
-        auto value=m_controller->opacity(static_cast<unsigned>(std::max(0,m_layer)));
+        auto supported=m_layer>=0 && m_layer<100;
+        auto value=supported?m_controller->opacity(static_cast<unsigned>(m_layer)):1.f;
         m_slider->setValue(value);
-        m_value->setString(fmt::format("{}%",int(std::lround(value*100))).c_str());
-        m_name->setString(fmt::format("CAPA {}",m_layer).c_str());
+        m_slider->setVisible(supported);
+        m_value->setString(supported?fmt::format("{}%",int(std::lround(value*100))).c_str():"");
+        m_name->setString(m_layer>=0?fmt::format("CAPA {}",m_layer).c_str():"ELIGE UNA CAPA");
+        m_name->setAnchorPoint(supported?CCPoint{1.f,.5f}:CCPoint{.5f,.5f});
+        m_name->setPosition({supported?-62.f:0.f,0.f});
     }
     void tick(float) {
         if (!m_controller) m_controller=LayerOpacity::from(m_ui?m_ui->m_editorLayer:nullptr);
-        if (!m_on || !m_controller) {setVisible(false);return;}
+        if (!m_controller || !m_ui->m_editorLayer) {setVisible(false);return;}
         auto menu=m_ui->getChildByIDRecursive("layer-menu");
-        auto label=typeinfo_cast<CCLabelBMFont*>(m_ui->getChildByIDRecursive("layer-index-label"));
-        if (!menu || !label) {setVisible(false);return;}
-        auto text=std::string(label->getString());
-        int layer=0;
-        auto parsed=std::from_chars(text.data(),text.data()+text.size(),layer);
-        if (parsed.ec!=std::errc{} || layer<0 || layer>99) layer=m_layer;
+        if (!menu && m_ui->m_layerPlusBtn) menu=m_ui->m_layerPlusBtn->getParent();
+        auto label=m_ui->getChildByIDRecursive("layer-index-label");
+        if (!label) label=m_ui->m_currentLayerLabel;
+        auto anchor=label?label:menu;
+        if (!menu || !anchor) {setVisible(false);return;}
+        for (auto node=anchor;node && node!=m_ui;node=node->getParent())
+            if (!node->isVisible()) {setVisible(false);return;}
+        if (!menu->isVisible()) {setVisible(false);return;}
+        auto layer=static_cast<int>(m_ui->m_editorLayer->m_currentLayer);
         if (layer!=m_layer) {m_layer=layer;sync();}
-        auto box=menu->boundingBox();
-        setPosition({box.getMidX(),std::max(12.f,box.getMinY()-17.f)});
+        auto size=anchor->getContentSize();
+        auto point=m_ui->convertToNodeSpace(anchor->convertToWorldSpace({size.width*.5f,0.f}));
+        setPosition({point.x,std::max(12.f,point.y-17.f)});
         setVisible(true);
     }
     bool init(EditorUI* ui) {
@@ -61,6 +68,7 @@ class OnionOverlay final : public CCNode {
         addChild(m_value,2);
         setVisible(false);
         schedule(schedule_selector(OnionOverlay::tick),.15f);
+        m_on=true;
         return true;
     }
 public:
@@ -83,11 +91,13 @@ public:
         auto node=install(editor->m_editorUI);
         if (!node) return;
         if (!node->m_controller) node->m_controller=LayerOpacity::install(editor->m_editorUI);
-        node->m_on=!node->m_on;
-        if (node->m_controller) node->m_controller->setEnabled(node->m_on);
-        if (node->m_on) node->sync(); else node->setVisible(false);
-        Notification::create(node->m_on?"Opacidad de la capa activa: usa la barra bajo el selector.":
-            "Opacidad de capas restaurada.",NotificationIcon::Info,3.f)->show();
+        if (!node->m_controller) return;
+        auto enable=!node->m_controller->enabled();
+        node->m_controller->setEnabled(enable);
+        node->m_on=true;
+        node->sync();
+        Notification::create(enable?"Opacidad de la capa activa: usa la barra bajo el selector.":
+            "Opacidad de capas restaurada al 100%.",NotificationIcon::Info,3.f)->show();
     }
     bool active() const {return m_on;}
     void onExit() override {
