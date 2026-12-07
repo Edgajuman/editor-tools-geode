@@ -646,4 +646,3 @@ public:
         node->autorelease();node->setID("akiomae.color-picker/onion-layers");node->activate();
     }
 };
-

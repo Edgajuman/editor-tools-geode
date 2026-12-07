@@ -1,6 +1,6 @@
 # Editor Tools
 
-One workspace for the Geometry Dash editor. Use **F7** or the Editor Tools button to open it. Pin your favorite tools for quick access. Version 2.3.2 matches the editor chrome: green buttons with a gold outline for the active state, dark blue panels, and a density slider for sampled GIF/video frames.
+One workspace for the Geometry Dash editor. Use **F7** or the Editor Tools button to open it. Pin your favorite tools for quick access.
 
 - **Color Picker:** In-game and desktop eyedroppers with a pixel magnifier. Save favorite colors, apply RGB or HSV, and preview your selection.
 - **Optimizer:** Compare the original and a reduced version before you change anything.
@@ -10,8 +10,9 @@ One workspace for the Geometry Dash editor. Use **F7** or the Editor Tools butto
 - **Beat guides and inspector:** Mark song beats and review actual trigger activations while previewing. Optional ghost poses show the frames around your edit.
 - **Local objects:** Import PNG, JPEG or animated GIF for local projects, with optional native collision or a music pulse. Art does not travel with a shared level.
 - **Batch inspector:** Review selected object IDs, editor layers, groups, bounds, rotations and scale while the selection updates.
-- **Onion layers:** Adjust opacity per numbered native editor layer as a non-destructive preview. The original opacity is restored before playtests and when leaving the editor.
-- **Reference layers:** Independently toggle, reorder and adjust opacity for each local image/GIF/video reference.
+- **Onion layers:** The slider under the native layer selector follows the numbered layer you select. Original opacity is restored for playtests and when leaving the editor.
+- **On-canvas references:** Each copy of an image, GIF or video guide has its own opacity gear. Set the frame limit before importing and step or play the resulting animation with the buttons above the reference.
+- **Spacing:** The two-block icon in the native editor toolbar opens horizontal and vertical spacing controls on the canvas.
 - **Advanced keyframe timeline:** Optional timeline view for selecting captured poses by time; the current list view remains the default.
 
 Use the lock during a playtest to drag and zoom the camera independently. The amber preview button runs the level with an invisible player and visible editor controls. Classic levels have a separate timeline to seek and rebuild trigger state; the music preview still has its own pause and resume controls.
