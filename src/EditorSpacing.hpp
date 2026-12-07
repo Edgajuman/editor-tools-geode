@@ -137,8 +137,8 @@ class SpacingOverlay final : public CCNode {
         auto item=CCMenuItemSpriteExtra::create(sprite,overlay,menu_selector(SpacingOverlay::tap));
         item->setID("akiomae.color-picker/spacing-button");
         menu->addChild(item);
-        auto size=menu->getContentSize();
-        menu->setContentSize({size.width,size.height+40.f});
+        // The native menu uses a RowLayout with growCrossAxis, so it wraps to a
+        // new row and grows upward on its own.
         menu->updateLayout();
     }
     bool init(EditorUI* ui) {
