@@ -21,8 +21,8 @@ class EditorToolsDock final : public CCNode {
     void draw(Button const& b,int icon,unsigned tint,bool active) {
         auto d=b.art;
         d->clear();
-        skin::round(d,0,0,size,size,6,active?0x4B3369:skin::panel,active?tint:skin::border,.65f);
-        auto ink=skin::ink(tint);
+        skin::bevel(d,0,0,size,size,6,active?skin::button:skin::panel,active?skin::gold:skin::border,active?1.1f:.75f);
+        auto ink=skin::ink(active?0x14210C:tint);
         auto line=[&](float x,float y,float u,float v,float weight=.76f) {d->drawSegment({x,y},{u,v},weight,ink);};
         auto square=[&](float x,float y,float w,float h) {line(x,y,x+w,y);line(x+w,y,x+w,y+h);line(x+w,y+h,x,y+h);line(x,y+h,x,y);};
         switch (icon) {
