@@ -281,7 +281,10 @@ class Overlay final : public CCNode {
         int frame=-1;
         int placement=-1;
         int control=0;
-        CCLabelBMFont *counter=nullptr,*play=nullptr;
+        double playbackStart=0.;
+        std::size_t displayed=0;
+        CCLabelBMFont* counter=nullptr;
+        ButtonSprite* toggleBtn=nullptr;
         CCNode* bar=nullptr;
         CCNode* gear=nullptr;
         CCNode* opacityPanel=nullptr;
@@ -311,6 +314,17 @@ class Overlay final : public CCNode {
         if (!std::exchange(m_meter,false)) return;
         if (auto fmod=FMODAudioEngine::sharedEngine()) fmod->disableMetering();
     }
+    std::size_t frameAt(Sprite const& item) const {
+        return item.frame>=0?static_cast<std::size_t>(item.frame):item.media->indexAt(m_elapsed-item.playbackStart);
+    }
+    void updateFrame(Sprite& item) {
+        auto index=frameAt(item);
+        auto frame=item.media->frames[index].texture.data();
+        if (frame && frame!=item.art->getTexture()) item.art->setTexture(frame);
+        if (item.counter && index!=item.displayed)
+            item.counter->setString(fmt::format("{} / {}",index+1,item.media->frames.size()).c_str());
+        item.displayed=index;
+    }
     void tick(float dt) {
         m_elapsed+=std::clamp<double>(dt,0.,.15)*1000.;
         float value=0.f;
@@ -326,9 +340,7 @@ class Overlay final : public CCNode {
                 it=m_items.erase(it);continue;
             }
             auto node=it->art;
-            auto frame=it->frame>=0 && it->frame<int(it->media->frames.size())?
-                it->media->frames[it->frame].texture.data():it->media->at(m_elapsed);
-            if (frame && frame!=node->getTexture()) node->setTexture(frame);
+            updateFrame(*it);
             auto size=node->getContentSize();
             auto p=obj->getPosition();
             auto parent=obj->getParent();
@@ -376,37 +388,45 @@ class Overlay final : public CCNode {
         auto& item=*sprite;
         if (!item.media || !item.media->animated()) return;
         auto count=int(item.media->frames.size());
-        auto current=item.frame<0?0:item.frame;
+        auto current=static_cast<int>(frameAt(item));
         item.frame=(current+count+((tag&1)?1:-1))%count;
-        if (item.counter) item.counter->setString(fmt::format("{}",item.frame+1).c_str());
+        if (item.toggleBtn) item.toggleBtn->setString(">");
+        updateFrame(item);
     }
     void play(CCObject* sender) {
         auto sprite=byControl(static_cast<CCNode*>(sender)->getTag());
         if (!sprite) return;
         auto& item=*sprite;
-        item.frame=item.frame<0?0:-1;
-        if (item.play) item.play->setString(item.frame<0?"||":">");
+        if (item.frame<0) item.frame=static_cast<int>(frameAt(item));
+        else {
+            item.playbackStart=m_elapsed-(item.frame?item.media->frames[item.frame-1].endMs:0u);
+            item.frame=-1;
+        }
+        if (item.toggleBtn) item.toggleBtn->setString(item.frame<0?"||":">");
+        updateFrame(item);
     }
     void buildBar(Sprite& sprite) {
         auto bar=CCNode::create();
         auto plate=CCDrawNode::create();
-        CCPoint shape[]={{-62,-13},{62,-13},{62,13},{-62,13}};
-        plate->drawPolygon(shape,4,ccc4f(.10f,.08f,.16f,.93f),1.f,ccc4f(.45f,.36f,.62f,1.f));
+        CCPoint shape[]={{-64,-9},{-60,-13},{60,-13},{64,-9},{64,9},{60,13},{-60,13},{-64,9}};
+        plate->drawPolygon(shape,8,ccc4f(.10f,.08f,.16f,.93f),1.f,ccc4f(.45f,.36f,.62f,1.f));
         bar->addChild(plate);
         auto menu=CCMenu::create();menu->setID("reference-frame-controls");menu->setPosition({0,0});bar->addChild(menu);
-        auto arrow=[&](char const* text,float x,int tag) {
-            auto item=CCMenuItemLabel::create(CCLabelBMFont::create(text,"bigFont.fnt"),this,menu_selector(Overlay::step));
+        auto button=[&](char const* text,float x,int tag,SEL_MenuHandler action) {
+            auto sprite=ButtonSprite::create(text,34,true,"bigFont.fnt","GJ_button_04.png",0.f,.42f);
+            if (!sprite) return static_cast<ButtonSprite*>(nullptr);
+            auto item=CCMenuItemSpriteExtra::create(sprite,this,action);
+            auto size=sprite->getContentSize();
+            item->setScale(22.f/std::max({1.f,size.width,size.height}));
             item->setTag(tag);item->setPosition({x,0});menu->addChild(item);
+            return sprite;
         };
-        arrow("<",-50,sprite.control<<1);
-        arrow(">",50,(sprite.control<<1)|1);
-        sprite.counter=CCLabelBMFont::create("1","bigFont.fnt");
-        sprite.counter->setScale(.30f);sprite.counter->setPosition({-8,0});bar->addChild(sprite.counter);
-        sprite.play=CCLabelBMFont::create("||","bigFont.fnt");
-        sprite.play->setScale(.28f);
-        auto toggle=CCMenuItemLabel::create(sprite.play,this,menu_selector(Overlay::play));
-        toggle->setTag(sprite.control);toggle->setPosition({24,0});menu->addChild(toggle);
-        addChild(bar,90000);
+        button("<",-47,sprite.control<<1,menu_selector(Overlay::step));
+        sprite.toggleBtn=button("||",-19,sprite.control,menu_selector(Overlay::play));
+        button(">",9,(sprite.control<<1)|1,menu_selector(Overlay::step));
+        sprite.counter=CCLabelBMFont::create(fmt::format("1 / {}",sprite.media->frames.size()).c_str(),"bigFont.fnt");
+        sprite.counter->setScale(.24f);sprite.counter->setPosition({40,0});bar->addChild(sprite.counter,2);
+        addChild(bar,110000);
         sprite.bar=bar;
     }
     void opacityMoved(CCObject* sender) {
@@ -520,6 +540,7 @@ public:
             auto& item=m_items.back();
             item.placement=static_cast<int>(selected-library.bindings().data());
             item.control=static_cast<int>(m_items.size());
+            item.playbackStart=m_elapsed;
             if (preset.kind==Kind::Reference) {
                 if (item.media->animated()) buildBar(item);
                 buildGear(item);

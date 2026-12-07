@@ -44,12 +44,14 @@ struct Media {
     struct Frame {Ref<CCTexture2D> texture;unsigned endMs=0;};
     std::vector<Frame> frames;
     bool animated() const {return frames.size()>1;}
-    CCTexture2D* at(double ms=0.) const {
-        if (frames.empty()) return nullptr;
-        if (!animated()) return frames.front().texture.data();
+    std::size_t indexAt(double ms=0.) const {
+        if (!animated()) return 0;
         auto seek=static_cast<unsigned>(std::fmod(std::max(0.,ms),double(frames.back().endMs)));
         auto frame=std::upper_bound(frames.begin(),frames.end(),seek,[](unsigned t,auto const& f){return t<f.endMs;});
-        return frame!=frames.end()?frame->texture.data():frames.front().texture.data();
+        return frame!=frames.end()?std::size_t(frame-frames.begin()):0;
+    }
+    CCTexture2D* at(double ms=0.) const {
+        return frames.empty()?nullptr:frames[indexAt(ms)].texture.data();
     }
 };
 namespace media {
