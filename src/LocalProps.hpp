@@ -290,6 +290,21 @@ class Overlay final : public CCNode {
     float m_level=0.;
     double m_elapsed=0.;
 
+    static void removeNodes(Sprite const& item) {
+        if (item.art) item.art->removeFromParent();
+        if (item.bar) item.bar->removeFromParent();
+    }
+    void retagControls() {
+        for (std::size_t i=0;i<m_items.size();++i) {
+            if (!m_items[i].bar) continue;
+            auto menu=m_items[i].bar->getChildByID("reference-frame-controls");
+            auto children=menu?menu->getChildren():nullptr;
+            if (!children || children->count()!=3) continue;
+            static_cast<CCNode*>(children->objectAtIndex(0))->setTag(static_cast<int>(i)<<1);
+            static_cast<CCNode*>(children->objectAtIndex(1))->setTag((static_cast<int>(i)<<1)|1);
+            static_cast<CCNode*>(children->objectAtIndex(2))->setTag(static_cast<int>(i));
+        }
+    }
     void releaseMeter() {
         if (!std::exchange(m_meter,false)) return;
         if (auto fmod=FMODAudioEngine::sharedEngine()) fmod->disableMetering();
@@ -302,11 +317,12 @@ class Overlay final : public CCNode {
             if (std::isfinite(raw)) value=std::clamp(raw,0.f,1.f);
         }
         m_level=std::lerp(m_level,value,std::clamp(dt*(value>m_level?14.f:5.f),0.f,1.f));
+        bool removed=false;
         for (auto it=m_items.begin();it!=m_items.end();) {
             auto obj=it->actor.lock();
             if (!obj.data()) {
-                it->art->removeFromParent();
-                if (it->bar) it->bar->removeFromParent();
+                removeNodes(*it);
+                removed=true;
                 it=m_items.erase(it);continue;
             }
             auto node=it->art;
@@ -334,6 +350,7 @@ class Overlay final : public CCNode {
             }
             ++it;
         }
+        if (removed) retagControls();
         if (m_items.empty()) {releaseMeter();unschedule(schedule_selector(Overlay::tick));}
     }
     void deferred(float) {rebuild();}
@@ -370,7 +387,7 @@ class Overlay final : public CCNode {
         CCPoint shape[]={{-62,-13},{62,-13},{62,13},{-62,13}};
         plate->drawPolygon(shape,4,ccc4f(.10f,.08f,.16f,.93f),1.f,ccc4f(.45f,.36f,.62f,1.f));
         bar->addChild(plate);
-        auto menu=CCMenu::create();menu->setPosition({0,0});bar->addChild(menu);
+        auto menu=CCMenu::create();menu->setID("reference-frame-controls");menu->setPosition({0,0});bar->addChild(menu);
         auto arrow=[&](char const* text,float x,int tag) {
             auto item=CCMenuItemLabel::create(CCLabelBMFont::create(text,"bigFont.fnt"),this,menu_selector(Overlay::step));
             item->setTag(tag);item->setPosition({x,0});menu->addChild(item);
@@ -457,11 +474,11 @@ public:
     }
     static void changed(GJBaseGameLayer* game) {if (auto overlay=get(game)) overlay->queue();}
     static void deleted(GJBaseGameLayer* game,GameObject* obj) {
-        if (auto overlay=get(game)) std::erase_if(overlay->m_items,[&](auto const& item) {
+        if (auto overlay=get(game);overlay && std::erase_if(overlay->m_items,[&](auto const& item) {
             if (item.key!=obj) return false;
-            item.art->removeFromParent();
+            removeNodes(item);
             return true;
-        });
+        })) overlay->retagControls();
     }
     void onExit() override { releaseMeter();CCNode::onExit(); }
 };
