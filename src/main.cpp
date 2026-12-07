@@ -787,6 +787,7 @@ class $modify(PickerEditorHook,EditorUI) {
         picker::studio::Transport::install(this);
         picker::studio::LayerOpacity::install(this);
         picker::studio::SpacingOverlay::install(this);
+        picker::studio::SpacingOverlay::attachToToolbar(this);
         picker::studio::OnionOverlay::install(this);
         EditorToolsDock::install(this);
         return true;

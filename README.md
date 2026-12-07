@@ -4,7 +4,7 @@ Pick pixels, reduce decorative builds, align and duplicate structures, animate w
 
 ## Download
 
-Download **Editor Tools v2.3.4** in [Releases](https://github.com/Edgajuman/editor-tools-geode/releases) and choose the Windows x64 build that matches your game:
+Download **Editor Tools v2.3.5** in [Releases](https://github.com/Edgajuman/editor-tools-geode/releases) and choose the Windows x64 build that matches your game:
 
 - Geometry Dash **2.2091** with **Geode 6.1.0 or newer compatible 6.x**.
 - Geometry Dash **2.2081** with **Geode 5.x**.

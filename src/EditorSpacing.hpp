@@ -2,6 +2,7 @@
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/Slider.hpp>
+#include <Geode/binding/ButtonSprite.hpp>
 #include "MotionCraft.hpp"
 #include "NativeTimeline.hpp"
 
@@ -123,6 +124,22 @@ class SpacingOverlay final : public CCNode {
         for (std::size_t i=0;i<m_actors.size();++i) setPose(editor,m_actors[i],poses[i]);
         editor->updateVisibility(0.f);
         values();
+    }
+    void tap(CCObject*) {toggle();}
+    static void attachToToolbar(EditorUI* ui) {
+        if (!ui) return;
+        auto menu=ui->getChildByIDRecursive("toolbar-toggles-menu");
+        if (!menu || menu->getChildByID("akiomae.color-picker/spacing-button")) return;
+        auto overlay=install(ui);
+        if (!overlay) return;
+        auto sprite=ButtonSprite::create("SEP","bigFont.fnt","GJ_button_01.png",.58f);
+        if (!sprite) return;
+        auto item=CCMenuItemSpriteExtra::create(sprite,overlay,menu_selector(SpacingOverlay::tap));
+        item->setID("akiomae.color-picker/spacing-button");
+        menu->addChild(item);
+        auto size=menu->getContentSize();
+        menu->setContentSize({size.width,size.height+40.f});
+        menu->updateLayout();
     }
     bool init(EditorUI* ui) {
         if (!CCNode::init()) return false;
