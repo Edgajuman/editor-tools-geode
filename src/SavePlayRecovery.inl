@@ -50,7 +50,10 @@ class SavePlayRecovery final : public CCNode {
         bool valid=false;
         switch (flow.target) {
             case Target::Play:
-                if (level) scene=PlayLayer::scene(level.data(),false);
+                if (level) {
+                    detailsLaunch.begin(level.data());
+                    scene=PlayLayer::scene(level.data(),false);
+                }
                 valid=containsLayer<PlayLayer>(scene);
                 break;
             case Target::Editor:
@@ -69,6 +72,7 @@ class SavePlayRecovery final : public CCNode {
                 return true;
             }
         }
+        if (flow.target==Target::Play) detailsLaunch.clear();
         if (app->m_runningScene==scene && !director->getNextScene()) app->m_runningScene=oldScene;
         return false;
     }

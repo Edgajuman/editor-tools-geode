@@ -129,7 +129,7 @@ class CurveStampDraft final : public CCNode {
         button(3,G::ZoomOut);button(4,G::ZoomIn);button(5,G::Reference);
         minusPoint=button(6,G::Remove);
         button(7,G::Stop);
-        schedule(schedule_selector(CurveStampDraft::placeQuick),.08f);
+        schedule(schedule_selector(CurveStampDraft::placeQuick),1.f/60.f);
     }
     void placeQuick(float) {
         if (!quick) return;

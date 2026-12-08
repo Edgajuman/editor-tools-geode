@@ -74,7 +74,7 @@ class Recorder final : public CCNode {
                 if (i==3) m_knotDelete=item;
             }
             m_curveMenu->setVisible(false);
-            schedule(schedule_selector(Recorder::positionCurveMenu),.08f);
+            schedule(schedule_selector(Recorder::positionCurveMenu),1.f/60.f);
         }
         return true;
     }

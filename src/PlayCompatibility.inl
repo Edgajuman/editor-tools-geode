@@ -105,9 +105,18 @@ class $modify(EditorToolsLevelPlay,EditLevelLayer) {
     void bounced(float) {
         if (detailsLaunch.recent(m_level) && inCurrentScene(this)) showRecovery();
     }
+    void onPlay(CCObject* sender) {
+        if (m_exiting || !inCurrentScene(this)) return;
+        EditLevelLayer::onPlay(sender);
+        if (m_exiting && m_fields->step==0) scheduleOnce(schedule_selector(EditorToolsLevelPlay::missingFirstStep),4.f);
+    }
+    void missingFirstStep(float) {
+        if (m_exiting && m_fields->step==0 && inCurrentScene(this)) playStep2();
+    }
     void playStep2() {
         if (!m_level || !isRunning() || !m_exiting || m_fields->step!=0) return;
         m_fields->step=1;
+        unschedule(schedule_selector(EditorToolsLevelPlay::missingFirstStep));
         EditLevelLayer::playStep2();
         scheduleOnce(schedule_selector(EditorToolsLevelPlay::missingStep),4.f);
     }
@@ -129,7 +138,10 @@ class $modify(EditorToolsLevelPlay,EditLevelLayer) {
                 player->loadPersistentCheckpoint(m_level->m_platformerSave);
                 m_loadPlatformerSave=false;
             }
-            if (auto fade=CCTransitionFade::create(.5f,scene);fade && director->replaceScene(fade)) return;
+            if (auto fade=CCTransitionFade::create(.5f,scene);fade && director->replaceScene(fade)) {
+                scheduleOnce(schedule_selector(EditorToolsLevelPlay::bounced),1.25f);
+                return;
+            }
         }
         if (app->m_runningScene==scene && !director->getNextScene()) app->m_runningScene=previous;
         if (inCurrentScene(this)) showRecovery();
@@ -161,9 +173,13 @@ class $modify(EditorToolsLevelPlay,EditLevelLayer) {
         button("Salir al menú",280,menu_selector(EditorToolsLevelPlay::menuFromDetails));
     }
     void retryFromDetails(CCObject* sender) {
-        if (m_exiting || !inCurrentScene(this) || GameManager::sharedState()->m_gameLayer) return;
+        if (m_exiting || !inCurrentScene(this)) return;
+        if (GameManager::sharedState()->m_gameLayer) {
+            Notification::create("La sesión anterior todavía se está cerrando.",NotificationIcon::Warning)->show();
+            return;
+        }
         if (auto panel=getChildByID("akiomae.editor-tools/level-recovery")) panel->removeFromParentAndCleanup(true);
-        EditLevelLayer::onPlay(sender);
+        onPlay(sender);
     }
     void editFromDetails(CCObject* sender) {
         if (!m_exiting && inCurrentScene(this) && !GameManager::sharedState()->m_gameLayer)

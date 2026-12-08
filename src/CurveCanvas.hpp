@@ -30,6 +30,7 @@ inline void anchorCurveControls(CCMenu* menu,CCNode* canvas,CCPoint point,float 
     auto origin=parent->convertToWorldSpace({0,0});
     auto unit=parent->convertToWorldSpace({1,0});
     auto scale=std::max(.015f,std::hypot(unit.x-origin.x,unit.y-origin.y));
+    menu->setRotation(std::atan2(unit.y-origin.y,unit.x-origin.x)*180.f/std::numbers::pi_v<float>);
     constexpr float pitch=20.f,edge=12.f;
     auto x=std::clamp(anchor.x,edge,std::max(edge,screen.width-edge));
     auto side=std::min(x,screen.width-x);
