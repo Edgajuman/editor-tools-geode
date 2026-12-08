@@ -5,9 +5,11 @@
 #include <Geode/modify/CCMouseDispatcher.hpp>
 #include <Geode/modify/CheckpointGameObject.hpp>
 #include <Geode/modify/CountTriggerGameObject.hpp>
+#include <Geode/modify/CustomSongLayer.hpp>
 #include <Geode/modify/DrawGridLayer.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/EditorUI.hpp>
+#include <Geode/modify/EditLevelLayer.hpp>
 #include <Geode/modify/EditorPauseLayer.hpp>
 #include <Geode/modify/EndTriggerGameObject.hpp>
 #include <Geode/modify/EventLinkTrigger.hpp>
@@ -21,6 +23,7 @@
 #include <Geode/modify/RandTriggerGameObject.hpp>
 #include <Geode/modify/SequenceTriggerGameObject.hpp>
 #include <Geode/modify/SetupTriggerPopup.hpp>
+#include <Geode/modify/SongSelectNode.hpp>
 #include <Geode/modify/SpawnTriggerGameObject.hpp>
 #include <Geode/modify/TimerTriggerGameObject.hpp>
 #include <Geode/modify/TransformTriggerGameObject.hpp>
@@ -1111,16 +1114,28 @@ class $modify(EditorToolsLayer,LevelEditorLayer) {
     }
 };
 
+#include "PlayCompatibility.inl"
+
 class $modify(EditorToolsLocalPlay,PlayLayer) {
 #if GEODE_COMP_GD_VERSION == 22081
     bool init(GJGameLevel* level,bool useReplay,bool dontCreateObjects) {
+        TinkerPlayScope compat;
         if (!PlayLayer::init(level,useReplay,dontCreateObjects)) return false;
 #else
     bool init(GJGameLevel* level,bool dontCreateObjects) {
+        TinkerPlayScope compat;
         if (!PlayLayer::init(level,dontCreateObjects)) return false;
 #endif
         if (!dontCreateObjects) picker::props::Overlay::sync(this,true);
         return true;
+    }
+    void onEnterTransitionDidFinish() {
+        PlayLayer::onEnterTransitionDidFinish();
+        if (detailsLaunch.recent(m_level))
+            scheduleOnce(schedule_selector(EditorToolsLocalPlay::confirmDetailsPlay),1.f);
+    }
+    void confirmDetailsPlay(float) {
+        if (detailsLaunch.recent(m_level) && inCurrentScene(this)) detailsLaunch.clear();
     }
 };
 

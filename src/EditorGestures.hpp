@@ -5,12 +5,17 @@ namespace picker::studio {
 // another delegate may enter the same native address with a different this pointer.
 class EditorGestures final : public CCNode, public CCTouchDelegate {
     CCTouch* captured=nullptr;
+    bool registered=false;
     enum class Mode { Camera, Keyframes, Objects, Stamp, Spectrum } mode=Mode::Camera;
 
     Ref<LevelEditorLayer> active() {
         auto level=LevelEditorLayer::get();
-        return level && level==getParent() && level->m_editorUI ?
-            Ref<LevelEditorLayer>(level) : Ref<LevelEditorLayer>{};
+        if (!level || level!=getParent() || !level->m_editorUI || !isRunning()) return {};
+        auto director=CCDirector::get();
+        if (director->getNextScene()) return {};
+        for (CCNode* node=level;node;node=node->getParent())
+            if (node==director->getRunningScene()) return Ref<LevelEditorLayer>(level);
+        return {};
     }
     static bool overControl(CCNode* node,CCPoint point,int depth) {
         if (!node || !node->isVisible() || depth<0) return false;
@@ -46,10 +51,21 @@ class EditorGestures final : public CCNode, public CCTouchDelegate {
     void onEnter() override {
         CCNode::onEnter();
         CCDirector::sharedDirector()->getTouchDispatcher()->addTargetedDelegate(this,-125,true);
+        registered=true;
+    }
+    void dropDelegate() {
+        if (registered) {
+            registered=false;
+            CCDirector::sharedDirector()->getTouchDispatcher()->removeDelegate(this);
+        }
+        finish(captured);
+    }
+    void onExitTransitionDidStart() override {
+        dropDelegate();
+        CCNode::onExitTransitionDidStart();
     }
     void onExit() override {
-        CCDirector::sharedDirector()->getTouchDispatcher()->removeDelegate(this);
-        finish(captured);
+        dropDelegate();
         CCNode::onExit();
     }
     bool ccTouchBegan(CCTouch* touch,CCEvent*) override {

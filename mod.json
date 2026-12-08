@@ -3,7 +3,7 @@
   "gd": { "win": "2.2091" },
   "id": "akiomae.editor-tools",
   "name": "Editor Tools",
-  "version": "v3.0.4",
+  "version": "v3.0.5",
   "developer": "Akiomae",
   "description": "A creative Geometry Dash editor toolkit: grid alignment, color picking, optimization, curves, native keyframes, physics, patterns, references and trigger playback.",
   "links": {

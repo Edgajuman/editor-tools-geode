@@ -20,7 +20,16 @@ inline void anchorCurveControls(CCMenu* menu,CCNode* canvas,CCPoint point,float 
         if (button->isVisible()) buttons[count++]=button;
     }
     if (!count) return;
-    auto scale=std::max(.08f,std::abs(canvas->getScaleX()));
+    auto parent=menu->getParent();
+    if (!parent) return;
+    // CCMenu has a window-sized anchor by default. When inverse-scaled on
+    // the editor canvas, that anchor moves the entire row away from its point.
+    menu->ignoreAnchorPointForPosition(false);
+    menu->setAnchorPoint({0,0});
+    menu->setContentSize({0,0});
+    auto origin=parent->convertToWorldSpace({0,0});
+    auto unit=parent->convertToWorldSpace({1,0});
+    auto scale=std::max(.015f,std::hypot(unit.x-origin.x,unit.y-origin.y));
     constexpr float pitch=20.f,edge=12.f;
     auto x=std::clamp(anchor.x,edge,std::max(edge,screen.width-edge));
     auto side=std::min(x,screen.width-x);
@@ -28,10 +37,9 @@ inline void anchorCurveControls(CCMenu* menu,CCNode* canvas,CCPoint point,float 
     // At the edge keep the arrow centered on its point. Use more rows or
     // shrink the tray uniformly instead of sliding it to another point.
     auto rows=(count+columns-1)/columns;
-    if (rows>4) {columns=std::min(count,2u);rows=(count+columns-1)/columns;x=std::clamp(x,22.f,screen.width-22.f);}
     auto low=std::max(12.f,toolbarHeight+9.f),high=screen.height-16.f;
     auto topRoom=high-anchor.y,bottomRoom=anchor.y-low;
-    auto above=topRoom>=20.f+(rows-1)*pitch || topRoom>=bottomRoom;
+    auto above=bottomRoom<28.f+(rows-1)*pitch && topRoom>bottomRoom;
     auto room=std::max(12.f,above?topRoom:bottomRoom);
     auto compact=std::clamp(room/(20.f+(rows-1)*pitch),.65f,1.f);
     auto sign=above?1.f:-1.f;
@@ -40,7 +48,7 @@ inline void anchorCurveControls(CCMenu* menu,CCNode* canvas,CCPoint point,float 
         auto inRow=std::min(columns,count-row*columns);
         buttons[i]->setPosition({(float(col)-float(inRow-1)*.5f)*pitch,sign*float(row)*pitch});
     }
-    menu->setPosition(canvas->convertToNodeSpace({x,anchor.y+sign*20.f*compact}));
+    menu->setPosition(parent->convertToNodeSpace({x,anchor.y+sign*20.f*compact}));
     menu->setScale(compact/scale);
 }
 inline Vec curveControlPoint(Vec a,Vec b,Curve const& curve,CurveHit const& hit) {
