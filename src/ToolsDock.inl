@@ -161,8 +161,9 @@ class EditorToolsDock final : public CCNode {
         }
         set(m_previewPlay,previewPlay);set(m_previewStop,previewStop);
         std::optional<CCPoint> bundle,unbundle;
-        if (!test && shown(m_ui->m_linkBtn)) {
-            auto p=center(m_ui->m_linkBtn);
+        auto linkAnchor=shown(m_ui->m_linkBtn)?m_ui->m_linkBtn:m_ui->m_enableLinkBtn;
+        if (!test && shown(linkAnchor)) {
+            auto p=center(linkAnchor);
             bundle=findSlot({p.x+28,p.y},0,25,32);
             if (bundle) m_occupied.push_back(hit(*bundle,2));
             auto q=shown(m_ui->m_unlinkBtn)?center(m_ui->m_unlinkBtn):p;
@@ -306,6 +307,10 @@ public:
         dock->m_capture=dock->control("capture-pose",Capture,0xf8bd90,menu_selector(EditorToolsDock::record));
         dock->m_bundle=dock->control("group-bundle",Bundle,0x78e4aa,menu_selector(EditorToolsDock::groupBundle));
         dock->m_unbundle=dock->control("ungroup-bundle",Unbundle,0xf9af81,menu_selector(EditorToolsDock::groupBundle),1);
+        dock->original(dock->m_bundle,"gj_linkBtn_001.png",Bundle,0x78e4aa);
+        dock->original(dock->m_unbundle,"gj_linkDisableBtn_001.png",Unbundle,0xf9af81);
+        if (dock->m_bundle.native) dock->m_bundle.native->setColor(ccc3(135,244,173));
+        if (dock->m_unbundle.native) dock->m_unbundle.native->setColor(ccc3(255,169,127));
         for (std::size_t i=0;i<dock->m_tools.size();++i)
             if (tools_ui::Hub::shown(i))
                 dock->m_tools[i]=dock->control(tools_ui::quick[i],int(i),tools_ui::hues[i],menu_selector(EditorToolsDock::openQuick),int(i));
