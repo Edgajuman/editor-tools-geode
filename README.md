@@ -1,4 +1,4 @@
-# Editor Tools 3.0.4
+# Editor Tools 3.0.5
 
 ![Editor Tools](logo.png)
 
@@ -13,6 +13,8 @@ Put the matching `.geode` file in `geode/mods` and restart the game. Version 3.0
 ## If Save and Play gets stuck
 
 Editor Tools retries a missed loading callback once the old editor has shut down. If the **Loading…** scene stays open for eight seconds or a new scene fails to initialize, it offers **Reintentar**, **Volver al editor** and **Salir al menú**. Reopening or retrying uses the level already saved by Geometry Dash, and waits for the old game layer to finish shutting down. This cannot act while the game's main thread is fully frozen.
+
+The local level details screen shows the same three actions if **Play** fails to create gameplay or returns to the details before gameplay has started. The existing platformer checkpoint is passed only to an initialized Play layer.
 
 ## Arrange objects on the grid
 
@@ -42,7 +44,9 @@ Select a structure and open **Optimizar**. Enter a reduction target and compare 
 
 The percentage is a goal, not a guarantee. **Reducir** replaces only verified merges in place and cannot increase the object count. GD must create the full replacement before removing any originals. **Crear copia** adds a separate copy on the right and intentionally increases the level total. Undo with **Ctrl+Z**; replacing originals may take two native undo steps.
 
-**Optimizar arte** captures the sprites in your selection against transparency (no grid or background). It matches eligible native silhouettes, scales and rotates them where the fit reduces pieces, then fills the remaining regions. Compare the capture and result, and adjust detail and palette. The original stays intact, and export is enabled only when the copy uses fewer pieces. **Convertir arte (BETA)** accepts a selection or a local PNG/JPEG without requiring savings. Both work offline, export up to 1,400 linked native pieces and may reserve new color channels. The result is a visual approximation; collision, shaders, triggers and animations are not transferred.
+**Optimizar arte** captures selected sprites against transparency, with no grid or background. It matches eligible native silhouettes, scales and rotates them where the fit saves pieces, and keeps unmatched details as native fills. Compare the capture and result, and adjust detail and palette. Export requires a reduction and keeps the original intact. **Convertir arte (BETA)** accepts a selection or a local PNG/JPEG and does not impose a fixed output-object cap. It processes previews in the background, imports native objects in batches, warns about large imports, and rolls back if the game rejects a batch. The game's own object and color-channel limits still apply.
+
+Native conversion is a visual approximation: fine gradients, shaders, collision, triggers and animations do not transfer. To display an uploaded PNG/JPEG at original resolution without palette reduction, use **Imagen local**. It stores the image as local decorative artwork with linear filtering, so other players will not see it unless they have the original local asset and placement data.
 
 The strip and rectangle planner includes [Paimbnails' editor optimizer](https://github.com/FlozWerDev/Paimbnails/tree/8eafb63714a6b7d558b884a109c44b824554c189/src/features/editor-optimizer) by FlozWerDev under the [MIT license](resources/Paimbnails-MIT.txt). Only the geometry planner is included; the editor adapter and commit workflow belong to Editor Tools.
 

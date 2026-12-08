@@ -94,6 +94,7 @@ inline Ref<CCTexture2D> upload(Bytes const& rgba,unsigned w,unsigned h) {
     if (!texture->initWithData(rgba.data(),kCCTexture2DPixelFormat_RGBA8888,w,h,{float(w),float(h)})) {
         texture->release();return {};
     }
+    texture->setAntiAliasTexParameters();
     Ref<CCTexture2D> keep(texture);
     texture->release();
     return keep;
@@ -118,7 +119,7 @@ inline bool readPixels(IWICImagingFactory* factory,IWICBitmapFrameDecode* frame,
     IWICBitmapSource* source=color.value;
     if (w!=tile.w || h!=tile.h) {
         if (FAILED(factory->CreateBitmapScaler(scaled.put())) ||
-            FAILED(scaled->Initialize(source,tile.w,tile.h,WICBitmapInterpolationModeNearestNeighbor))) return false;
+            FAILED(scaled->Initialize(source,tile.w,tile.h,WICBitmapInterpolationModeFant))) return false;
         source=scaled.value;
     }
     WICPixelFormatGUID format{};

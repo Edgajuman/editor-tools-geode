@@ -25,6 +25,25 @@ int main() {
         paint(x,y,(x+y)%2?std::array<unsigned char,4>{200,0,0,255}:std::array<unsigned char,4>{150,0,0,255});
     assert(tile(image,8,8,8,8).tiles.size()==64);
     assert(tile(image,8,8,4,8).tiles.size()==1);
+    // Preserve near-identical RGBA colors rather than merging them into a
+    // coarse bucket when both fit within the available palette.
+    paint(0,0,{200,104,100,255});
+    paint(1,0,{201,105,101,255});
+    auto sameBucket=tile(image,8,8,8,8);
+    assert(sameBucket.colors.size()==4 && sameBucket.cells[0]!=sameBucket.cells[1]);
+    // No output is truncated near the old 1,400-object ceiling.
+    std::vector<unsigned char> checker(64*64*4,255);
+    for(unsigned y=0;y<64;++y) for(unsigned x=0;x<64;++x)
+        checker[(y*64+x)*4]=static_cast<unsigned char>((x+y)%2?40:210);
+    auto large=tile(checker,64,64,64,12);
+    assert(large.pieces()==4096);
+    splitLongTiles(large,2,2);
+    assert(large.pieces()==4096);
+    auto rendered=rasterPreview(large,{},1.);
+    assert(rendered.w==64 && rendered.h==64 && rendered.rgba==checker);
+    std::stop_source cancellation;
+    cancellation.request_stop();
+    assert(tile(checker,64,64,64,12,cancellation.get_token()).pieces()==0);
     Plan varied;varied.width=maskSize;varied.height=maskSize;
     varied.colors={{15,120,220,255},{220,60,30,255}};
     varied.cells.assign(maskSize*maskSize,-1);
@@ -39,4 +58,5 @@ int main() {
     fitMasks(varied,std::span(&disk,1),.025);
     assert(varied.shapes.size()==1 && varied.shapes[0].key==disk.key);
     assert(varied.tiles.size()==1 && varied.tiles[0].palette==1 && varied.pieces()==2);
+    assert(rasterPreview(varied,std::span(&disk,1),1.).rgba[3]==255);
 }

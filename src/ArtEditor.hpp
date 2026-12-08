@@ -51,8 +51,9 @@ inline Library buildLibrary() {
         Mask item{key,size.width,size.height,shape->rows};
         unsigned fill=0;
         for (auto bits:item.rows) fill+=std::popcount(bits);
-        if (fill>=maskSize*maskSize-3 && !out.fill) out.fill=item;
-        else if (fill>=28 && fill<maskSize*maskSize-14 && out.shapes.size()<16 &&
+        if (fill==maskSize*maskSize) {
+            if (!out.fill || size.width*size.height<out.fill->width*out.fill->height) out.fill=item;
+        } else if (fill>=28 && fill<maskSize*maskSize-14 &&
             std::ranges::none_of(out.shapes,[&](Mask const& mask){return mask.rows==item.rows;})) out.shapes.push_back(item);
     }
     if (!out.fill) {
@@ -78,8 +79,8 @@ inline Library buildLibrary() {
 
 inline std::optional<Image> selection(LevelEditorLayer* layer,std::string& error) {
     if (!layer || layer->m_playbackMode!=PlaybackMode::Not) {error="Deten el playtest antes de capturar.";return {};}
-    auto picked=preview::selected(layer,4001);
-    if (picked.empty() || picked.size()>4000) {error="Selecciona de 1 a 4.000 objetos visibles.";return {};}
+    auto picked=preview::selected(layer,std::numeric_limits<unsigned>::max());
+    if (picked.empty()) {error="Selecciona los objetos visibles que quieras capturar.";return {};}
     std::erase_if(picked,[](auto const& item){return !item.object || item.object->isTrigger() || item.object->m_isHide;});
     if (picked.empty()) {error="No hay arte visible en la seleccion.";return {};}
     std::stable_sort(picked.begin(),picked.end(),[](auto const& a,auto const& b){return preview::renderOrder(a)<preview::renderOrder(b);});
@@ -100,7 +101,7 @@ inline std::optional<Image> selection(LevelEditorLayer* layer,std::string& error
     auto pad=std::max(2.,std::max(width,height)*.02);
     left-=pad;bottom-=pad;width+=2*pad;height+=2*pad;
     if (width>100000 || height>100000) {error="La seleccion ocupa un area demasiado grande.";return {};}
-    auto scale=std::min(4.,512./std::max(width,height));
+    auto scale=std::min(5.,1536./std::max(width,height));
     auto w=std::max(1,int(std::ceil(width*scale))),h=std::max(1,int(std::ceil(height*scale)));
     auto target=CCRenderTexture::create(w,h,kCCTexture2DPixelFormat_RGBA8888);
     if (!target) {error="No se pudo crear la captura transparente.";return {};}
@@ -144,9 +145,7 @@ inline std::optional<Image> file(LevelEditorLayer* layer,std::filesystem::path c
         FAILED(decoder->GetFrame(0,frame.put())) || FAILED(frame->GetSize(&width,&height)) ||
         !dimensionsOK(width,height)) {error="Windows no pudo leer esta imagen.";return {};}
     Image image;
-    auto ratio=std::min(1.,512./std::max(width,height));
-    image.w=std::max(1u,unsigned(std::lround(width*ratio)));
-    image.h=std::max(1u,unsigned(std::lround(height*ratio)));
+    image.w=width;image.h=height;
     if (!readPixels(factory.value,frame.value,props::media::Tile{0,0,image.w,image.h},image.rgba)) {
         error="No se pudo convertir la imagen a RGBA.";return {};
     }
@@ -164,12 +163,20 @@ inline std::optional<Image> file(LevelEditorLayer* layer,std::filesystem::path c
     error.clear();return image;
 }
 
+inline double nativeArtScale(Image const& image,Plan const& plan,Library const& library) {
+    if (!plan.width || !plan.height || !library.fill) return 1.;
+    // Native sprites have a minimum reliable size. At extreme resolutions,
+    // enlarge the entire import uniformly instead of dropping tiny details.
+    return std::max({1.,.016*library.fill->width*plan.width/image.size.x,
+        .016*library.fill->height*plan.height/image.size.y});
+}
+
 inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,Plan const& plan,Library const& library,bool optimize) {
     if (!layer || layer!=LevelEditorLayer::get() || layer->m_playbackMode!=PlaybackMode::Not ||
         !layer->m_effectManager || !layer->m_levelSettings || !layer->m_levelSettings->m_effectManager)
         return {0,0,"El editor ya no esta disponible."};
-    if (!plan.pieces() || plan.pieces()>1400 || !plan.width || !plan.height)
-        return {0,0,"Usa una calidad menor: el limite es de 1.400 piezas."};
+    if (!plan.pieces() || !plan.width || !plan.height)
+        return {0,0,"No hay piezas visibles que generar."};
     if (optimize && plan.pieces()>=image.originals) return {0,0,"No se encontraron ahorros con este detalle."};
     if (!plan.tiles.empty() && !library.fill) return {0,0,"No se pudo cargar ningun relleno decorativo del atlas de este juego."};
     auto used=editor::channelUsage(layer);
@@ -187,8 +194,22 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
     }
     auto origin=image.origin;
     if (image.originals) origin.x+=image.size.x+36.;
-    auto dx=image.size.x/plan.width,dy=image.size.y/plan.height;
+    auto scale=optimize?1.:nativeArtScale(image,plan,library);
+    auto dx=image.size.x*scale/plan.width,dy=image.size.y*scale/plan.height;
+    auto all=Ref<CCArray>(CCArray::create());
+    if (!all) return {0,0,"No se pudo preparar la importación."};
     std::string objectString;
+    unsigned pending=0;
+    auto flush=[&]() {
+        if (!pending) return true;
+        auto created=layer->createObjectsFromString(studio::NativeString(objectString.c_str()),true,true);
+        if (created) all->addObjectsFromArray(created);
+        if (!created || created->count()!=pending) return false;
+        pending=0;objectString.clear();return true;
+    };
+    auto abort=[&](char const* reason) {
+        studio::rollback(layer,all.data());return studio::Inserted{0,0,reason};
+    };
     auto append=[&](Mask const& shape,unsigned color,double x,double y,double w,double h,double angle) {
         auto center=origin+studio::Vec{dx*x,dy*y};
         auto sx=w*dx/shape.width,sy=h*dy/shape.height;
@@ -197,19 +218,23 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
         auto channel=palette[color].id;
         objectString+=fmt::format("1,{},2,{:.9g},3,{:.9g},6,{:.8g},21,{},22,{},128,{:.9g},129,{:.9g};",
             shape.key,center.x,center.y,angle,channel,channel,sx,sy);
-        return true;
+        ++pending;return pending<384 || flush();
     };
     for (auto const& t:plan.tiles) {
-        if (!append(*library.fill,t.palette,t.x+t.w*.5,t.y+t.h*.5,t.w,t.h,0.))
-            return {0,0,"El juego no admite la escala de una pieza. Ajusta el detalle."};
+        auto overlap=plan.colors[t.palette].a==255?.035:0.;
+        if (!append(*library.fill,t.palette,t.x+t.w*.5,t.y+t.h*.5,t.w+overlap,t.h+overlap,0.))
+            return abort("El juego no pudo crear una pieza de relleno (escala o límite del nivel). No se importó el arte.");
     }
     for (auto const& shape:plan.shapes) {
         auto native=library.find(shape.key);
         if (!native || !append(*native,shape.palette,shape.x,shape.y,shape.w,shape.h,shape.angle))
-            return {0,0,"No se pudo reconstruir una silueta con esa escala."};
+            return abort("No se pudo reconstruir una silueta con esa escala. No se importó el arte.");
     }
-    auto result=studio::insertPattern(layer,objectString,static_cast<unsigned>(plan.pieces()));
-    if (!result.error.empty()) return result;
+    if (!flush()) return abort("El juego no aceptó todas las piezas. No se importó el arte.");
+    auto undo=UndoObject::createWithArray(all.data(),UndoCommand::Paste);
+    if (!undo) return abort("No se pudo preparar Deshacer. No se importó el arte.");
+    studio::linkFreshDecoration(layer,all.data());
+    layer->addToUndoList(undo,false);layer->recreateGroups();layer->dirtifyTriggers();
     for (auto& entry:palette) {
         auto install=[&](GJEffectManager* manager,ColorAction* action) {
             auto c=entry.color;
@@ -222,7 +247,11 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
     }
     live->calculateBaseActiveColors();
     if (saved!=live) saved->calculateBaseActiveColors();
-    for (auto object:studio::selection(layer)) layer->manualUpdateObjectColors(object);
-    return result;
+    auto ui=layer->m_editorUI;
+    ui->deselectAll();
+    if (all->count()<8000) ui->selectObjects(all.data(),true);
+    for (unsigned i=0;i<all->count();++i)
+        layer->manualUpdateObjectColors(static_cast<GameObject*>(all->objectAtIndex(i)));
+    return {all->count(),0,{}};
 }
 }

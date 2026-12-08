@@ -1,79 +1,98 @@
 class ArtPanel final : public WorkspacePopup {
     WeakRef<LevelEditorLayer> level;
-    std::optional<picker::art::Image> image;
+    std::shared_ptr<picker::art::Image const> image;
     picker::art::Plan result;
     std::optional<picker::art::Library> nativeShapes;
-    CCDrawNode* preview=nullptr;
-    CCSprite* source=nullptr;
+    CCSprite* source=nullptr,*converted=nullptr;
+    std::optional<std::filesystem::path> sourceFile;
+    struct Job {
+        std::atomic_bool ready=false;
+        picker::art::Plan plan;
+        picker::art::Preview pixels;
+        std::shared_ptr<picker::art::Image const> image;
+        unsigned detail=0,palette=0;
+    };
+    std::shared_ptr<Job> pending;
+    std::jthread worker;
     Slider *quality=nullptr,*palette=nullptr;
     CCLabelTTF *status=nullptr,*counts=nullptr,*qualityReadout=nullptr;
-    Chip original,tiles,save;
+    Chip original,tiles,save,exact;
     bool optimize=false,showRaster=false,dirty=false,closed=false,choosing=false;
+    bool largeConfirmed=false;
     unsigned prior=0,priorPalette=0;
     std::string error;
 
     static constexpr float L=213,B=59,W=306,H=174;
     void redraw() {
-        preview->clear();
         if (source) source->setVisible(showRaster);
+        if (converted) converted->setVisible(!showRaster);
         paint(original,showRaster?0x493268:skin::button,skin::bright,showRaster);
         paint(tiles,!showRaster?0x493268:skin::button,skin::bright,!showRaster);
-        if (!image || showRaster || !result.width || !result.height) return;
-        auto max=std::min(W/image->size.x,H/image->size.y);
-        auto w=image->size.x*max,h=image->size.y*max;
-        auto x=L+(W-w)*.5,y=B+(H-h)*.5;
-        auto dx=w/result.width,dy=h/result.height;
-        for (auto const& tile:result.tiles) {
-            auto const rgb=result.colors[tile.palette];
-            CCPoint from{float(x+tile.x*dx),float(y+tile.y*dy)},to{float(x+(tile.x+tile.w)*dx),float(y+(tile.y+tile.h)*dy)};
-            CCPoint q[]{from,{to.x,from.y},to,{from.x,to.y}};
-            preview->drawPolygon(q,4,ccc4f(rgb.r/255.f,rgb.g/255.f,rgb.b/255.f,rgb.a/255.f),0,ccc4f(0,0,0,0));
-        }
-        if (nativeShapes) for (auto const& shape:result.shapes) {
-            auto mask=nativeShapes->find(shape.key);
-            if (!mask) continue;
-            auto rgb=result.colors[shape.palette];
-            auto tint=ccc4f(rgb.r/255.f,rgb.g/255.f,rgb.b/255.f,rgb.a/255.f);
-            auto point=[&](unsigned u,unsigned v) {
-                auto p=rotate(Vec{(double(u)/picker::art::maskSize-.5)*shape.w*dx,
-                    (double(v)/picker::art::maskSize-.5)*shape.h*dy},shape.angle);
-                return CCPoint{float(x+shape.x*dx+p.x),float(y+shape.y*dy+p.y)};
-            };
-            for (unsigned row=0;row<picker::art::maskSize;++row) {
-                auto bits=mask->rows[row];
-                for (unsigned u=0;u<picker::art::maskSize;) {
-                    if (!(bits&(1u<<u))) {++u;continue;}
-                    auto end=u+1;
-                    while (end<picker::art::maskSize && bits&(1u<<end)) ++end;
-                    CCPoint quad[]{point(u,row),point(end,row),point(end,row+1),point(u,row+1)};
-                    preview->drawPolygon(quad,4,tint,0,ccc4f(0,0,0,0));u=end;
-                }
-            }
-        }
+    }
+    CCSprite* newPreview(std::vector<unsigned char> const& pixels,unsigned w,unsigned h) {
+        if (!w || !h || pixels.empty() || !image) return nullptr;
+        auto texture=picker::props::media::upload(pixels,w,h);
+        auto sprite=texture?CCSprite::createWithTexture(texture.data()):nullptr;
+        if (!sprite) return nullptr;
+        sprite->setPosition({L+W/2,B+H/2});
+        auto scale=std::min(W/image->size.x,H/image->size.y);
+        auto dim=sprite->getContentSize();
+        sprite->setScaleX(float(image->size.x*scale/dim.width));sprite->setScaleY(float(image->size.y*scale/dim.height));
+        sprite->setFlipY(true);sprite->setBlendFunc({GL_ONE,GL_ONE_MINUS_SRC_ALPHA});
+        m_mainLayer->addChild(sprite,2);
+        return sprite;
     }
     void updatePlan(float) {
-        if (!dirty) return;
-        dirty=false;
-        auto cells=unsigned(std::lround(12+quality->getValue()*148));
-        auto colors=unsigned(std::lround(3+palette->getValue()*29));
-        qualityReadout->setString(fmt::format("{} celdas / {} colores",cells,colors).c_str());
-        if (image && (cells!=prior || colors!=priorPalette)) {
-            result=picker::art::tile(image->rgba,image->w,image->h,cells,colors);
-            if (!nativeShapes) nativeShapes=picker::art::buildLibrary();
-            if (result.width && result.height && !nativeShapes->shapes.empty()) {
-                auto dx=image->size.x/result.width,dy=image->size.y/result.height;
-                picker::art::fitMasks(result,nativeShapes->shapes,.07-.048*quality->getValue(),dx/dy);
+        if (pending) {
+            if (!pending->ready.load(std::memory_order_acquire)) return;
+            auto done=std::move(pending);
+            if (done->image==image && !dirty) {
+                result=std::move(done->plan);prior=done->detail;priorPalette=done->palette;
+                if (converted) converted->removeFromParent();
+                converted=newPreview(done->pixels.rgba,done->pixels.w,done->pixels.h);
             }
-            auto maxW=nativeShapes->fill?nativeShapes->fill->width*25.:96.;
-            auto maxH=nativeShapes->fill?nativeShapes->fill->height*25.:96.;
-            picker::art::splitLongTiles(result,
-                unsigned(std::max(1.,std::floor(maxW*result.width/image->size.x))),
-                unsigned(std::max(1.,std::floor(maxH*result.height/image->size.y))));
-            prior=cells;priorPalette=colors;
+            if (worker.joinable()) worker.join();
+        } else if (!dirty) return;
+        dirty=false;
+        unsigned longest=image?std::max(image->w,image->h):32;
+        auto detail=quality->getValue(),colorDetail=palette->getValue();
+        auto cells=unsigned(std::lround(16+detail*detail*std::max(0.,double(longest)-16.)));
+        auto colors=unsigned(std::lround(8+colorDetail*colorDetail*376));
+        qualityReadout->setString(fmt::format("{} px / hasta {} colores",cells,colors).c_str());
+        if (image && (cells!=prior || colors!=priorPalette)) {
+            largeConfirmed=false;
+            if (!nativeShapes) nativeShapes=picker::art::buildLibrary();
+            pending=std::make_shared<Job>();
+            pending->image=image;pending->detail=cells;pending->palette=colors;
+            auto catalog=*nativeShapes;
+            worker=std::jthread([job=pending,library=std::move(catalog),detail,optimize=optimize](std::stop_token stop) {
+                try {
+                    auto const& input=*job->image;
+                    auto out=picker::art::tile(input.rgba,input.w,input.h,job->detail,job->palette,stop);
+                    if (out.width && out.height && !stop.stop_requested()) {
+                        auto aspect=(input.size.x/out.width)/(input.size.y/out.height);
+                        picker::art::fitMasks(out,library.shapes,.060-.056*detail,aspect,stop);
+                        if (!stop.stop_requested()) {
+                            auto scale=optimize?1.:picker::art::nativeArtScale(input,out,library);
+                            auto maxW=library.fill?library.fill->width*24.:90.;
+                            auto maxH=library.fill?library.fill->height*24.:90.;
+                            picker::art::splitLongTiles(out,
+                                unsigned(std::max(1.,std::floor(maxW*out.width/(input.size.x*scale)))),
+                                unsigned(std::max(1.,std::floor(maxH*out.height/(input.size.y*scale)))));
+                            job->pixels=picker::art::rasterPreview(out,library.shapes,aspect,stop);
+                            job->plan=std::move(out);
+                        }
+                    }
+                } catch (std::exception const&) {}
+                job->ready.store(true,std::memory_order_release);
+            });
+            save.item->setEnabled(false);paint(save,skin::button,skin::dim);
+            bounded(status,"Analizando colores, bordes y siluetas en segundo plano…",497);
+            counts->setString("Calculando…");redraw();return;
         }
         auto pieces=result.pieces();
         auto haveFill=result.tiles.empty() || (nativeShapes && nativeShapes->fill.has_value());
-        auto valid=image && pieces && haveFill && pieces<=1400 && (!optimize || pieces<image->originals);
+        auto valid=image && pieces && haveFill && (!optimize || pieces<image->originals);
         save.item->setEnabled(valid);
         paint(save,valid?skin::mint:skin::button,valid?skin::surface:skin::dim);
         counts->setString(!image?"Sin imagen":image->originals?
@@ -81,27 +100,30 @@ class ArtPanel final : public WorkspacePopup {
         auto msg=!error.empty()?error:!image?"Captura la seleccion para empezar.":
             !pieces?"El resultado no contiene pixeles visibles.":
             !haveFill?"No hay relleno compatible en el atlas activo. Revisa el paquete de texturas.":
-            pieces>1400?"Supera 1.400 piezas. Baja el detalle o el numero de colores.":
             !valid?"La copia no ahorra piezas con estos ajustes. Baja el detalle o usa Convertir arte.":
-            fmt::format("{} siluetas ajustadas. El original sigue intacto.",result.shapes.size());
+            fmt::format("{} siluetas ajustadas · {} colores{}",result.shapes.size(),result.colors.size(),
+                !optimize && picker::art::nativeArtScale(*image,result,*nativeShapes)>1.01?
+                " · Se amplía la pieza para conservar el detalle.":" · El original sigue intacto.");
         bounded(status,msg,497);redraw();
     }
     void imageReady(std::optional<picker::art::Image> next) {
         if (source) {source->removeFromParent();source=nullptr;}
-        image=std::move(next);prior=priorPalette=0;result={};
+        if (converted) {converted->removeFromParent();converted=nullptr;}
+        if (worker.joinable()) worker.request_stop();
+        image=next?std::make_shared<picker::art::Image>(std::move(*next)):nullptr;
+        prior=priorPalette=0;result={};largeConfirmed=false;
         if (image) {
-            auto texture=picker::props::media::upload(image->rgba,image->w,image->h);
-            if (texture) if (auto sprite=CCSprite::createWithTexture(texture.data())) {
-                sprite->setPosition({L+W/2,B+H/2});
-                auto dim=sprite->getContentSize();auto s=std::min(W/dim.width,H/dim.height);
-                sprite->setScale(s);sprite->setFlipY(true);sprite->setBlendFunc({GL_ONE,GL_ONE_MINUS_SRC_ALPHA});
-                m_mainLayer->addChild(sprite,2);source=sprite;
-            }
+            source=newPreview(image->rgba,image->w,image->h);
+        }
+        if (exact.item) {
+            exact.item->setEnabled(image && sourceFile.has_value());
+            paint(exact,image && sourceFile?0x493268:skin::button,image && sourceFile?skin::bright:skin::dim);
         }
         dirty=true;updatePlan(0);
     }
     void capture(CCObject*) {
         auto active=level.lock();if (!active || active.data()!=LevelEditorLayer::get()) return;
+        sourceFile.reset();
         imageReady(picker::art::selection(active.data(),error));
     }
     void choose(CCObject*) {
@@ -115,21 +137,48 @@ class ArtPanel final : public WorkspacePopup {
             auto picked=std::move(result).unwrap();
             auto active=self->level.lock();
             if (!picked || !active || active.data()!=LevelEditorLayer::get()) return;
-            self->imageReady(picker::art::file(active.data(),std::filesystem::path(picked->native()),self->error));
+            auto path=std::filesystem::path(picked->native());
+            auto next=picker::art::file(active.data(),path,self->error);
+            self->sourceFile=next?std::optional(std::move(path)):std::nullopt;
+            self->imageReady(std::move(next));
         });
     }
-    void slider(CCObject*) {dirty=true;}
+    void slider(CCObject*) {
+        dirty=true;largeConfirmed=false;
+        if (pending) worker.request_stop();
+    }
     void onOriginal(CCObject*) {showRaster=true;redraw();}
     void onTiles(CCObject*) {showRaster=false;redraw();}
     void structures(CCObject*) {onClose(nullptr);OptimizePanel::open({},{});}
     void exportArt(CCObject*) {
-        if (!image || !nativeShapes) return;
+        if (!image || !nativeShapes || pending || dirty) return;
         updatePlan(0);
+        if (result.pieces()>10000 && !largeConfirmed) {
+            largeConfirmed=true;
+            bounded(status,fmt::format("{} piezas; puede tardar. Pulsa Generar otra vez para confirmar.",result.pieces()),497);
+            return;
+        }
         auto active=level.lock();
         auto inserted=picker::art::exportNative(active.data(),*image,result,*nativeShapes,optimize);
-        if (!inserted.error.empty()) {error=inserted.error;dirty=true;updatePlan(0);return;}
+        if (!inserted.error.empty()) {bounded(status,inserted.error,497);return;}
         onClose(nullptr);
         Notification::create(fmt::format("{} piezas nativas. Ctrl+Z para deshacer.",inserted.objects),NotificationIcon::Success)->show();
+    }
+    void pasteExact(CCObject*) {
+        auto active=level.lock();
+        if (!active || active.data()!=LevelEditorLayer::get() || !image || !sourceFile) return;
+        auto& library=picker::props::Library::get();
+        std::shared_ptr<picker::props::Media> preview;
+        std::string message;
+        auto id=library.import(*sourceFile,0,message,preview);
+        auto preset=library.lookup(id);
+        if (!preset) {bounded(status,message,497);return;}
+        auto art=*preset;
+        art.width=std::max(1.,image->size.x);art.height=std::max(1.,image->size.y);
+        if (!library.place(active.data(),art,message)) {bounded(status,message,497);return;}
+        library.update(std::move(art));
+        onClose(nullptr);
+        Notification::create("Imagen original colocada como objeto local.",NotificationIcon::Success)->show();
     }
     bool init(LevelEditorLayer* editor,bool useOptimization) {
         optimize=useOptimization;level=WeakRef<LevelEditorLayer>(editor);
@@ -140,16 +189,18 @@ class ArtPanel final : public WorkspacePopup {
             CCPoint t[]{{x,y},{std::min(x+9,L+W),y},{std::min(x+9,L+W),std::min(y+9,B+H)},{x,std::min(y+9,B+H)}};
             grid->drawPolygon(t,4,(int((y-B)/9)+int((x-L)/9))%2?ccc4f(.17f,.14f,.22f,1):ccc4f(.12f,.10f,.17f,1),0,ccc4f(0,0,0,0));
         }
-        preview=CCDrawNode::create();m_mainLayer->addChild(preview,1);
         chip("Capturar seleccion",111,232,168,22,menu_selector(ArtPanel::capture));
         if (optimize) chip("Estructuras / objetos",111,203,168,22,menu_selector(ArtPanel::structures));
-        else chip("Abrir PNG / JPEG",111,203,168,22,menu_selector(ArtPanel::choose));
+        else {
+            chip("Abrir PNG / JPEG",67,203,93,22,menu_selector(ArtPanel::choose));
+            exact=chip("Imagen local",164,203,90,22,menu_selector(ArtPanel::pasteExact));
+        }
         label("DETALLE",39,170,8.f,skin::dim,true);
         quality=Slider::create(this,menu_selector(ArtPanel::slider),.62f);
         palette=Slider::create(this,menu_selector(ArtPanel::slider),.62f);
         if (!quality || !palette) return false;
         quality->setPosition({115,154});palette->setPosition({115,107});
-        quality->setValue(optimize?.63f:.78f);palette->setValue(.7f);
+        quality->setValue(optimize?.80f:1.f);palette->setValue(.84f);
         for (auto slider:{quality,palette}) {slider->setLiveDragging(true);m_mainLayer->addChild(slider,1);}
         label("PALETA",39,125,8.f,skin::dim,true);
         qualityReadout=label("",112,86,8.f,skin::dim);
@@ -161,7 +212,7 @@ class ArtPanel final : public WorkspacePopup {
         capture(nullptr);schedule(schedule_selector(ArtPanel::updatePlan),.11f);
         return true;
     }
-    void onExit() override {closed=true;WorkspacePopup::onExit();}
+    void onExit() override {closed=true;if(worker.joinable())worker.request_stop();WorkspacePopup::onExit();}
 public:
     static void open(bool optimize) {
         auto editor=picker::preview::editorLayer();

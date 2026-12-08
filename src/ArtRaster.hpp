@@ -9,6 +9,7 @@
 #include <vector>
 #include <numbers>
 #include <optional>
+#include <stop_token>
 
 namespace picker::art {
 struct Color {
@@ -49,13 +50,12 @@ inline void rectangles(Plan& out) {
         prior=std::move(row);
     }
 }
-inline void splitLongTiles(Plan& plan,unsigned maxW,unsigned maxH,std::size_t limit=1401) {
+inline void splitLongTiles(Plan& plan,unsigned maxW,unsigned maxH) {
     maxW=std::max(1u,maxW);maxH=std::max(1u,maxH);
     std::vector<Tile> split;
     for (auto const& tile:plan.tiles)
         for (unsigned y=0;y<tile.h;y+=maxH) for (unsigned x=0;x<tile.w;x+=maxW) {
             split.push_back({tile.x+x,tile.y+y,std::min(maxW,tile.w-x),std::min(maxH,tile.h-y),tile.palette});
-            if (split.size()>=limit) {plan.tiles=std::move(split);return;}
         }
     plan.tiles=std::move(split);
 }
@@ -63,10 +63,12 @@ inline unsigned distance(Color a,Color b) {
     auto d=[](unsigned x,unsigned y){auto v=int(x)-int(y);return unsigned(v*v);};
     return 2*d(a.r,b.r)+3*d(a.g,b.g)+2*d(a.b,b.b)+3*d(a.a,b.a);
 }
-inline Plan tile(std::span<unsigned char const> rgba,unsigned w,unsigned h,unsigned resolution,unsigned maxColors) {
+inline unsigned colorKey(Color c) {return (c.r<<24)|(c.g<<16)|(c.b<<8)|c.a;}
+inline Plan tile(std::span<unsigned char const> rgba,unsigned w,unsigned h,unsigned resolution,unsigned maxColors,
+    std::stop_token stop={}) {
     if (!w || !h || w>4096 || h>4096 || rgba.size()!=std::size_t(w)*h*4) return {};
-    resolution=std::clamp(resolution,4u,180u);
-    maxColors=std::clamp(maxColors,2u,40u);
+    resolution=std::clamp(resolution,4u,2048u);
+    maxColors=std::clamp(maxColors,2u,384u);
     Plan out;
     auto step=std::max(1u,(std::max(w,h)+resolution-1)/resolution);
     out.width=(w+step-1)/step;out.height=(h+step-1)/step;
@@ -74,7 +76,11 @@ inline Plan tile(std::span<unsigned char const> rgba,unsigned w,unsigned h,unsig
     sampled.reserve(out.width*out.height);
     struct Bucket {unsigned count=0;Color sum;};
     std::unordered_map<unsigned,Bucket> histogram;
-    for (unsigned y=0;y<h;y+=step) for (unsigned x=0;x<w;x+=step) {
+    std::unordered_map<unsigned,unsigned> exact;
+    bool keepExact=true;
+    for (unsigned y=0;y<h;y+=step) {
+        if (stop.stop_requested()) return {};
+        for (unsigned x=0;x<w;x+=step) {
         std::uint64_t r=0,g=0,b=0,a=0,n=0;
         for (unsigned py=y;py<std::min(h,y+step);++py) for (unsigned px=x;px<std::min(w,x+step);++px) {
             auto i=(std::size_t(py)*w+px)*4;
@@ -82,7 +88,7 @@ inline Plan tile(std::span<unsigned char const> rgba,unsigned w,unsigned h,unsig
             r+=rgba[i];g+=rgba[i+1];b+=rgba[i+2];a+=rgba[i+3];++n;
         }
         Color c;
-        if (a>=n*24) {
+        if (a>=n*(step==1?1u:12u)) {
             auto straight=[&](auto col) {return static_cast<unsigned>(std::min<std::uint64_t>(255,(col*255+a/2)/a));};
             c={straight(r),straight(g),straight(b),static_cast<unsigned>((a+n/2)/n)};
             if (step>1) {
@@ -103,12 +109,24 @@ inline Plan tile(std::span<unsigned char const> rgba,unsigned w,unsigned h,unsig
                 }
                 if (best!=~0u && best>1500) c=representative;
             }
-            auto k=(c.r/24<<12)|(c.g/24<<8)|(c.b/24<<4)|(c.a/24);
+            if (keepExact && !exact.contains(colorKey(c))) {
+                if (out.colors.size()<maxColors) {
+                    exact.emplace(colorKey(c),static_cast<unsigned>(out.colors.size()));
+                    out.colors.push_back(c);
+                } else keepExact=false;
+            }
+            auto k=(c.r/12<<15)|(c.g/12<<10)|(c.b/12<<5)|(c.a/12);
             auto& bucket=histogram[k];
             ++bucket.count;bucket.sum.r+=c.r;bucket.sum.g+=c.g;bucket.sum.b+=c.b;bucket.sum.a+=c.a;
         }
         sampled.push_back(c);
+        }
     }
+    if (keepExact) {
+        for (auto c:sampled) out.cells.push_back(c.a?static_cast<int>(exact.at(colorKey(c))):-1);
+        rectangles(out);return out;
+    }
+    out.colors.clear();
     struct Sample {Color c;unsigned n,key;};
     std::vector<Sample> points;
     for (auto const& [key,b]:histogram)
@@ -120,6 +138,7 @@ inline Plan tile(std::span<unsigned char const> rgba,unsigned w,unsigned h,unsig
     std::vector<double> weights;
     for (auto const& point:points) weights.push_back(std::sqrt(double(point.n)));
     while (out.colors.size()<maxColors && out.colors.size()<points.size()) {
+        if (stop.stop_requested()) return {};
         double best=0.;
         std::size_t winner=0;
         for (std::size_t i=0;i<points.size();++i) {
@@ -130,47 +149,56 @@ inline Plan tile(std::span<unsigned char const> rgba,unsigned w,unsigned h,unsig
         if (!best) break;
         out.colors.push_back(points[winner].c);
     }
+    std::unordered_map<unsigned,int> assigned;
     auto closest=[&](Color c) {
         if (!c.a) return -1;
+        unsigned key=colorKey({c.r&0xFC,c.g&0xFC,c.b&0xFC,c.a&0xFC});
+        if (auto it=assigned.find(key);it!=assigned.end()) return it->second;
         auto color=std::ranges::min_element(out.colors,{},[&](Color p){return distance(p,c);});
-        return static_cast<int>(color-out.colors.begin());
+        auto index=static_cast<int>(color-out.colors.begin());
+        assigned.emplace(key,index);return index;
     };
-    for (auto c:sampled) out.cells.push_back(closest(c));
+    for (unsigned y=0;y<out.height;++y) {
+        if (stop.stop_requested()) return {};
+        for (unsigned x=0;x<out.width;++x) out.cells.push_back(closest(sampled[y*out.width+x]));
+    }
     rectangles(out);
     return out;
 }
 
 // Replace a monochrome component with a deformed native mask only when it
 // covers the same silhouette, does not overlap other colors and saves pieces.
-inline void fitMasks(Plan& out,std::span<Mask const> masks,double tolerance,double cellAspect=1.) {
+inline void fitMasks(Plan& out,std::span<Mask const> masks,double tolerance,double cellAspect=1.,
+    std::stop_token stop={}) {
     if (!out.width || !out.height || out.cells.size()!=std::size_t(out.width)*out.height || masks.empty()) return;
     auto original=out.tiles;
     auto cells=out.cells;
     std::vector<int> visited(cells.size(),-1);
-    std::vector<unsigned> pieceCount;
-    std::vector<std::vector<unsigned>> components;
+    std::vector<unsigned> queue;
+    std::vector<unsigned char> starts(cells.size(),0);
     auto w=out.width,h=out.height;
+    for (auto t:out.tiles) starts[t.y*w+t.x]=1;
+    unsigned budget=6200000;
+    int component=0;
     for (unsigned i=0;i<cells.size();++i) {
+        if (stop.stop_requested() || budget==0) break;
         if (cells[i]<0 || visited[i]>=0) continue;
-        auto k=static_cast<int>(components.size());
-        auto& queue=components.emplace_back(1,i);visited[i]=k;
+        ++component;
+        queue.clear();queue.push_back(i);visited[i]=component;
+        unsigned pieceCount=0;
         for (std::size_t j=0;j<queue.size();++j) {
             auto p=queue[j],x=p%w,y=p/w;
+            pieceCount+=starts[p];
             auto add=[&](unsigned next) {
-                if (cells[next]==cells[i] && visited[next]<0) {visited[next]=k;queue.push_back(next);}
+                if (cells[next]==cells[i] && visited[next]<0) {visited[next]=component;queue.push_back(next);}
             };
             if (x) add(p-1);
             if (x+1<w) add(p+1);
             if (y) add(p-w);
             if (y+1<h) add(p+w);
         }
-    }
-    pieceCount.resize(components.size());
-    for (auto tile:original) ++pieceCount[visited[tile.y*w+tile.x]];
-    unsigned budget=3600000;
-    for (std::size_t component=0;component<components.size();++component) {
-        auto const& set=components[component];
-        if (set.size()<12 || pieceCount[component]<2) continue;
+        auto const& set=queue;
+        if (set.size()<12 || pieceCount<2) continue;
         double meanX=0,meanY=0,varX=0,varY=0,cov=0;
         for (auto p:set) {meanX+=(p%w+.5)*cellAspect;meanY+=p/w+.5;}
         meanX/=set.size();meanY/=set.size();
@@ -181,8 +209,9 @@ inline void fitMasks(Plan& out,std::span<Mask const> masks,double tolerance,doub
         auto pca=.5*std::atan2(2*cov,varX-varY);
         constexpr auto right=std::numbers::pi/2;
         std::array angles{0.,right,2*right,3*right,pca,pca+right,pca+2*right,pca+3*right};
-        double best=std::clamp(tolerance,.015,.10)*set.size()+.01;
+        double best=std::clamp(tolerance,.001,.10)*set.size()+.01;
         std::optional<Shape> selected;
+        Mask const* bestMask=nullptr;
         for (auto angle:angles) {
             auto c=std::cos(angle),s=std::sin(angle);
             double lx=1e8,ly=1e8,hx=-1e8,hy=-1e8;
@@ -211,7 +240,7 @@ inline void fitMasks(Plan& out,std::span<Mask const> masks,double tolerance,doub
                     auto dx=(x+.5)*cellAspect-cx,dy=y+.5-cy;
                     if (!hit(mask,.5+(c*dx+s*dy)/sw,.5+(-s*dx+c*dy)/sh)) continue;
                     auto index=y*w+x;
-                    if (visited[index]==int(component)) ++matched;
+                    if (visited[index]==component) ++matched;
                     else if (cells[index]>=0) {overlap=true;break;}
                     else ++extra;
                 }
@@ -220,16 +249,70 @@ inline void fitMasks(Plan& out,std::span<Mask const> masks,double tolerance,doub
                     best=error;
                     selected=Shape{mask.key,unsigned(cells[set.front()]),cx/cellAspect,cy,sw/cellAspect,sh,
                         -angle*180./std::numbers::pi};
+                    bestMask=&mask;
                 }
             }
             if (!budget) break;
         }
         if (selected) {
-            for (auto p:set) out.cells[p]=-1;
+            const auto a=-selected->angle*std::numbers::pi/180.,c=std::cos(a),s=std::sin(a);
+            for (auto p:set) {
+                auto x=(p%w+.5-selected->x)*cellAspect,y=p/w+.5-selected->y;
+                if (hit(*bestMask,.5+(c*x+s*y)/(selected->w*cellAspect),.5+(-s*x+c*y)/selected->h))
+                    out.cells[p]=-1;
+            }
             out.shapes.push_back(*selected);
         }
         if (!budget) break;
     }
-    if (!out.shapes.empty()) rectangles(out);
+    if (!out.shapes.empty()) {
+        rectangles(out);
+        if (out.pieces()>=original.size()) {out.tiles=std::move(original);out.cells=std::move(cells);out.shapes.clear();}
+    }
+}
+
+struct Preview { unsigned w=0,h=0;std::vector<unsigned char> rgba; };
+
+inline Preview rasterPreview(Plan const& plan,std::span<Mask const> masks,double aspect,std::stop_token stop={}) {
+    Preview pixels;
+    if (!plan.width || !plan.height || plan.cells.empty()) return pixels;
+    auto k=std::min(1.,768./std::max(plan.width,plan.height));
+    pixels.w=std::max(1u,static_cast<unsigned>(std::lround(plan.width*k)));
+    pixels.h=std::max(1u,static_cast<unsigned>(std::lround(plan.height*k)));
+    auto dx=double(plan.width)/pixels.w,dy=double(plan.height)/pixels.h;
+    pixels.rgba.resize(std::size_t(pixels.w)*pixels.h*4);
+    auto blend=[&](unsigned x,unsigned y,Color color) {
+        auto dst=pixels.rgba.data()+(std::size_t(y)*pixels.w+x)*4;
+        unsigned inv=255u-color.a;
+        for(unsigned i=0;i<3;++i) dst[i]=static_cast<unsigned char>(
+            ((i==0?color.r:i==1?color.g:color.b)*color.a+unsigned(dst[i])*inv+127)/255);
+        dst[3]=static_cast<unsigned char>(color.a+(unsigned(dst[3])*inv+127)/255);
+    };
+    for(unsigned y=0;y<pixels.h;++y) {
+        if (stop.stop_requested()) return {};
+        for(unsigned x=0;x<pixels.w;++x) {
+            auto index=plan.cells[std::min(plan.height-1,unsigned((y+.5)*dy))*plan.width+
+                std::min(plan.width-1,unsigned((x+.5)*dx))];
+            if(index>=0) blend(x,y,plan.colors[unsigned(index)]);
+        }
+    }
+    for (auto const& shape:plan.shapes) {
+        if (stop.stop_requested()) return {};
+        auto mask=std::ranges::find(masks,shape.key,&Mask::key);
+        if (mask==masks.end()) continue;
+        auto a=-shape.angle*std::numbers::pi/180.,c=std::cos(a),s=std::sin(a);
+        auto rx=(std::abs(c)*shape.w+std::abs(s)*shape.h/aspect)*.5;
+        auto ry=(std::abs(s)*shape.w*aspect+std::abs(c)*shape.h)*.5;
+        for (int y=std::max(0,int(std::floor((shape.y-ry)/dy)));y<std::min(int(pixels.h),int(std::ceil((shape.y+ry)/dy)));++y)
+            for (int x=std::max(0,int(std::floor((shape.x-rx)/dx)));x<std::min(int(pixels.w),int(std::ceil((shape.x+rx)/dx)));++x) {
+                unsigned covered=0;
+                for (double oy:{.25,.75}) for (double ox:{.25,.75}) {
+                    auto u=((x+ox)*dx-shape.x)*aspect,v=(y+oy)*dy-shape.y;
+                    covered+=hit(*mask,.5+(c*u+s*v)/(shape.w*aspect),.5+(-s*u+c*v)/shape.h);
+                }
+                if (covered) {auto color=plan.colors[shape.palette];color.a=color.a*covered/4;blend(x,y,color);}
+            }
+    }
+    return pixels;
 }
 }
