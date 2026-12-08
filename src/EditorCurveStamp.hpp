@@ -24,6 +24,8 @@ class CurveStampDraft final : public CCNode {
     unsigned fillCount=0;
     double thickness=4.;
     std::optional<std::size_t> selectedPoint;
+    std::optional<CurveHit> selectedHandle;
+    int selectedEnd=-1;
     struct Draft {
         std::vector<WeakRef<GameObject>> actors;
         std::vector<Pose> originals;
@@ -134,15 +136,12 @@ class CurveStampDraft final : public CCNode {
         auto show=editing && active() && layer() && layer()->m_objectLayer && layer()->m_playbackMode==PlaybackMode::Not;
         quick->setVisible(show);
         if (!show) return;
-        auto zoom=std::max(.08f,std::abs(layer()->m_objectLayer->getScaleX()));
         auto p=selectedPoint && *selectedPoint<curve.knots.size()?knotPoint(a,b,curve.knots[*selectedPoint]):bezier(a,b,curve,.5);
+        if (selectedEnd>=0) p=selectedEnd==0?a:b;
+        else if (!selectedPoint && selectedHandle) p=curveControlPoint(a,b,curve,*selectedHandle);
         auto canvas=layer()->m_objectLayer;
-        auto screen=CCDirector::sharedDirector()->getWinSize();
-        auto world=canvas->convertToWorldSpace(cp(p));world.y+=29;
-        world.x=std::clamp(world.x,std::min(83.f,screen.width*.5f),std::max(screen.width-83.f,screen.width*.5f));
-        world.y=std::clamp(world.y,std::min(54.f,screen.height*.5f),std::max(screen.height-28.f,screen.height*.5f));
-        quick->setScale(1.f/zoom);quick->setPosition(canvas->convertToNodeSpace(world));
         minusPoint->setVisible(selectedPoint.has_value());minusPoint->setEnabled(selectedPoint.has_value());
+        anchorCurveControls(quick,canvas,cp(p),ui->m_toolbarHeight);
     }
     void action(CCObject* sender) {
         auto tag=static_cast<CCNode*>(sender)->getTag();
@@ -162,7 +161,7 @@ class CurveStampDraft final : public CCNode {
         } else if (tag==7) {
             setEditing(false);
         } else if (selectedPoint) {
-            joinCurve(a,b,curve,*selectedPoint);selectedPoint.reset();endDrag();paint();
+            joinCurve(a,b,curve,*selectedPoint);selectedPoint.reset();selectedHandle.reset();endDrag();paint();
         }
     }
     void paint() {
@@ -261,7 +260,7 @@ public:
         actors=std::move(draft.actors);originals=std::move(draft.originals);
         a=draft.a;b=draft.b;curve=std::move(draft.curve);tangent=draft.tangent;
         roundCaps=draft.roundCaps;quality=draft.quality;fillCount=draft.fillCount;thickness=draft.thickness;
-        editing=true;selectedPoint.reset();endDrag();
+        editing=true;selectedPoint.reset();selectedHandle.reset();selectedEnd=-1;endDrag();
     }
     bool begin(unsigned fill=0) {
         auto editor=layer();
@@ -282,7 +281,7 @@ public:
         }
         if (active() && parked.size()>=15) {status="Hay 16 borradores en el lienzo.";return false;}
         if (active()) parked.push_back(snapshot());
-        actors.clear();curve={};selectedPoint.reset();endDrag();
+        actors.clear();curve={};selectedPoint.reset();selectedHandle.reset();selectedEnd=-1;endDrag();
         fillCount=fill;a=fill?poses[0].p:center(poses);b=fill?poses[1].p:a+Vec{240.,0.};
         if (fill) {chosen.resize(1);poses.resize(1);tangent=false;}
         for (auto object:chosen) actors.emplace_back(object);
@@ -308,6 +307,7 @@ public:
             grabbed.reset();endpoint=-1;
             if (shift?joinCurve(a,b,curve,hit->index):splitCurve(a,b,curve,hit->index,hit->t)) {
                 selectedPoint=shift?std::nullopt:std::optional(hit->index);
+                selectedHandle.reset();selectedEnd=-1;
                 status=fmt::format("{} tramos en la curva.",curve.knots.size()+1);
                 paint();
             }
@@ -320,11 +320,13 @@ public:
             grabbed=hitCurve(a,b,curve,point,radius,true,!shift,shift);
             if (!grabbed) return false;
             selectedPoint=grabbed->part==CurvePart::Knot?std::optional(grabbed->index):std::nullopt;
+            selectedEnd=-1;selectedHandle=grabbed;
             dragCurve=curve;dragStart=point;
             placeQuick(0.f);
             return true;
         }
-        dragStart=point;
+        selectedEnd=endpoint;selectedPoint.reset();selectedHandle.reset();
+        dragStart=point;placeQuick(0.f);
         return true;
     }
     void drag(CCPoint world) {
@@ -372,7 +374,7 @@ public:
         if (view.data()) view->removeFromParent();
         unschedule(schedule_selector(CurveStampDraft::placeQuick));
         view=nullptr;guide=nullptr;quick=nullptr;minusPoint=nullptr;parked.clear();ghosts.clear();ghostSources.clear();
-        actors.clear();originals.clear();curve={};grabbed.reset();selectedPoint.reset();endpoint=-1;editing=false;
+        actors.clear();originals.clear();curve={};grabbed.reset();selectedPoint.reset();selectedHandle.reset();endpoint=-1;selectedEnd=-1;editing=false;
     }
     void onExit() override {clear();CCNode::onExit();}
 };

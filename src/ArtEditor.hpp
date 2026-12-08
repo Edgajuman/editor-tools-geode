@@ -3,6 +3,7 @@
 #include <Geode/cocos/misc_nodes/CCRenderTexture.h>
 #include <Geode/cocos/platform/CCImage.h>
 #include "ArtRaster.hpp"
+#include <bit>
 
 namespace picker::art {
 using namespace geode::prelude;
@@ -12,6 +13,68 @@ struct Image {
     unsigned originals=0;
     std::vector<unsigned char> rgba;
 };
+struct Library {
+    std::optional<Mask> fill;
+    std::vector<Mask> shapes;
+    Mask const* find(int key) const {
+        auto it=std::ranges::find(shapes,key,&Mask::key);
+        return it==shapes.end()?nullptr:&*it;
+    }
+};
+inline Library buildLibrary() {
+    Library out;
+    auto toolbox=ObjectToolbox::sharedState();
+    if (!toolbox) return out;
+    editor::SpriteShapes shapes;
+    // Known shape/pixel-art families only. The atlas and object type are
+    // verified at run time; a missing texture never becomes a fatal error.
+    constexpr std::array candidates{3627,3638,916,917,1964,1965,1966,1967,1968,1969,1970,1971,
+        1972,1973,1974,1975,1976,1977,1978,1979,1980,1981,1982,1983,1984,1985,
+        3621,3637,3628,3622,3623,3624,3625,3626,3629,3630,3631,3632,3633,3634,3635,3636,
+        3355,3399,3400,3092,211};
+    for (auto key:candidates) {
+        auto name=toolbox->intKeyToFrame(key);
+        if (!name || !*name || !CCSpriteFrameCache::sharedSpriteFrameCache()->spriteFrameByName(name)) continue;
+        auto object=GameObject::createWithKey(key);
+        if (!object) continue;
+        object->firstSetup();object->customSetup();
+        if (object->isTrigger() || object->getType()!=GameObjectType::Decoration) continue;
+        object->addColorSprite(std::string(name));
+        object->setupCustomSprites(std::string(name));
+        if (!object->m_baseColor && !object->m_detailColor) continue;
+        auto sprite=object;
+        auto shape=shapes.inspect(sprite);
+        if (!shape || !shape->simpleInk) continue;
+        static_assert(opt::Silhouette::resolution==maskSize);
+        auto size=object->getContentSize();
+        if (!(size.width>=1 && size.height>=1)) continue;
+        Mask item{key,size.width,size.height,shape->rows};
+        unsigned fill=0;
+        for (auto bits:item.rows) fill+=std::popcount(bits);
+        if (fill>=maskSize*maskSize-3 && !out.fill) out.fill=item;
+        else if (fill>=28 && fill<maskSize*maskSize-14 && out.shapes.size()<16 &&
+            std::ranges::none_of(out.shapes,[&](Mask const& mask){return mask.rows==item.rows;})) out.shapes.push_back(item);
+    }
+    if (!out.fill) {
+        // Some stock colorable sprites are loaded into a non-readable atlas.
+        // Use the game-registered square initialized like a native placement.
+        for (auto key:{3627,3638,1964,917}) {
+            auto frame=toolbox->intKeyToFrame(key);
+            if (!frame || !*frame || !CCSpriteFrameCache::sharedSpriteFrameCache()->spriteFrameByName(frame)) continue;
+            auto object=GameObject::createWithKey(key);
+            if (!object) continue;
+            object->firstSetup();object->customSetup();
+            if (object->isTrigger() || object->getType()!=GameObjectType::Decoration) continue;
+            object->addColorSprite(std::string(frame));
+            object->setupCustomSprites(std::string(frame));
+            auto size=object->getContentSize();
+            if (size.width<=0 || size.height<=0 || (!object->m_baseColor && !object->m_detailColor)) continue;
+            Mask m{key,size.width,size.height,{}};
+            m.rows.fill((1u<<maskSize)-1u);out.fill=m;break;
+        }
+    }
+    return out;
+}
 
 inline std::optional<Image> selection(LevelEditorLayer* layer,std::string& error) {
     if (!layer || layer->m_playbackMode!=PlaybackMode::Not) {error="Deten el playtest antes de capturar.";return {};}
@@ -101,20 +164,14 @@ inline std::optional<Image> file(LevelEditorLayer* layer,std::filesystem::path c
     error.clear();return image;
 }
 
-inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,Plan const& plan,bool optimize) {
+inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,Plan const& plan,Library const& library,bool optimize) {
     if (!layer || layer!=LevelEditorLayer::get() || layer->m_playbackMode!=PlaybackMode::Not ||
         !layer->m_effectManager || !layer->m_levelSettings || !layer->m_levelSettings->m_effectManager)
         return {0,0,"El editor ya no esta disponible."};
-    if (plan.tiles.empty() || plan.tiles.size()>1400 || !plan.width || !plan.height)
+    if (!plan.pieces() || plan.pieces()>1400 || !plan.width || !plan.height)
         return {0,0,"Usa una calidad menor: el limite es de 1.400 piezas."};
-    if (optimize && plan.tiles.size()>=image.originals) return {0,0,"Reduce la calidad hasta obtener menos objetos que el original."};
-    constexpr int pixelID=917;
-    auto pixel=GameObject::createWithKey(pixelID);
-    if (!pixel || pixel->getType()==GameObjectType::Solid || pixel->getType()==GameObjectType::Hazard ||
-        (!editor::spriteFor(pixel,editor::Part::Base) && !editor::spriteFor(pixel,editor::Part::Detail)))
-        return {0,0,"El juego no pudo cargar una pieza decorativa con color."};
-    auto dim=pixel->getContentSize();
-    if (dim.width<=0 || dim.height<=0) return {0,0,"La pieza de pixel art no esta disponible."};
+    if (optimize && plan.pieces()>=image.originals) return {0,0,"No se encontraron ahorros con este detalle."};
+    if (!plan.tiles.empty() && !library.fill) return {0,0,"No se pudo cargar ningun relleno decorativo del atlas de este juego."};
     auto used=editor::channelUsage(layer);
     auto live=layer->m_effectManager,saved=layer->m_levelSettings->m_effectManager;
     struct Reservation {int id=0;ColorAction* live=nullptr,*saved=nullptr;Color color;};
@@ -132,16 +189,26 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
     if (image.originals) origin.x+=image.size.x+36.;
     auto dx=image.size.x/plan.width,dy=image.size.y/plan.height;
     std::string objectString;
-    for (auto const& t:plan.tiles) {
-        auto center=origin+studio::Vec{dx*(t.x+t.w*.5),dy*(t.y+t.h*.5)};
-        auto sx=t.w*dx/dim.width,sy=t.h*dy/dim.height;
+    auto append=[&](Mask const& shape,unsigned color,double x,double y,double w,double h,double angle) {
+        auto center=origin+studio::Vec{dx*x,dy*y};
+        auto sx=w*dx/shape.width,sy=h*dy/shape.height;
         if (sx<.015 || sy<.015 || sx>30 || sy>30 || std::abs(center.x)>1900000 || std::abs(center.y)>1900000)
-            return {0,0,"La escala nativa no admite una pieza de ese tamano. Ajusta la calidad."};
-        auto channel=palette[t.palette].id;
-        objectString+=fmt::format("1,{},2,{:.9g},3,{:.9g},21,{},22,{},128,{:.9g},129,{:.9g};",
-            pixelID,center.x,center.y,channel,channel,sx,sy);
+            return false;
+        auto channel=palette[color].id;
+        objectString+=fmt::format("1,{},2,{:.9g},3,{:.9g},6,{:.8g},21,{},22,{},128,{:.9g},129,{:.9g};",
+            shape.key,center.x,center.y,angle,channel,channel,sx,sy);
+        return true;
+    };
+    for (auto const& t:plan.tiles) {
+        if (!append(*library.fill,t.palette,t.x+t.w*.5,t.y+t.h*.5,t.w,t.h,0.))
+            return {0,0,"El juego no admite la escala de una pieza. Ajusta el detalle."};
     }
-    auto result=studio::insertPattern(layer,objectString,static_cast<unsigned>(plan.tiles.size()));
+    for (auto const& shape:plan.shapes) {
+        auto native=library.find(shape.key);
+        if (!native || !append(*native,shape.palette,shape.x,shape.y,shape.w,shape.h,shape.angle))
+            return {0,0,"No se pudo reconstruir una silueta con esa escala."};
+    }
+    auto result=studio::insertPattern(layer,objectString,static_cast<unsigned>(plan.pieces()));
     if (!result.error.empty()) return result;
     for (auto& entry:palette) {
         auto install=[&](GJEffectManager* manager,ColorAction* action) {

@@ -78,7 +78,7 @@ struct Preset {
     double width=60,height=60,hitWidth=30,hitHeight=30,pulse=.35;
     double opacity=1.;
     int referenceOrder=0;
-    bool visible=true,behindGrid=false;
+    bool visible=true,behindGrid=false,listed=true;
 };
 struct Placement {
     Preset art;
@@ -111,7 +111,7 @@ class Library {
             if (array.isOk()) for (auto const& row:array.unwrap()) if (!visitor(row)) break;
         };
         each("assets",[&](matjson::Value const& row) {
-            if (presets.size()>=40) return false;
+            if (presets.size()>=160) return false;
             auto id=get(row,"id");
             if (!validFileId(id) || lookup(id)) return true;
             Preset p;
@@ -124,6 +124,7 @@ class Library {
             if (!row.get<bool>("opacityV2").unwrapOr(false) && p.opacity==.55) p.opacity=1.;
             p.referenceOrder=std::clamp(row.get<int>("referenceOrder").unwrapOrDefault(),-500,500);
             p.visible=row.get<bool>("visible").unwrapOr(true);
+            p.listed=row.get<bool>("listed").unwrapOr(true);
             presets.push_back(std::move(p));
             return true;
         });
@@ -157,6 +158,28 @@ public:
     static Library& get() { static Library value; return value; }
     auto const& assets() const { return presets; }
     auto const& bindings() const { return placements; }
+    bool hasRoom() const {
+        return presets.size()<160 && std::ranges::count(presets,true,&Preset::listed)<40;
+    }
+    unsigned usage(std::string_view id) const {
+        return static_cast<unsigned>(std::ranges::count_if(placements,[&](auto const& p){return p.art.id==id;}));
+    }
+    bool removePreset(std::string const& id,std::string& status) {
+        auto item=std::ranges::find(presets,id,&Preset::id);
+        if (item==presets.end() || !item->listed || !validFileId(id)) return false;
+        auto used=usage(id);
+        if (used) {
+            item->listed=false;save();
+            status=fmt::format("Quitado de la lista; se conservan {} colocaciones registradas.",used);
+            return true;
+        }
+        std::error_code ec;
+        std::filesystem::remove(file(id),ec);
+        if (ec) {status="Windows no pudo borrar el archivo. Cierra cualquier programa que lo use y reintenta.";return false;}
+        loaded.erase(id);presets.erase(item);save();
+        status="Archivo eliminado de la biblioteca local.";
+        return true;
+    }
     Preset const* lookup(std::string_view id) const {
         auto it=std::ranges::find(presets,id,[](auto const& p){return std::string_view(p.id);});
         return it==presets.end()?nullptr:&*it;
@@ -168,6 +191,7 @@ public:
             row["id"]=p.id;row["name"]=p.label;row["kind"]=static_cast<int>(p.kind);
             row["w"]=p.width;row["h"]=p.height;row["hitW"]=p.hitWidth;row["hitH"]=p.hitHeight;row["pulse"]=p.pulse;row["opacity"]=p.opacity;
             row["referenceOrder"]=p.referenceOrder;row["visible"]=p.visible;row["opacityV2"]=true;
+            row["listed"]=p.listed;
             assets.push_back(std::move(row));
         }
         for (auto const& p:placements) {
@@ -203,7 +227,7 @@ public:
         art.behindGrid=!art.behindGrid;save();return art.behindGrid;
     }
     std::string import(std::filesystem::path const& source,unsigned maxFrames,std::string& error,std::shared_ptr<Media>& preview) {
-        if (presets.size()>=40) {error="La biblioteca admite hasta 40 imagenes.";return {};}
+        if (!hasRoom()) {error="La biblioteca alcanzo su limite de archivos locales.";return {};}
         auto bytes=read(source);
         Bytes sampled;
         preview=media::decode(bytes,maxFrames,&sampled);
@@ -238,7 +262,7 @@ public:
         return id;
     }
     std::string importVideo(std::filesystem::path const& source,Bytes bytes,Kind kind,std::string& error,std::shared_ptr<Media>& preview) {
-        if (presets.size()>=40) {error="La biblioteca admite hasta 40 imagenes o referencias.";return {};}
+        if (!hasRoom()) {error="La biblioteca alcanzo su limite de archivos locales.";return {};}
         if (bytes.empty() || bytes.size()>videoPayloadLimit) return {};
         preview=media::decode(bytes);
         if (!preview) {error="El video produjo un formato local no valido.";return {};}
@@ -474,7 +498,7 @@ class Overlay final : public CCNode {
     void deferred(float) {rebuild();}
     void queue() {
         unschedule(schedule_selector(Overlay::deferred));
-        scheduleOnce(schedule_selector(Overlay::deferred),.06f);
+        scheduleOnce(schedule_selector(Overlay::deferred),.16f);
     }
     static Overlay* get(GJBaseGameLayer* game) {
         if (!game || !game->m_objectLayer) return nullptr;
@@ -583,8 +607,10 @@ public:
     static void afterVisibility(LevelEditorLayer* editor) {
         auto overlay=get(editor);
         if (!overlay) return;
-        overlay->syncReferenceGrid(editor);
         for (auto const& item:overlay->m_items) if (auto actor=item.actor.lock()) {
+            if (!actor->isVisible() && !actor->getOpacity() &&
+                (!actor->m_colorSprite || !actor->m_colorSprite->getOpacity()) &&
+                (!actor->m_glowSprite || !actor->m_glowSprite->getOpacity())) continue;
             concealCarrier(actor.data());
             if (actor->m_colorSprite && actor->m_colorSprite->getOpacity()) actor->m_colorSprite->setOpacity(0);
             if (actor->m_glowSprite && actor->m_glowSprite->getOpacity()) actor->m_glowSprite->setOpacity(0);
@@ -661,19 +687,42 @@ public:
         }
         if (!m_items.empty()) {tick(0);schedule(schedule_selector(Overlay::tick),1.f/40.f);}
     }
-    static void sync(GJBaseGameLayer* game) {
+    static void sync(GJBaseGameLayer* game,bool deferred=false) {
         if (!localScene(game) || !game->m_objectLayer) return;
-        if (auto existing=get(game)) {existing->rebuild();return;}
+        if (auto existing=get(game)) {
+            if (deferred) existing->queue();else existing->rebuild();
+            return;
+        }
+        if (Library::get().bindings().empty()) return;
         auto node=new Overlay;
         if (!node->init()) {delete node;return;}
         node->m_game=game;
         node->setID("akiomae.editor-tools/local-art");
         game->m_objectLayer->addChild(node,160);
         node->release();
-        node->rebuild();
-        node->queue();
+        if (deferred) node->queue();else node->rebuild();
     }
-    static void changed(GJBaseGameLayer* game) {if (auto overlay=get(game)) overlay->queue();}
+    static void suspendRefresh(GJBaseGameLayer* game) {
+        if (auto node=get(game)) node->unschedule(schedule_selector(Overlay::deferred));
+    }
+    static void changed(GJBaseGameLayer* game,CCArray* added=nullptr) {
+        auto overlay=get(game);
+        if (!overlay) return;
+        if (added) {
+            auto& binds=Library::get().bindings();
+            bool relevant=false;
+            for (unsigned i=0;i<added->count() && !relevant;++i) {
+                auto obj=static_cast<GameObject*>(added->objectAtIndex(i));
+                if (!obj || obj->m_groupCount<2 || !obj->m_isHide) continue;
+                if (obj->m_objectID!=1 && obj->m_objectID!=667 && obj->m_objectID!=3092) continue;
+                relevant=std::ranges::any_of(binds,[&](auto const& bind) {
+                    return bind.key==obj->m_objectID && studio::member(obj,bind.a) && studio::member(obj,bind.b);
+                });
+            }
+            if (!relevant) return;
+        }
+        overlay->queue();
+    }
     static void deleted(GJBaseGameLayer* game,GameObject* obj) {
         if (auto overlay=get(game)) std::erase_if(overlay->m_items,[&](auto const& item) {
             if (item.key!=obj) return false;

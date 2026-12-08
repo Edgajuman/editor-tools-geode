@@ -6,6 +6,51 @@ namespace picker::studio {
 using namespace geode::prelude;
 using namespace picker::timeline;
 
+inline void anchorCurveControls(CCMenu* menu,CCNode* canvas,CCPoint point,float toolbarHeight) {
+    auto screen=CCDirector::sharedDirector()->getWinSize();
+    auto anchor=canvas->convertToWorldSpace(point);
+    if (anchor.x<0 || anchor.x>screen.width || anchor.y<0 || anchor.y>screen.height) {
+        menu->setVisible(false);return;
+    }
+    std::array<CCNode*,12> buttons{};
+    unsigned count=0;
+    auto children=menu->getChildren();
+    for (unsigned i=0;children && i<children->count() && count<buttons.size();++i) {
+        auto button=static_cast<CCNode*>(children->objectAtIndex(i));
+        if (button->isVisible()) buttons[count++]=button;
+    }
+    if (!count) return;
+    auto scale=std::max(.08f,std::abs(canvas->getScaleX()));
+    constexpr float pitch=20.f,edge=12.f;
+    auto x=std::clamp(anchor.x,edge,std::max(edge,screen.width-edge));
+    auto side=std::min(x,screen.width-x);
+    auto columns=std::min(count,static_cast<unsigned>(std::max(1.f,1.f+std::floor((side-edge)*2.f/pitch))));
+    // At the edge keep the arrow centered on its point. Use more rows or
+    // shrink the tray uniformly instead of sliding it to another point.
+    auto rows=(count+columns-1)/columns;
+    if (rows>4) {columns=std::min(count,2u);rows=(count+columns-1)/columns;x=std::clamp(x,22.f,screen.width-22.f);}
+    auto low=std::max(12.f,toolbarHeight+9.f),high=screen.height-16.f;
+    auto topRoom=high-anchor.y,bottomRoom=anchor.y-low;
+    auto above=topRoom>=20.f+(rows-1)*pitch || topRoom>=bottomRoom;
+    auto room=std::max(12.f,above?topRoom:bottomRoom);
+    auto compact=std::clamp(room/(20.f+(rows-1)*pitch),.65f,1.f);
+    auto sign=above?1.f:-1.f;
+    for (unsigned i=0;i<count;++i) {
+        auto row=i/columns,col=i%columns;
+        auto inRow=std::min(columns,count-row*columns);
+        buttons[i]->setPosition({(float(col)-float(inRow-1)*.5f)*pitch,sign*float(row)*pitch});
+    }
+    menu->setPosition(canvas->convertToNodeSpace({x,anchor.y+sign*20.f*compact}));
+    menu->setScale(compact/scale);
+}
+inline Vec curveControlPoint(Vec a,Vec b,Curve const& curve,CurveHit const& hit) {
+    if (hit.part==CurvePart::Knot && hit.index<curve.knots.size()) return knotPoint(a,b,curve.knots[hit.index]);
+    auto piece=curvePiece(a,b,curve,std::min(hit.index,curve.knots.size()));
+    if (hit.part==CurvePart::In) return piece.q;
+    if (hit.part==CurvePart::Out) return piece.p;
+    return piece.at(hit.t);
+}
+
 inline void drawCurve(CCDrawNode* node,Vec a,Vec b,Curve const& curve,float zoom,
     ccColor4F color,bool handles) {
     auto point=[](Vec p){return CCPoint{float(p.x),float(p.y)};};

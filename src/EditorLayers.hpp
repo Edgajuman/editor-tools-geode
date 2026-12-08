@@ -32,8 +32,8 @@ class LayerOpacity final : public CCNode {
     }
     std::string key(unsigned index) const {return fmt::format("layer-opacity/{}/{}",m_level,index);}
     void collect(CCNode* node,float amount) {
-        if (!node) return;
-        if (auto sprite=typeinfo_cast<CCSprite*>(node);sprite && m_seen.insert(sprite).second)
+        if (!node || !node->isVisible()) return;
+        if (auto sprite=typeinfo_cast<CCSprite*>(node);sprite && sprite->getOpacity() && m_seen.insert(sprite).second)
             m_draw.push_back({Ref<CCSprite>(sprite),sprite->getOpacity(),amount});
         if (auto children=node->getChildren()) for (unsigned i=0;i<children->count();++i)
             collect(static_cast<CCNode*>(children->objectAtIndex(i)),amount);

@@ -13,6 +13,7 @@ class Recorder final : public CCNode {
     Ref<CCMenu> m_curveMenu;
     CCMenuItemSpriteExtra* m_knotDelete=nullptr;
     std::optional<std::size_t> m_knot;
+    std::optional<CurveHit> m_toolbarHandle;
     Ref<CCNode> m_ghostLayer;
     Ref<CCNode> m_poseLayer;
     std::vector<Ghost> m_ghosts;
@@ -88,12 +89,9 @@ class Recorder final : public CCNode {
         auto a=center(frames[m_focused-1].poses),b=center(frames[m_focused].poses);
         auto const& c=curves[m_focused-1];
         auto canRemove=m_knot && *m_knot<c.knots.size();
-        auto p=canRemove?knotPoint(a,b,c.knots[*m_knot]):bezier(a,b,c,.5);
-        auto world=canvas->convertToWorldSpace({float(p.x),float(p.y)});
-        world.y+=27.f;
-        m_curveMenu->setPosition(canvas->convertToNodeSpace(world));
-        m_curveMenu->setScale(1.f/std::max(.08f,std::abs(canvas->getScaleX())));
+        auto p=canRemove?knotPoint(a,b,c.knots[*m_knot]):m_toolbarHandle?curveControlPoint(a,b,c,*m_toolbarHandle):b;
         m_knotDelete->setVisible(canRemove);m_knotDelete->setEnabled(canRemove);
+        anchorCurveControls(m_curveMenu.data(),canvas,{float(p.x),float(p.y)},m_ui->m_toolbarHeight);
     }
     void curveCommand(CCObject* sender) {
         if (!m_focused || m_focused>=frames.size() || m_focused>curves.size()) return;
@@ -113,7 +111,7 @@ class Recorder final : public CCNode {
             curveEditing=false;m_knot.reset();endCurve();
         } else if (m_knot) {
             joinCurve(center(frames[m_focused-1].poses),center(frames[m_focused].poses),c,*m_knot);
-            m_knot.reset();endCurve();
+            m_knot.reset();m_toolbarHandle.reset();endCurve();
         }
         stopGhosts();paint();onions();
     }
@@ -215,7 +213,7 @@ public:
         if (testing) {stopGhosts();clearOnions();}
         else onions();
     }
-    void focus(std::size_t at) {m_focused=at;m_knot.reset();paint();onions();}
+    void focus(std::size_t at) {m_focused=at;m_knot.reset();m_toolbarHandle.reset();paint();onions();}
     void refreshPath() {paint();onions();}
     std::vector<Frame> resolved(bool close=false) const {return expand(frames,curves,easing==1,close && loop);}
     bool beginCurve(CCPoint world,bool shift,bool ctrl) {
@@ -241,6 +239,7 @@ public:
         stopGhosts();
         m_focused=segment+1;
         m_knot.reset();
+        m_toolbarHandle.reset();
         if (ctrl) {
             auto a=center(frames[segment].poses),b=center(frames[segment+1].poses);
             auto& curve=curves[segment];
@@ -257,6 +256,7 @@ public:
             return true;
         }
         m_curve=int(segment);m_grab=best;
+        m_toolbarHandle=best;
         if (best->part==CurvePart::Knot) m_knot=best->index;
         m_dragStart=point;m_dragBefore=curves[segment];
         positionCurveMenu(0.f);

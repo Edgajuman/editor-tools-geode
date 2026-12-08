@@ -1,4 +1,4 @@
-# Editor Tools 3.0.2
+# Editor Tools 3.0.3
 
 ![Editor Tools](logo.png)
 
@@ -38,7 +38,7 @@ Select a structure and open **Optimizar**. Enter a reduction target and compare 
 
 The percentage is a goal, not a guarantee. **Reducir** replaces only verified merges in place and cannot increase the object count. GD must create the full replacement before removing any originals. **Crear copia** adds a separate copy on the right and intentionally increases the level total. Undo with **Ctrl+Z**; replacing originals may take two native undo steps.
 
-**Optimizar arte** captures the sprites in your selection against transparency (no grid or background), reduces the palette, and merges adjoining pixels into editable decoration. Compare the capture and result, then adjust detail and palette. The original stays intact, and export is enabled only when the copy uses fewer pieces. **Convertir arte (BETA)** accepts a selection or a local PNG/JPEG without requiring savings. Both work offline, export up to 1,400 linked native pieces and may reserve new color channels. This is a visual approximation; collision, shaders, triggers and animations are not transferred.
+**Optimizar arte** captures the sprites in your selection against transparency (no grid or background). It matches eligible native silhouettes, scales and rotates them where the fit reduces pieces, then fills the remaining regions. Compare the capture and result, and adjust detail and palette. The original stays intact, and export is enabled only when the copy uses fewer pieces. **Convertir arte (BETA)** accepts a selection or a local PNG/JPEG without requiring savings. Both work offline, export up to 1,400 linked native pieces and may reserve new color channels. The result is a visual approximation; collision, shaders, triggers and animations are not transferred.
 
 The strip and rectangle planner includes [Paimbnails' editor optimizer](https://github.com/FlozWerDev/Paimbnails/tree/8eafb63714a6b7d558b884a109c44b824554c189/src/features/editor-optimizer) by FlozWerDev under the [MIT license](resources/Paimbnails-MIT.txt). Only the geometry planner is included; the editor adapter and commit workflow belong to Editor Tools.
 
@@ -70,6 +70,7 @@ The same buttons also recognize the editor's chain links. Bundling two or more s
 
 - **Objetos locales** and **Assets Reference** are separate libraries. References are editor-only and draw behind level objects; the eye beside the opacity gear moves them behind the grid. Set the frame limit (1–45) before importing a GIF or supported Windows video. Art stays on your PC and is not uploaded with the level.
 - Video import samples silent frames in the background and fits resolution changes to one canvas. If Windows does not support the codec, try an H.264 MP4. Reference videos play a sampled sequence, not the full-resolution stream.
+- Both local libraries have an **Eliminar** button with confirmation. Unused files are removed from disk. Entries with recorded placements disappear from the list without breaking the levels that use them.
 - The waveform sits behind the editor UI; warm accents show bass and cool tips show highs. In **Espectros BETA → Editar en lienzo**, drag the frame to move it. Purple adjusts size, green adjusts duration, and orange adjusts bass. Play on the frame exports native objects; Stop leaves the level unchanged.
 - The opacity slider under the native layer selector follows the numbered layer you select. It previews opacity in the editor only; original object opacity is restored for playtests and when you leave.
 - During a playtest, click the lock beside the playtest controls for a camera that doesn't follow the player. Drag the canvas with the left mouse button or use the editor's original position slider. Zoom with the wheel, **Ctrl +/−**, or the on-screen **+/−** controls.

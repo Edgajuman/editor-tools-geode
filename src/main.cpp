@@ -8,6 +8,7 @@
 #include <Geode/modify/DrawGridLayer.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/EditorUI.hpp>
+#include <Geode/modify/EditorPauseLayer.hpp>
 #include <Geode/modify/EndTriggerGameObject.hpp>
 #include <Geode/modify/EventLinkTrigger.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
@@ -1091,7 +1092,7 @@ class $modify(EditorToolsLayer,LevelEditorLayer) {
     }
     CCArray* createObjectsFromString(picker::studio::NativeString const& text,bool noUndo,bool noLimit) {
         auto objects=LevelEditorLayer::createObjectsFromString(text,noUndo,noLimit);
-        if (objects && objects->count()) picker::props::Overlay::changed(this);
+        if (objects && objects->count()) picker::props::Overlay::changed(this,objects);
         return objects;
     }
     void onStopPlaytest() {
@@ -1113,8 +1114,60 @@ class $modify(EditorToolsLocalPlay,PlayLayer) {
     bool init(GJGameLevel* level,bool dontCreateObjects) {
         if (!PlayLayer::init(level,dontCreateObjects)) return false;
 #endif
-        if (!dontCreateObjects) picker::props::Overlay::sync(this);
+        if (!dontCreateObjects) picker::props::Overlay::sync(this,true);
         return true;
+    }
+};
+
+class $modify(EditorToolsSavePlay,EditorPauseLayer) {
+    struct Fields {unsigned step=0;bool retried=false;};
+    bool currentEditor() {
+        if (!m_editorLayer || LevelEditorLayer::get()!=m_editorLayer || !m_editorLayer->m_level ||
+            !isRunning() || !m_editorLayer->getParent()) return false;
+        auto root=CCDirector::get()->getRunningScene();
+        for (CCNode* n=this;n;n=n->getParent()) if (n==root) return true;
+        return false;
+    }
+    void watchSavePlay(float) {
+        if (!currentEditor() || !m_saved || m_editorLayer->m_loadingLayer) return;
+        if (m_fields->step==1 && !m_fields->retried) {
+            m_fields->retried=true;playStep2();return;
+        }
+        if (m_fields->step==2 && !m_fields->retried) {
+            m_fields->retried=true;playStep3();return;
+        }
+        if (m_fields->step) {
+            m_fields->step=0;m_saved=false;setKeypadEnabled(true);
+            Notification::create("La transicion no se inicio. Puedes volver a intentar Guardar y jugar.",
+                NotificationIcon::Warning,4.f)->show();
+        }
+    }
+    void armSaveWatch() {
+        unschedule(schedule_selector(EditorToolsSavePlay::watchSavePlay));
+        scheduleOnce(schedule_selector(EditorToolsSavePlay::watchSavePlay),3.f);
+    }
+    void onSaveAndPlay(CCObject* sender) {
+        if (m_saved || !currentEditor()) return;
+        if (auto transport=picker::studio::Transport::from(m_editorLayer)) {
+            transport->resetMusic(true);
+            if (transport->previewing() && transport->testing()) transport->stopPreview();
+        }
+        picker::props::Overlay::suspendRefresh(m_editorLayer);
+        m_fields->step=1;m_fields->retried=false;
+        EditorPauseLayer::onSaveAndPlay(sender);
+        if (currentEditor()) armSaveWatch();
+    }
+    void playStep2() {
+        if (!currentEditor() || m_fields->step>=2) return;
+        if (m_fields->step) m_fields->step=2;
+        EditorPauseLayer::playStep2();
+        if (m_fields->step && currentEditor()) armSaveWatch();
+    }
+    void playStep3() {
+        if (!currentEditor() || m_fields->step>=3 || m_editorLayer->m_loadingLayer) return;
+        if (m_fields->step) m_fields->step=3;
+        EditorPauseLayer::playStep3();
+        if (m_fields->step && currentEditor()) armSaveWatch();
     }
 };
 

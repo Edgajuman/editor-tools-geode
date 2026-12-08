@@ -376,14 +376,14 @@ class PropsPanel final : public WorkspacePopup {
     std::array<Chip,5> rows {};
     std::array<Chip,5> modes {};
     std::size_t page=0;
-    std::string picked,statusText;
+    std::string picked,statusText,confirmRemove;
     std::vector<picker::props::Preset> m_visible;
     CCLabelTTF *status=nullptr,*pages=nullptr;
     TextInput *title=nullptr,*artW=nullptr,*artH=nullptr,*pulse=nullptr,*opacity=nullptr;
     CCLabelTTF* hitHint=nullptr;
     Slider* frameSlider=nullptr;
     CCLabelTTF* frameValue=nullptr;
-    Chip place,savePreset,framePrev,frameToggle,frameNext;
+    Chip place,savePreset,framePrev,frameToggle,frameNext,deletePreset;
     CCSprite* thumbnail=nullptr;
     std::shared_ptr<picker::props::Media> thumbMedia;
     double thumbClock=0.;
@@ -395,7 +395,7 @@ class PropsPanel final : public WorkspacePopup {
     void gather() {
         m_visible.clear();
         for (auto const& asset:picker::props::Library::get().assets())
-            if (referenceOnly==(asset.kind==Kind::Reference)) m_visible.push_back(asset);
+            if (asset.listed && referenceOnly==(asset.kind==Kind::Reference)) m_visible.push_back(asset);
     }
     void refresh() {
         gather();
@@ -417,6 +417,10 @@ class PropsPanel final : public WorkspacePopup {
         auto exists=!picked.empty();
         place.item->setEnabled(exists);
         savePreset.item->setEnabled(exists);
+        deletePreset.item->setEnabled(exists && !decodingVideo);
+        auto confirm=exists && confirmRemove==picked;
+        deletePreset.text->setString(confirm?"Confirmar borrado":"Eliminar");
+        paint(deletePreset,confirm?0x7a3741:skin::button,exists?skin::bright:skin::dim,confirm);
         paint(place,exists?skin::lavender:skin::button,exists?skin::surface:skin::dim);
         for (auto field:{title,artW,artH}) field->setEnabled(exists);
         hitHint->setVisible(mode==Kind::Solid || mode==Kind::Hazard);
@@ -426,11 +430,18 @@ class PropsPanel final : public WorkspacePopup {
         bounded(status,statusText.empty()?mode==Kind::Reference?"Referencia privada: se muestra en el editor y no en el gameplay.":"Arte local: los demas solo reciben el objeto nativo, no la imagen.":statusText,494);
     }
     void select(std::string id) {
+        confirmRemove.clear();
         if (thumbnail) {thumbnail->removeFromParent();thumbnail=nullptr;}
         unschedule(schedule_selector(PropsPanel::advanceThumb));
         auto& library=picker::props::Library::get();
         auto p=library.lookup(id);
-        if (!p) {picked.clear();refresh();return;}
+        if (!p) {
+            picked.clear();thumbMedia.reset();
+            for (auto button:{framePrev.item,frameToggle.item,frameNext.item}) {
+                button->setVisible(false);button->setEnabled(false);
+            }
+            refresh();return;
+        }
         picked=std::move(id);mode=referenceOnly?Kind::Reference:p->kind;
         title->setString(p->label.c_str());
         artW->setString(fmt::format("{:.2f}",p->width).c_str());
@@ -566,6 +577,21 @@ class PropsPanel final : public WorkspacePopup {
             select(p->id);
         }
     }
+    void remove(CCObject*) {
+        if (picked.empty() || decodingVideo) return;
+        auto& library=picker::props::Library::get();
+        if (confirmRemove!=picked) {
+            confirmRemove=picked;
+            auto count=library.usage(picked);
+            statusText=count?fmt::format("Confirma para quitarlo de la lista. Se conservaran {} colocaciones.",count):
+                "Confirma para borrar definitivamente el archivo local.";
+            refresh();return;
+        }
+        auto id=picked;confirmRemove.clear();
+        if (!library.removePreset(id,statusText)) {refresh();return;}
+        gather();
+        select(m_visible.empty()?std::string{}:m_visible[std::min(m_visible.size()-1,page*rows.size())].id);
+    }
     void insert(CCObject*) {
         if (auto p=current()) {
             auto& library=picker::props::Library::get();
@@ -620,6 +646,7 @@ class PropsPanel final : public WorkspacePopup {
         setGlyph(framePrev,G::Previous);setGlyph(frameToggle,G::Pause);setGlyph(frameNext,G::Next);
         framePrev.item->setVisible(false);frameToggle.item->setVisible(false);frameNext.item->setVisible(false);
         savePreset=chip("Guardar ajustes",289,42,157,21,menu_selector(PropsPanel::save));
+        deletePreset=chip("Eliminar",99,42,149,21,menu_selector(PropsPanel::remove));
         place=chip("Colocar objeto",448,42,139,21,menu_selector(PropsPanel::insert));
         status=label("",24,16,8.9f,skin::dim,true);
         gather();

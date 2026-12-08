@@ -29,6 +29,7 @@ class SpacingOverlay final : public CCNode {
     LevelEditorLayer* layer() const {return m_ui?m_ui->m_editorLayer:nullptr;}
     static bool sameSet(std::vector<GameObject*> const& a,std::vector<GameObject*> const& b) {
         if (a.size()!=b.size()) return false;
+        if (a==b) return true;
         auto left=a,right=b;
         std::ranges::sort(left);std::ranges::sort(right);
         return left==right;
@@ -132,7 +133,7 @@ class SpacingOverlay final : public CCNode {
                 seed();values();
             }
             measure();
-            m_probe=.07f;
+            m_probe=m_actors.size()>320?.23f:.09f;
         }
         auto pressed=(GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0;
         if (!pressed && m_mouseWasDown) {m_committed=false;m_axis=-1;}
@@ -259,7 +260,7 @@ private:
             menu->addChild(item);
         }
         setVisible(false);
-        schedule(schedule_selector(SpacingOverlay::tick),0.f);
+        schedule(schedule_selector(SpacingOverlay::tick),1.f/30.f);
         return true;
     }
 public:

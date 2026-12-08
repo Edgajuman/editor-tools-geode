@@ -2,6 +2,7 @@ class ArtPanel final : public WorkspacePopup {
     WeakRef<LevelEditorLayer> level;
     std::optional<picker::art::Image> image;
     picker::art::Plan result;
+    std::optional<picker::art::Library> nativeShapes;
     CCDrawNode* preview=nullptr;
     CCSprite* source=nullptr;
     Slider *quality=nullptr,*palette=nullptr;
@@ -28,6 +29,27 @@ class ArtPanel final : public WorkspacePopup {
             CCPoint q[]{from,{to.x,from.y},to,{from.x,to.y}};
             preview->drawPolygon(q,4,ccc4f(rgb.r/255.f,rgb.g/255.f,rgb.b/255.f,rgb.a/255.f),0,ccc4f(0,0,0,0));
         }
+        if (nativeShapes) for (auto const& shape:result.shapes) {
+            auto mask=nativeShapes->find(shape.key);
+            if (!mask) continue;
+            auto rgb=result.colors[shape.palette];
+            auto tint=ccc4f(rgb.r/255.f,rgb.g/255.f,rgb.b/255.f,rgb.a/255.f);
+            auto point=[&](unsigned u,unsigned v) {
+                auto p=rotate(Vec{(double(u)/picker::art::maskSize-.5)*shape.w*dx,
+                    (double(v)/picker::art::maskSize-.5)*shape.h*dy},shape.angle);
+                return CCPoint{float(x+shape.x*dx+p.x),float(y+shape.y*dy+p.y)};
+            };
+            for (unsigned row=0;row<picker::art::maskSize;++row) {
+                auto bits=mask->rows[row];
+                for (unsigned u=0;u<picker::art::maskSize;) {
+                    if (!(bits&(1u<<u))) {++u;continue;}
+                    auto end=u+1;
+                    while (end<picker::art::maskSize && bits&(1u<<end)) ++end;
+                    CCPoint quad[]{point(u,row),point(end,row),point(end,row+1),point(u,row+1)};
+                    preview->drawPolygon(quad,4,tint,0,ccc4f(0,0,0,0));u=end;
+                }
+            }
+        }
     }
     void updatePlan(float) {
         if (!dirty) return;
@@ -37,22 +59,31 @@ class ArtPanel final : public WorkspacePopup {
         qualityReadout->setString(fmt::format("{} celdas / {} colores",cells,colors).c_str());
         if (image && (cells!=prior || colors!=priorPalette)) {
             result=picker::art::tile(image->rgba,image->w,image->h,cells,colors);
+            if (!nativeShapes) nativeShapes=picker::art::buildLibrary();
+            if (result.width && result.height && !nativeShapes->shapes.empty()) {
+                auto dx=image->size.x/result.width,dy=image->size.y/result.height;
+                picker::art::fitMasks(result,nativeShapes->shapes,.07-.048*quality->getValue(),dx/dy);
+            }
+            auto maxW=nativeShapes->fill?nativeShapes->fill->width*25.:96.;
+            auto maxH=nativeShapes->fill?nativeShapes->fill->height*25.:96.;
             picker::art::splitLongTiles(result,
-                unsigned(std::max(1.,std::floor(96.*result.width/image->size.x))),
-                unsigned(std::max(1.,std::floor(96.*result.height/image->size.y))));
+                unsigned(std::max(1.,std::floor(maxW*result.width/image->size.x))),
+                unsigned(std::max(1.,std::floor(maxH*result.height/image->size.y))));
             prior=cells;priorPalette=colors;
         }
-        auto pieces=result.tiles.size();
-        auto valid=image && pieces && pieces<=1400 && (!optimize || pieces<image->originals);
+        auto pieces=result.pieces();
+        auto haveFill=result.tiles.empty() || (nativeShapes && nativeShapes->fill.has_value());
+        auto valid=image && pieces && haveFill && pieces<=1400 && (!optimize || pieces<image->originals);
         save.item->setEnabled(valid);
         paint(save,valid?skin::mint:skin::button,valid?skin::surface:skin::dim);
         counts->setString(!image?"Sin imagen":image->originals?
             fmt::format("{} > {} piezas",image->originals,pieces).c_str():fmt::format("{} piezas",pieces).c_str());
         auto msg=!error.empty()?error:!image?"Captura la seleccion para empezar.":
             !pieces?"El resultado no contiene pixeles visibles.":
+            !haveFill?"No hay relleno compatible en el atlas activo. Revisa el paquete de texturas.":
             pieces>1400?"Supera 1.400 piezas. Baja el detalle o el numero de colores.":
             !valid?"La copia no ahorra piezas con estos ajustes. Baja el detalle o usa Convertir arte.":
-            "Vista previa aproximada. Generar mantiene intacta la seleccion original.";
+            fmt::format("{} siluetas ajustadas. El original sigue intacto.",result.shapes.size());
         bounded(status,msg,497);redraw();
     }
     void imageReady(std::optional<picker::art::Image> next) {
@@ -92,10 +123,10 @@ class ArtPanel final : public WorkspacePopup {
     void onTiles(CCObject*) {showRaster=false;redraw();}
     void structures(CCObject*) {onClose(nullptr);OptimizePanel::open({},{});}
     void exportArt(CCObject*) {
-        if (!image) return;
+        if (!image || !nativeShapes) return;
         updatePlan(0);
         auto active=level.lock();
-        auto inserted=picker::art::exportNative(active.data(),*image,result,optimize);
+        auto inserted=picker::art::exportNative(active.data(),*image,result,*nativeShapes,optimize);
         if (!inserted.error.empty()) {error=inserted.error;dirty=true;updatePlan(0);return;}
         onClose(nullptr);
         Notification::create(fmt::format("{} piezas nativas. Ctrl+Z para deshacer.",inserted.objects),NotificationIcon::Success)->show();
@@ -118,7 +149,7 @@ class ArtPanel final : public WorkspacePopup {
         palette=Slider::create(this,menu_selector(ArtPanel::slider),.62f);
         if (!quality || !palette) return false;
         quality->setPosition({115,154});palette->setPosition({115,107});
-        quality->setValue(optimize?.24f:.45f);palette->setValue(.5f);
+        quality->setValue(optimize?.63f:.78f);palette->setValue(.7f);
         for (auto slider:{quality,palette}) {slider->setLiveDragging(true);m_mainLayer->addChild(slider,1);}
         label("PALETA",39,125,8.f,skin::dim,true);
         qualityReadout=label("",112,86,8.f,skin::dim);
