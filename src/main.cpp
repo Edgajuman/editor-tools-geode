@@ -12,6 +12,7 @@
 #include <Geode/modify/EndTriggerGameObject.hpp>
 #include <Geode/modify/EventLinkTrigger.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/GJGameLoadingLayer.hpp>
 #include <Geode/modify/ItemTriggerGameObject.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
 #include <Geode/modify/MenuLayer.hpp>
@@ -26,6 +27,7 @@
 #include <Geode/modify/TriggerControlGameObject.hpp>
 #include <Geode/loader/GameEvent.hpp>
 #include <Geode/cocos/touch_dispatcher/CCTouchDispatcher.h>
+#include <Geode/binding/AppDelegate.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/Slider.hpp>
 #include <Geode/ui/Popup.hpp>
@@ -49,13 +51,16 @@
 #include "ArtEditor.hpp"
 #include "EditorGroupBundles.hpp"
 #include "Palette.hpp"
+#include "SavePlayFlow.hpp"
 #include "WindowsPick.hpp"
+#include <chrono>
 #include <cstdio>
 #include <functional>
 #include <limits>
 #include <map>
 #include <numbers>
 #include <string>
+#include <string_view>
 
 using namespace geode::prelude;
 
@@ -1119,6 +1124,15 @@ class $modify(EditorToolsLocalPlay,PlayLayer) {
     }
 };
 
+#include "SavePlayRecovery.inl"
+
+class $modify(EditorToolsLoadingRecovery,GJGameLoadingLayer) {
+    void loadLevel() {
+        if (auto recovery=SavePlayRecovery::from(this)) { recovery->nativeReady();return; }
+        GJGameLoadingLayer::loadLevel();
+    }
+};
+
 class $modify(EditorToolsSavePlay,EditorPauseLayer) {
     struct Fields {unsigned step=0;bool retried=false;};
     bool currentEditor() {
@@ -1165,9 +1179,13 @@ class $modify(EditorToolsSavePlay,EditorPauseLayer) {
     }
     void playStep3() {
         if (!currentEditor() || m_fields->step>=3 || m_editorLayer->m_loadingLayer) return;
-        if (m_fields->step) m_fields->step=3;
+        const bool tracked=m_fields->step!=0;
+        if (!tracked) { EditorPauseLayer::playStep3();return; }
+        m_fields->step=3;
+        Ref<LevelEditorLayer> editor(m_editorLayer);
         EditorPauseLayer::playStep3();
-        if (m_fields->step && currentEditor()) armSaveWatch();
+        if (auto loader=editor->m_loadingLayer) SavePlayRecovery::attach(loader,editor.data());
+        else if (currentEditor()) armSaveWatch();
     }
 };
 

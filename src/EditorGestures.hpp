@@ -4,14 +4,13 @@ namespace picker::studio {
 // Register a real Cocos delegate. Do not hook EditorUI's shared touch entrypoints:
 // another delegate may enter the same native address with a different this pointer.
 class EditorGestures final : public CCNode, public CCTouchDelegate {
-    WeakRef<LevelEditorLayer> editor;
     CCTouch* captured=nullptr;
     enum class Mode { Camera, Keyframes, Objects, Stamp, Spectrum } mode=Mode::Camera;
 
     Ref<LevelEditorLayer> active() {
-        auto level=editor.lock();
-        return level.data() && level.data()==LevelEditorLayer::get() &&
-            level.data()==getParent() && level->m_editorUI ? level : Ref<LevelEditorLayer>{};
+        auto level=LevelEditorLayer::get();
+        return level && level==getParent() && level->m_editorUI ?
+            Ref<LevelEditorLayer>(level) : Ref<LevelEditorLayer>{};
     }
     static bool overControl(CCNode* node,CCPoint point,int depth) {
         if (!node || !node->isVisible() || depth<0) return false;
@@ -102,7 +101,6 @@ public:
         if (!layer) return;
         auto node=new EditorGestures;
         if (!node->init()) {delete node;return;}
-        node->editor=WeakRef<LevelEditorLayer>(layer);
         // Editor Touch API attaches its forwarder directly to the editor at
         // z=99. Geode 6 compares scene Z before legacy touch priority.
         layer->addChild(node,100);

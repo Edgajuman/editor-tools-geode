@@ -34,6 +34,8 @@ jobs:
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/audio.test.cpp -o "$RUNNER_TEMP/audio" && "$RUNNER_TEMP/audio"
       - name: Verify transparent art reconstruction and merged tiles
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/art.test.cpp -o "$RUNNER_TEMP/art" && "$RUNNER_TEMP/art"
+      - name: Verify Save and Play recovery without duplicate transitions
+        run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/save-play.test.cpp -o "$RUNNER_TEMP/save-play" && "$RUNNER_TEMP/save-play"
   windows:
     name: Windows x64 · 2.2091 / Geode 6
     needs: tests

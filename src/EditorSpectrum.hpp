@@ -129,7 +129,6 @@ inline Inserted exportSpectrum(Transport* transport,audio::Analysis const& data,
 }
 
 class SpectrumCanvas final : public CCNode {
-    WeakRef<LevelEditorLayer> level;
     WeakRef<GameObject> source;
     std::shared_ptr<audio::Analysis const> track;
     SpectrumSettings options;
@@ -142,13 +141,17 @@ class SpectrumCanvas final : public CCNode {
     bool shown=false;
     static constexpr float w=23.f;
     static CCPoint pt(Vec p) {return {float(p.x),float(p.y)};}
-    Vec map(CCPoint p) {
-        auto layer=level.lock();auto at=layer->m_objectLayer->convertToNodeSpace(p);return {at.x,at.y};
+    Ref<LevelEditorLayer> activeEditor() {
+        auto layer=LevelEditorLayer::get();
+        return layer && layer->m_editorUI==getParent() ? Ref<LevelEditorLayer>(layer) : Ref<LevelEditorLayer>{};
+    }
+    static Vec map(CCPoint p,LevelEditorLayer* layer) {
+        auto at=layer->m_objectLayer->convertToNodeSpace(p);return {at.x,at.y};
     }
     void action(CCObject* sender) {
         auto tag=static_cast<CCNode*>(sender)->getTag();
         if (tag==0) {shown=false;tick(0);return;}
-        auto layer=level.lock();auto object=source.lock();
+        auto layer=activeEditor();auto object=source.lock();
         if (!layer || !object || !layer->m_objects->containsObject(object.data()) || !track) return;
         auto result=exportSpectrum(Transport::from(layer.data()),*track,options,object.data());
         if (!result.error.empty()) {Notification::create(result.error,NotificationIcon::Warning)->show();return;}
@@ -156,7 +159,7 @@ class SpectrumCanvas final : public CCNode {
         Notification::create(fmt::format("{} piezas y triggers nativos.",result.objects),NotificationIcon::Success)->show();
     }
     void tick(float dt) {
-        auto layer=level.lock();
+        auto layer=activeEditor();
         auto active=shown && layer && layer->m_objectLayer && layer->m_playbackMode==PlaybackMode::Not && track && options.position;
         if (!view) return;
         view->setVisible(bool(active));
@@ -198,7 +201,6 @@ public:
         if (!node) {
             node=new SpectrumCanvas;
             if (!node->init()) {delete node;return false;}
-            node->level=WeakRef<LevelEditorLayer>(layer);
             node->setID("akiomae.editor-tools/spectrum-canvas");layer->m_editorUI->addChild(node);node->release();
             node->view=CCDrawNode::create();node->view->setID("akiomae.editor-tools/spectrum-overlay");
             layer->m_objectLayer->addChild(node->view.data(),203);
@@ -222,8 +224,8 @@ public:
     bool active() const {return shown;}
     bool begin(CCPoint world) {
         if (!shown || !view || !view->isVisible() || !options.position) return false;
-        auto layer=level.lock();if (!layer) return false;
-        auto p=map(world),pos=*options.position;
+        auto layer=activeEditor();if (!layer || !layer->m_objectLayer) return false;
+        auto p=map(world,layer.data()),pos=*options.position;
         auto half=options.size*.86;
         auto hit=10./std::max(.08f,std::abs(layer->m_objectLayer->getScaleX()));
         if (norm(p-(pos+Vec{half,half}))<hit) grip=2;
@@ -235,7 +237,8 @@ public:
     }
     void drag(CCPoint world) {
         if (!grip || !options.position || !shown) return;
-        auto p=map(world),d=p-anchor;anchor=p;
+        auto layer=activeEditor();if (!layer || !layer->m_objectLayer) return;
+        auto p=map(world,layer.data()),d=p-anchor;anchor=p;
         if (grip==1) options.position=*options.position+d;
         if (grip==2) options.size=std::clamp(options.size+(d.x+d.y)*.55,30.,640.);
         if (grip==3) options.duration=std::clamp(options.duration+d.x*.07,.5,30.);

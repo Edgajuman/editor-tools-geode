@@ -1,4 +1,4 @@
-# Editor Tools 3.0.3
+# Editor Tools 3.0.4
 
 ![Editor Tools](logo.png)
 
@@ -9,6 +9,10 @@ An in-editor toolkit for Geometry Dash. Arrange objects on the grid, draw curves
 From **3.0.1** onward, new Windows x64 packages target **Geometry Dash 2.2091 / Geode 6.1.0** only. Geode 5 users can still find the previous 3.0.0 package in [Releases](https://github.com/Edgajuman/editor-tools-geode/releases).
 
 Put the matching `.geode` file in `geode/mods` and restart the game. Version 3.0 uses the ID `akiomae.editor-tools`. When upgrading from 2.x, remove the old package (`akiomae.color-picker`) **without deleting its saved data**. On first launch, 3.0 imports missing palettes, settings, animation templates, local placements and media. It leaves the original files untouched. Do not enable both packages.
+
+## If Save and Play gets stuck
+
+Editor Tools retries a missed loading callback once the old editor has shut down. If the **Loading…** scene stays open for eight seconds or a new scene fails to initialize, it offers **Reintentar**, **Volver al editor** and **Salir al menú**. Reopening or retrying uses the level already saved by Geometry Dash, and waits for the old game layer to finish shutting down. This cannot act while the game's main thread is fully frozen.
 
 ## Arrange objects on the grid
 
