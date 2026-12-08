@@ -504,7 +504,10 @@ class InspectorPanel final : public WorkspacePopup {
     TextInput* filter=nullptr;
     CCLabelTTF* status=nullptr;
     std::array<Chip,6> rows{};
+    std::array<Chip,6> cards{};
     std::array<CCNode*,6> icons{};
+    std::array<CCNode*,6> cardIcons{};
+    std::array<CCLabelTTF*,6> cardCounts{};
     std::vector<Transport::Trigger> hits;
     std::vector<std::pair<int,unsigned>> families;
     std::optional<int> family;
@@ -524,20 +527,19 @@ class InspectorPanel final : public WorkspacePopup {
         return text;
     }
     std::size_t total() const {return family?hits.size():families.size();}
-    void actualIcon(std::size_t i,int id) {
-        auto holder=icons[i];
+    void actualIcon(CCNode* holder,int id,float dim) {
         if (holder->getTag()==id) return;
         holder->setTag(id);holder->removeAllChildren();
         auto toolbox=ObjectToolbox::sharedState();
         if (auto frame=toolbox?toolbox->intKeyToFrame(id):nullptr;frame && *frame) {
             if (auto texture=CCSpriteFrameCache::sharedSpriteFrameCache()->spriteFrameByName(frame)) {
                 auto icon=CCSprite::createWithSpriteFrame(texture);
-                auto s=icon->getContentSize();icon->setScale(17.f/std::max({1.f,s.width,s.height}));
+                auto s=icon->getContentSize();icon->setScale(dim/std::max({1.f,s.width,s.height}));
                 holder->addChild(icon);return;
             }
         }
         auto art=CCDrawNode::create();holder->addChild(art);
-        glyphs::paint(art,glyphs::Icon::Inspect,{0,0},12.f,ccc4f(.95f,.85f,1,1),ccc4f(.91f,.68f,.44f,1));
+        glyphs::paint(art,glyphs::Icon::Inspect,{0,0},dim*.78f,ccc4f(.95f,.85f,1,1),ccc4f(.91f,.68f,.44f,1));
     }
     void refresh(float=0.f) {
         hits.clear();
@@ -557,14 +559,18 @@ class InspectorPanel final : public WorkspacePopup {
         for (std::size_t i=0;i<rows.size();++i) {
             auto at=page*rows.size()+i;
             auto& row=rows[i];
-            row.item->setVisible(at<total());row.item->setEnabled(at<total());
+            auto& card=cards[i];
+            auto showRow=family && at<total(),showCard=!family && at<total();
+            row.item->setVisible(showRow);row.item->setEnabled(showRow);
+            card.item->setVisible(showCard);card.item->setEnabled(showCard);
             if (at>=total()) continue;
             if (family) {
-                auto const& hit=hits[at];actualIcon(i,hit.id);
+                auto const& hit=hits[at];actualIcon(icons[i],hit.id,17.f);
                 bounded(row.text,fmt::format("{:.3f} s    /    Grupo {}    /    X {:.0f}",hit.at,hit.group,hit.point.x),423);
             } else {
-                auto [id,count]=families[at];actualIcon(i,id);
-                bounded(row.text,fmt::format("{} #{}     /     {} activaciones     >",name(id),id,count),423);
+                auto [id,count]=families[at];actualIcon(cardIcons[i],id,26.f);
+                bounded(card.text,fmt::format("{} #{}",name(id),id),134);
+                cardCounts[i]->setString(fmt::format("{} activaciones >",count).c_str());
             }
         }
         bounded(status,!total()?"No hay coincidencias. Ejecuta la vista previa naranja para registrar triggers.":
@@ -603,6 +609,13 @@ class InspectorPanel final : public WorkspacePopup {
             rows[i].item->setTag(static_cast<int>(i));
             icons[i]=CCNode::create();icons[i]->setTag(-1);icons[i]->setPosition({21,10.5f});
             rows[i].item->getNormalImage()->addChild(icons[i],2);
+            cards[i]=chip("",97.f+167.f*float(i%3),187.f-74.f*float(i/3),154,62,menu_selector(InspectorPanel::pick));
+            cards[i].item->setTag(static_cast<int>(i));
+            cards[i].text->setPosition({77,19});
+            auto face=cards[i].item->getNormalImage();
+            cardIcons[i]=CCNode::create();cardIcons[i]->setTag(-1);cardIcons[i]->setPosition({77,43});face->addChild(cardIcons[i],2);
+            cardCounts[i]=CCLabelTTF::create("","Arial",8.f);
+            cardCounts[i]->setPosition({77,8});cardCounts[i]->setColor(ccc3(183,168,214));face->addChild(cardCounts[i],2);
         }
         chip("<",49,55,55,19,menu_selector(InspectorPanel::prev));
         chip("Limpiar",122,55,73,19,menu_selector(InspectorPanel::clear));
