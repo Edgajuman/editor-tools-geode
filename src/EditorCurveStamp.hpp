@@ -2,6 +2,7 @@
 
 #include "EditorPatterns.hpp"
 #include "CurveCanvas.hpp"
+#include "EditorGlyphs.hpp"
 
 namespace picker::studio {
 class CurveStampDraft final : public CCNode {
@@ -12,12 +13,26 @@ class CurveStampDraft final : public CCNode {
     std::vector<GameObject*> ghostSources;
     Ref<CCNode> view;
     CCDrawNode* guide=nullptr;
+    CCMenu* quick=nullptr;
+    CCMenuItemSpriteExtra* minusPoint=nullptr;
     Vec a{},b{},dragStart{};
     Curve curve,dragCurve;
     std::optional<CurveHit> grabbed;
     int endpoint=-1;
-    bool editing=false,tangent=true;
+    bool editing=false,tangent=true,roundCaps=false;
     unsigned quality=70;
+    unsigned fillCount=0;
+    double thickness=4.;
+    std::optional<std::size_t> selectedPoint;
+    struct Draft {
+        std::vector<WeakRef<GameObject>> actors;
+        std::vector<Pose> originals;
+        Vec a,b;Curve curve;
+        bool tangent,roundCaps;
+        unsigned quality,fillCount;
+        double thickness;
+    };
+    std::vector<Draft> parked;
 
     LevelEditorLayer* layer() const {return ui?ui->m_editorLayer:nullptr;}
     static CCPoint cp(Vec p) {return {float(p.x),float(p.y)};}
@@ -40,10 +55,13 @@ class CurveStampDraft final : public CCNode {
         }
         return std::clamp(extent*(1.3-.78*quality/100.),8.,160.);
     }
-    std::vector<Anchor> anchors() const {return sampleCurve(a,b,curve,spacing(),tangent);}
+    std::vector<Anchor> anchors() const {
+        if (!fillCount) return sampleCurve(a,b,curve,spacing(),tangent);
+        return selectedPath(fillCount,tangent);
+    }
     struct Brush {double w,h;bool vertical;};
     std::optional<Brush> brush() const {
-        if (!tangent || actors.size()!=1) return {};
+        if (!tangent || actors.size()!=1 || fillCount) return {};
         auto object=actors.front().lock();
         if (!object.data()) return {};
         auto size=object->getContentSize();
@@ -52,10 +70,19 @@ class CurveStampDraft final : public CCNode {
         if (std::min(w,h)<.1 || !std::isfinite(w+h)) return {};
         return Brush{w,h,h>w*1.4};
     }
-    std::vector<RibbonStamp> ribbon(Brush dimensions) const {
-        auto native=dimensions.vertical?dimensions.w:dimensions.h;
-        auto thickness=std::min(native,std::clamp(native*.20,2.,6.));
-        return curveRibbon(a,b,curve,thickness,quality);
+    std::vector<RibbonStamp> ribbon(Brush) const {
+        auto spans=curveRibbon(a,b,curve,thickness,quality);
+        if (roundCaps && !spans.empty()) {
+            auto first=spans.front().angle,last=spans.back().angle;
+            auto radius=thickness*.5;
+            for (unsigned i=0;i<8;++i) {
+                auto d0=radius*i/8.,d1=radius*(i+1)/8.,d=(d0+d1)*.5;
+                auto width=2.*std::sqrt(std::max(0.,radius*radius-d*d));
+                spans.push_back({a-rotate({d,0},first),first,d1-d0+.08,width});
+                spans.push_back({b+rotate({d,0},last),last,d1-d0+.08,width});
+            }
+        }
+        return spans;
     }
     Inserted buildRibbon(GameObject* object,Brush dimensions) {
         auto spans=ribbon(dimensions);
@@ -84,6 +111,55 @@ class CurveStampDraft final : public CCNode {
         layer()->m_objectLayer->addChild(view.data(),202);
         guide=CCDrawNode::create();
         view->addChild(guide,300);
+        quick=CCMenu::create();quick->setPosition({0,0});view->addChild(quick,301);
+        using G=glyphs::Icon;
+        auto button=[&](int tag,G glyph) {
+            auto body=CCNode::create();body->setContentSize({19,19});
+            auto art=CCDrawNode::create();body->addChild(art);
+            glyphs::rounded(art,{9.5f,9.5f},18,18,4,ccc4f(.14f,.105f,.22f,1),ccc4f(.61f,.5f,.83f,1),.55f);
+            glyphs::paint(art,glyph,{9.5f,9.5f},12.f,ccc4f(.94f,.89f,1,1),ccc4f(.57f,.94f,.82f,1));
+            auto item=CCMenuItemSpriteExtra::create(body,this,menu_selector(CurveStampDraft::action));
+            item->m_scaleMultiplier=.94f;item->setTag(tag);item->setPosition({float(tag-3)*21,0});quick->addChild(item);
+            return item;
+        };
+        button(0,G::Play);button(1,G::Bend);button(2,G::Optimize);
+        button(3,G::ZoomOut);button(4,G::ZoomIn);button(5,G::Reference);
+        minusPoint=button(6,G::Remove);
+        schedule(schedule_selector(CurveStampDraft::placeQuick),.08f);
+    }
+    void placeQuick(float) {
+        if (!quick) return;
+        auto show=editing && active() && layer() && layer()->m_objectLayer && layer()->m_playbackMode==PlaybackMode::Not;
+        quick->setVisible(show);
+        if (!show) return;
+        auto zoom=std::max(.08f,std::abs(layer()->m_objectLayer->getScaleX()));
+        auto p=selectedPoint && *selectedPoint<curve.knots.size()?knotPoint(a,b,curve.knots[*selectedPoint]):bezier(a,b,curve,.5);
+        auto canvas=layer()->m_objectLayer;
+        auto screen=CCDirector::sharedDirector()->getWinSize();
+        auto world=canvas->convertToWorldSpace(cp(p));world.y+=29;
+        world.x=std::clamp(world.x,std::min(83.f,screen.width*.5f),std::max(screen.width-83.f,screen.width*.5f));
+        world.y=std::clamp(world.y,std::min(54.f,screen.height*.5f),std::max(screen.height-28.f,screen.height*.5f));
+        quick->setScale(1.f/zoom);quick->setPosition(canvas->convertToNodeSpace(world));
+        minusPoint->setVisible(selectedPoint.has_value());minusPoint->setEnabled(selectedPoint.has_value());
+    }
+    void action(CCObject* sender) {
+        auto tag=static_cast<CCNode*>(sender)->getTag();
+        if (tag==0) {
+            auto ok=apply();Notification::create(status,ok?NotificationIcon::Success:NotificationIcon::Warning)->show();
+        } else if (tag==1) {
+            toggleTangent();Notification::create(tangent?"Tangente activada":"Tangente desactivada",NotificationIcon::Info,1.3f)->show();
+        } else if (tag==2) {
+            setQuality(quality>=100?25:std::min(100u,quality+25));
+            Notification::create(fmt::format("Calidad: {}%",quality),NotificationIcon::Info,1.3f)->show();
+        } else if (tag==3 || tag==4) {
+            thickness=std::clamp(thickness+(tag==4?1.:-1.),1.,40.);paint();
+            Notification::create(fmt::format("Grosor: {:g}",thickness),NotificationIcon::Info,1.3f)->show();
+        } else if (tag==5) {
+            roundCaps=!roundCaps;paint();
+            Notification::create(roundCaps?"Puntas redondeadas":"Puntas rectas",NotificationIcon::Info,1.3f)->show();
+        } else if (selectedPoint) {
+            joinCurve(a,b,curve,*selectedPoint);selectedPoint.reset();endDrag();paint();
+        }
     }
     void paint() {
         ensureView();
@@ -92,6 +168,8 @@ class CurveStampDraft final : public CCNode {
         guide->clear();
         auto zoom=std::max(.08f,std::abs(layer()->m_objectLayer->getScaleX()));
         auto ink=ccc4f(.43f,1.f,.82f,.96f);
+        for (auto const& draft:parked) drawCurve(guide,draft.a,draft.b,draft.curve,zoom,ccc4f(.72f,.62f,.98f,.76f),false);
+        placeQuick(0.f);
         if (auto dimensions=brush()) {
             for (auto ghost:ghosts) ghost->removeFromParent();
             ghosts.clear();ghostSources.clear();
@@ -163,7 +241,21 @@ public:
     void setQuality(unsigned value) {quality=std::clamp(value,1u,100u);paint();}
     bool alignToCurve() const {return tangent;}
     void toggleTangent() {tangent=!tangent;paint();}
-    bool begin() {
+    std::vector<Anchor> selectedPath(unsigned count,bool orient) const {
+        if (!active()) return {};
+        auto sample=sampleCurve(a,b,curve,8.,false);
+        std::vector<Vec> points;
+        for (auto const& p:sample) points.push_back(p.p);
+        return repeat(points,count,orient,false);
+    }
+    Draft snapshot() const {return {actors,originals,a,b,curve,tangent,roundCaps,quality,fillCount,thickness};}
+    void load(Draft draft) {
+        actors=std::move(draft.actors);originals=std::move(draft.originals);
+        a=draft.a;b=draft.b;curve=std::move(draft.curve);tangent=draft.tangent;
+        roundCaps=draft.roundCaps;quality=draft.quality;fillCount=draft.fillCount;thickness=draft.thickness;
+        editing=true;selectedPoint.reset();endDrag();
+    }
+    bool begin(unsigned fill=0) {
         auto editor=layer();
         auto chosen=selection(editor);
         if (!editor || !editor->m_objects || editor->m_playbackMode!=PlaybackMode::Not || chosen.empty() || chosen.size()>500) {
@@ -176,10 +268,17 @@ public:
             }
             poses.push_back(poseOf(object));
         }
-        clear();
+        if (fill && (chosen.size()!=2 || chosen[0]->m_objectID!=chosen[1]->m_objectID ||
+            norm(poses[1].p-poses[0].p)<1.)) {
+            status="Selecciona dos copias del mismo objeto separadas en el lienzo.";return false;
+        }
+        if (active() && parked.size()>=15) {status="Hay 16 borradores en el lienzo.";return false;}
+        if (active()) parked.push_back(snapshot());
+        actors.clear();curve={};selectedPoint.reset();endDrag();
+        fillCount=fill;a=fill?poses[0].p:center(poses);b=fill?poses[1].p:a+Vec{240.,0.};
+        if (fill) {chosen.resize(1);poses.resize(1);tangent=false;}
         for (auto object:chosen) actors.emplace_back(object);
         originals=std::move(poses);
-        a=center(originals);b=a+Vec{240.,0.};
         editing=true;status="Arrastra los extremos o los tiradores verdes para dibujar. La plantilla no cambia.";
         paint();return true;
     }
@@ -188,6 +287,13 @@ public:
         if (!editing || !active() || !layer() || layer()->m_playbackMode!=PlaybackMode::Not) return false;
         auto point=local(world);
         auto radius=10./std::max(.08f,std::abs(layer()->m_objectLayer->getScaleX()));
+        for (std::size_t i=0;i<parked.size();++i) {
+            auto const& draft=parked[i];
+            if (hitCurve(draft.a,draft.b,draft.curve,point,radius,false,true,false) &&
+                !hitCurve(a,b,curve,point,radius,true,true,false)) {
+                auto next=std::move(parked[i]);parked[i]=snapshot();load(std::move(next));paint();return true;
+            }
+        }
         if (ctrl) {
             auto hit=hitCurve(a,b,curve,point,radius,shift,!shift,shift);
             if (!hit) return false;
@@ -204,7 +310,9 @@ public:
         if (endpoint<0) {
             grabbed=hitCurve(a,b,curve,point,radius,true,!shift,shift);
             if (!grabbed) return false;
+            selectedPoint=grabbed->part==CurvePart::Knot?std::optional(grabbed->index):std::nullopt;
             dragCurve=curve;dragStart=point;
+            placeQuick(0.f);
             return true;
         }
         dragStart=point;
@@ -225,32 +333,37 @@ public:
     void refresh() {paint();}
     bool apply() {
         auto editor=layer();
-        auto chosen=selection(editor);
-        if (!active() || !editor || editor->m_playbackMode!=PlaybackMode::Not || chosen.size()!=actors.size()) {
+        std::vector<Ref<GameObject>> held;
+        std::vector<GameObject*> chosen;
+        if (!active() || !editor || !editor->m_objects || editor->m_playbackMode!=PlaybackMode::Not) {
             status="Vuelve a seleccionar la misma plantilla antes de generar.";return false;
         }
-        for (std::size_t i=0;i<chosen.size();++i) {
+        for (std::size_t i=0;i<actors.size();++i) {
             auto old=actors[i].lock();
-            if (!old.data() || old.data()!=chosen[i] || !equal(poseOf(chosen[i]),originals[i],.04)) {
+            if (!old.data() || !editor->m_objects->containsObject(old.data()) || !equal(poseOf(old.data()),originals[i],.04)) {
                 status="La plantilla cambio. Vuelve a prepararla para evitar copias incorrectas.";return false;
             }
+            chosen.push_back(old.data());held.push_back(std::move(old));
         }
         Inserted result;
         if (auto dimensions=brush()) result=buildRibbon(chosen.front(),*dimensions);
         else {
             auto path=anchors();
-            if (path.size()<2 || path.size()*chosen.size()>1800) {
+            if (fillCount && path.size()>2) {path.erase(path.begin());path.pop_back();}
+            if (path.size()<(fillCount?1u:2u) || path.size()*chosen.size()>1800) {
                 status="La curva necesita entre 2 y 1.800 objetos. Reduce calidad o la seleccion.";return false;
             }
-            result=copyPattern(editor,path,false);
+            result=copyPattern(editor,path,false,chosen);
         }
         if (!result.error.empty()) {status=result.error;return false;}
         status=fmt::format("Curva generada con {} piezas. Ctrl+Z para deshacer.",result.objects);
-        clear();return true;
+        paint();return true;
     }
     void clear() {
         if (view.data()) view->removeFromParent();
-        view=nullptr;guide=nullptr;ghosts.clear();ghostSources.clear();actors.clear();originals.clear();curve={};grabbed.reset();endpoint=-1;editing=false;
+        unschedule(schedule_selector(CurveStampDraft::placeQuick));
+        view=nullptr;guide=nullptr;quick=nullptr;minusPoint=nullptr;parked.clear();ghosts.clear();ghostSources.clear();
+        actors.clear();originals.clear();curve={};grabbed.reset();selectedPoint.reset();endpoint=-1;editing=false;
     }
     void onExit() override {clear();CCNode::onExit();}
 };

@@ -44,6 +44,7 @@
 #include "LassoCompat.hpp"
 #include "LegacyMigration.hpp"
 #include "LocalProps.hpp"
+#include "EditorGroupBundles.hpp"
 #include "Palette.hpp"
 #include "WindowsPick.hpp"
 #include <cstdio>
@@ -876,7 +877,7 @@ class $modify(EditorToolsTriggerPopup,SetupTriggerPopup) {
         auto body=CCNode::create();body->setContentSize({22,22});
         auto art=CCDrawNode::create();body->addChild(art);
         glyphs::rounded(art,{11,11},21,21,5,ccc4f(.17f,.12f,.23f,1),ccc4f(.7f,.53f,.91f,1),.6f);
-        glyphs::paint(art,glyphs::Icon::Preview,{11,11},14,ccc4f(1,.92f,.85f,1),ccc4f(.98f,.73f,.48f,1));
+        glyphs::paint(art,glyphs::Icon::Eye,{11,11},14,ccc4f(1,.92f,.85f,1),ccc4f(.98f,.73f,.48f,1));
         auto it=CCMenuItemSpriteExtra::create(body,this,menu_selector(EditorToolsTriggerPopup::launchProbe));
         auto size=CCDirector::sharedDirector()->getWinSize();
         if (size.width<28 || size.height<28) return;
@@ -1113,6 +1114,7 @@ $on_mod(Loaded) {
 }
 
 $on_game(Exiting) {
+    picker::audio::Service::get().stop();
     if (gamePicker) gamePicker->reset();
     if (desktopPicker) desktopPicker->stop();
     colorEdit().clear();

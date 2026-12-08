@@ -2,6 +2,7 @@
 
 #include "NativeTimeline.hpp"
 #include "CurveCanvas.hpp"
+#include "EditorGlyphs.hpp"
 
 namespace picker::studio {
 class Recorder final : public CCNode {
@@ -9,6 +10,9 @@ class Recorder final : public CCNode {
     EditorUI* m_ui=nullptr;
     std::vector<WeakRef<GameObject>> m_actors;
     Ref<CCDrawNode> m_path;
+    Ref<CCMenu> m_curveMenu;
+    CCMenuItemSpriteExtra* m_knotDelete=nullptr;
+    std::optional<std::size_t> m_knot;
     Ref<CCNode> m_ghostLayer;
     Ref<CCNode> m_poseLayer;
     std::vector<Ghost> m_ghosts;
@@ -24,6 +28,7 @@ class Recorder final : public CCNode {
 
     void paint() {
         if (!m_path.data()) return;
+        positionCurveMenu(0.f);
         m_path->clear();
         auto base=ccc4f(.76f,.60f,1.f,.9f);
         auto end=ccc4f(.50f,1.f,.8f,1.f);
@@ -52,8 +57,62 @@ class Recorder final : public CCNode {
             m_path=CCDrawNode::create();
             m_path->setID("akiomae.editor-tools/timeline-markers");
             editor->m_objectLayer->addChild(m_path.data(),200);
+            m_curveMenu=CCMenu::create();m_curveMenu->setPosition({0,0});
+            editor->m_objectLayer->addChild(m_curveMenu.data(),201);
+            using G=glyphs::Icon;
+            std::array icons{G::Play,G::Bend,G::Optimize,G::Remove};
+            for (std::size_t i=0;i<icons.size();++i) {
+                auto body=CCNode::create();body->setContentSize({19,19});
+                auto art=CCDrawNode::create();body->addChild(art);
+                glyphs::rounded(art,{9.5f,9.5f},18,18,4,ccc4f(.14f,.105f,.22f,1),ccc4f(.61f,.5f,.83f,1),.55f);
+                glyphs::paint(art,icons[i],{9.5f,9.5f},12.f,ccc4f(.94f,.89f,1,1),ccc4f(.57f,.94f,.82f,1));
+                auto item=CCMenuItemSpriteExtra::create(body,this,menu_selector(Recorder::curveCommand));
+                item->setTag(int(i));item->m_scaleMultiplier=.94f;item->setPosition({float(i)*21-31.5f,0});
+                m_curveMenu->addChild(item);
+                if (i==3) m_knotDelete=item;
+            }
+            m_curveMenu->setVisible(false);
+            schedule(schedule_selector(Recorder::positionCurveMenu),.08f);
         }
         return true;
+    }
+    void positionCurveMenu(float) {
+        if (!m_curveMenu.data()) return;
+        auto level=layer();
+        auto show=curveEditing && !physical && level && level->m_objectLayer && level->m_playbackMode==PlaybackMode::Not &&
+            m_focused>0 && m_focused<frames.size() && m_focused<=curves.size();
+        m_curveMenu->setVisible(show);
+        if (!show) return;
+        auto canvas=level->m_objectLayer;
+        auto a=center(frames[m_focused-1].poses),b=center(frames[m_focused].poses);
+        auto const& c=curves[m_focused-1];
+        auto canRemove=m_knot && *m_knot<c.knots.size();
+        auto p=canRemove?knotPoint(a,b,c.knots[*m_knot]):bezier(a,b,c,.5);
+        auto world=canvas->convertToWorldSpace({float(p.x),float(p.y)});
+        world.y+=27.f;
+        m_curveMenu->setPosition(canvas->convertToNodeSpace(world));
+        m_curveMenu->setScale(1.f/std::max(.08f,std::abs(canvas->getScaleX())));
+        m_knotDelete->setVisible(canRemove);m_knotDelete->setEnabled(canRemove);
+    }
+    void curveCommand(CCObject* sender) {
+        if (!m_focused || m_focused>=frames.size() || m_focused>curves.size()) return;
+        auto tag=static_cast<CCNode*>(sender)->getTag();
+        auto& c=curves[m_focused-1];
+        if (tag==0) {
+            if (!previewAnimation()) Notification::create(status,NotificationIcon::Warning)->show();
+            return;
+        }
+        if (tag==1) {
+            c.orient=!c.orient;
+            Notification::create(c.orient?"Orientacion a la tangente activada":"Rotacion manual",NotificationIcon::Info,1.4f)->show();
+        } else if (tag==2) {
+            c.quality=c.quality>=100?25:std::min(100u,c.quality+25);
+            Notification::create(fmt::format("Calidad del tramo: {}%",c.quality),NotificationIcon::Info,1.4f)->show();
+        } else if (m_knot) {
+            joinCurve(center(frames[m_focused-1].poses),center(frames[m_focused].poses),c,*m_knot);
+            m_knot.reset();endCurve();
+        }
+        stopGhosts();paint();onions();
     }
     void stopGhosts() {
         m_playing=false;
@@ -153,7 +212,7 @@ public:
         if (testing) {stopGhosts();clearOnions();}
         else onions();
     }
-    void focus(std::size_t at) {m_focused=at;paint();onions();}
+    void focus(std::size_t at) {m_focused=at;m_knot.reset();paint();onions();}
     void refreshPath() {paint();onions();}
     std::vector<Frame> resolved(bool close=false) const {return expand(frames,curves,easing==1,close && loop);}
     bool beginCurve(CCPoint world,bool shift,bool ctrl) {
@@ -178,6 +237,7 @@ public:
         if (!best) return false;
         stopGhosts();
         m_focused=segment+1;
+        m_knot.reset();
         if (ctrl) {
             auto a=center(frames[segment].poses),b=center(frames[segment+1].poses);
             auto& curve=curves[segment];
@@ -191,7 +251,9 @@ public:
             return true;
         }
         m_curve=int(segment);m_grab=best;
+        if (best->part==CurvePart::Knot) m_knot=best->index;
         m_dragStart=point;m_dragBefore=curves[segment];
+        positionCurveMenu(0.f);
         return true;
     }
     bool dragCurve(CCPoint world) {
@@ -357,6 +419,9 @@ public:
         stopGhosts();
         clearOnions();
         if (m_path.data()) m_path->removeFromParent();
+        if (m_curveMenu.data()) m_curveMenu->removeFromParent();
+        m_curveMenu=nullptr;m_knotDelete=nullptr;m_knot.reset();
+        unschedule(schedule_selector(Recorder::positionCurveMenu));
         m_path=nullptr;
         m_actors.clear(); frames.clear();curves.clear();m_physicsPivot.clear();status.clear();m_curve=-1;m_focused=0;m_grab.reset();m_dragBefore={};
         curveEditing=false;

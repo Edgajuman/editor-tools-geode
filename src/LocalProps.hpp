@@ -561,7 +561,7 @@ class Overlay final : public CCNode {
         auto menu=CCMenu::create();menu->setPosition({0,0});bar->addChild(menu);
         control(menu,Glyph::Gear,{0,0},sprite.control,menu_selector(Overlay::gearClicked));
         if (sprite.preset.kind==Kind::Reference)
-            sprite.eyeIcon=control(menu,Glyph::Preview,{20,0},sprite.control,menu_selector(Overlay::eyeClicked));
+            sprite.eyeIcon=control(menu,Glyph::Eye,{20,0},sprite.control,menu_selector(Overlay::eyeClicked));
         addChild(bar,110001);
         sprite.gear=bar;
     }
@@ -574,7 +574,7 @@ class Overlay final : public CCNode {
         auto hold=Ref(item->art);
         item->art->removeFromParent();
         target->addChild(item->art,item->preset.referenceOrder);
-        icon(item->eyeIcon,item->preset.behindGrid?Glyph::Layers:Glyph::Preview);
+        icon(item->eyeIcon,item->preset.behindGrid?Glyph::Layers:Glyph::Eye);
     }
 public:
     void rebuild() {

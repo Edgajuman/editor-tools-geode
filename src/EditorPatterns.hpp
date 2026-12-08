@@ -14,8 +14,9 @@ inline Inserted insertPattern(LevelEditorLayer* layer,std::string const& native,
     layer->m_editorUI->selectObjects(created,true);
     return {count,0,{}};
 }
-inline Inserted copyPattern(LevelEditorLayer* layer,std::span<picker::timeline::Anchor const> anchors,bool groups) {
-    auto chosen=selection(layer);
+inline Inserted copyPattern(LevelEditorLayer* layer,std::span<picker::timeline::Anchor const> anchors,bool groups,
+    std::span<GameObject* const> sources={}) {
+    auto chosen=sources.empty()?selection(layer):std::vector<GameObject*>(sources.begin(),sources.end());
     if (!layer || layer->m_playbackMode!=PlaybackMode::Not || chosen.empty() || anchors.empty())
         return {0,0,"Selecciona objetos y prepara una trayectoria en el editor."};
     if (chosen.size()*anchors.size()>1800) return {0,0,"El patron supera 1.800 objetos. Reduce las copias."};
@@ -164,6 +165,11 @@ public:
                     static_cast<int>(std::clamp((*p)[4],-12.,12.))});
             }
             take.curves.resize(take.frames.size()-1);
+            auto styles=arr(item,"curveStyles");
+            for (std::size_t i=0;i<styles.size() && i<take.curves.size();++i) if (auto v=tuple<2>(styles[i])) {
+                take.curves[i].quality=static_cast<unsigned>(std::clamp((*v)[0],1.,100.));
+                take.curves[i].orient=(*v)[1]!=0.;
+            }
             auto sets=arr(item,"curveKnots");
             auto bound=[](double v){return std::clamp(v,-500000.,500000.);};
             for (std::size_t i=0;i<sets.size() && i<take.curves.size();++i) {
@@ -186,7 +192,7 @@ public:
     static bool write(std::span<SavedTake const> list) {
         std::vector<matjson::Value> entries;
         for (auto const& take:list) {
-            std::vector<matjson::Value> frames,curves,knotSets;
+            std::vector<matjson::Value> frames,curves,knotSets,styles;
             for (auto const& frame:take.frames) {
                 auto row=matjson::Value::object();
                 std::vector<matjson::Value> poses;
@@ -197,6 +203,7 @@ public:
             bool hasKnots=false;
             for (auto const& c:take.curves) {
                 curves.push_back(array({c.in.x,c.in.y,c.out.x,c.out.y,double(c.turns)}));
+                styles.push_back(array({double(c.quality),c.orient?1.:0.}));
                 std::vector<matjson::Value> knots;
                 for (auto const& k:c.knots) knots.push_back(array({k.at,k.offset.x,k.offset.y,k.in.x,k.in.y,k.out.x,k.out.y}));
                 hasKnots=hasKnots || !knots.empty();
@@ -205,6 +212,7 @@ public:
             auto row=matjson::Value::object();
             row["name"]=take.name;row["loop"]=take.loop;row["smooth"]=take.smooth;
             row["frames"]=std::move(frames);row["curves"]=std::move(curves);
+            row["curveStyles"]=std::move(styles);
             if (hasKnots) row["curveKnots"]=std::move(knotSets);
             entries.push_back(std::move(row));
         }

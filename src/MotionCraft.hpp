@@ -12,6 +12,8 @@ struct Curve {
     static constexpr std::size_t maxKnots=24;
     Vec in{},out{};
     int turns=0;
+    unsigned quality=70;
+    bool orient=false;
     std::vector<CurveKnot> knots;
     Curve(Vec incoming={},Vec outgoing={},int rotations=0):in(incoming),out(outgoing),turns(rotations){}
 };
@@ -181,7 +183,8 @@ inline std::vector<Frame> expand(std::span<Frame const> frames,std::span<Curve c
         auto reach=std::max(norm(curve.in),norm(curve.out));
         auto bend=reach>.05;
         auto turn=360.*std::clamp(curve.turns,-12,12);
-        auto samples=bend?std::clamp(4+static_cast<int>(std::sqrt(reach)*2.),4,64):(smooth?10:1);
+        auto density=std::clamp(curve.quality,1u,100u)/70.;
+        auto samples=bend?std::clamp(4+static_cast<int>(std::sqrt(reach)*2.*density),4,90):(smooth?10:1);
         auto delta=end.poses[0].angle-authored.poses[0].angle;
         auto ratio=end.poses[0].sx/begin.poses[0].sx;
         bool rigid=begin.poses.size()>1 && std::isfinite(ratio);
@@ -211,7 +214,7 @@ inline std::vector<Frame> expand(std::span<Frame const> frames,std::span<Curve c
             for (std::size_t j=0;j<=curve.knots.size();++j) {
                 auto c=curvePiece(a,b,curve,j);
                 auto bend=std::max(norm(c.p-lerp(c.a,c.b,1./3.)),norm(c.q-lerp(c.a,c.b,2./3.)));
-                auto n=std::clamp(2+static_cast<int>(std::sqrt(bend)*1.55),2,38);
+                auto n=std::clamp(2+static_cast<int>(std::sqrt(bend)*1.55*density),2,55);
                 for (int k=1;k<=n;++k) {
                     auto t=std::lerp(c.first,c.last,double(k)/n);
                     fractions.push_back(smooth?timeForPhase(t):t);
@@ -233,6 +236,15 @@ inline std::vector<Frame> expand(std::span<Frame const> frames,std::span<Curve c
                 if (rigid && fraction<1.)
                     pose.p=guide+rotate((begin.poses[k].p-a)*std::lerp(1.,ratio,t),(delta+turn)*t);
                 else pose.p=pose.p+(guide-linear);
+                if (curve.orient && fraction<1.) {
+                    auto tangentAngle=[](Vec v) {return std::atan2(v.y,v.x)*180./std::numbers::pi;};
+                    auto start=tangentAngle(curveTangent(a,b,curve,0.));
+                    auto finish=tangentAngle(curveTangent(a,b,curve,1.));
+                    auto baseline=start+shortest(finish-start)*t;
+                    auto adjustment=shortest(tangentAngle(curveTangent(a,b,curve,t))-baseline);
+                    if (rigid) pose.p=guide+rotate(pose.p-guide,adjustment);
+                    pose.angle+=adjustment;
+                }
                 frame.poses.push_back(pose);
             }
             out.push_back(std::move(frame));

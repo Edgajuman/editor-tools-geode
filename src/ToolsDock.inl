@@ -3,10 +3,11 @@ class EditorToolsDock final : public CCNode {
     using Transport=picker::studio::Transport;
     using Recorder=picker::studio::Recorder;
     struct Button { CCMenuItemSpriteExtra* item=nullptr; CCDrawNode* art=nullptr; CCSprite* native=nullptr; };
-    enum Icon { Logo=20, Lock, Unlock, Pause, Play, Capture, ZoomOut, ZoomIn, PreviewPlay, PreviewStop };
+    enum Icon { Logo=20, Lock, Unlock, Pause, Play, Capture, ZoomOut, ZoomIn, PreviewPlay, PreviewStop, Bundle, Unbundle };
     EditorUI* m_ui=nullptr;
     CCMenu* m_menu=nullptr;
     Button m_home,m_camera,m_song,m_capture,m_zoomOut,m_zoomIn,m_previewPlay,m_previewStop,m_inspector;
+    Button m_bundle,m_unbundle;
     std::array<Button,tools_ui::names.size()> m_tools{};
     std::array<CCPoint,tools_ui::names.size()> m_slots{};
     std::array<bool,tools_ui::names.size()> m_pin{};
@@ -27,7 +28,7 @@ class EditorToolsDock final : public CCNode {
             active?press:ccc4f(.43f,.36f,.59f,.92f),.55f);
         using G=glyphs::Icon;
         static constexpr std::array commands {G::Workspace,G::Lock,G::Unlock,G::Pause,G::Play,G::Record,
-            G::ZoomOut,G::ZoomIn,G::Preview,G::Stop};
+            G::ZoomOut,G::ZoomIn,G::Preview,G::Stop,G::Layers,G::PackY};
         auto symbol=icon>=Logo?commands[static_cast<std::size_t>(icon-Logo)]:tools_ui::toolGlyphs[static_cast<std::size_t>(icon)];
         glyphs::paint(d,symbol,{size*.5f,size*.5f},15.f,ccc4f(.92f,.89f,1.f,1.f),press);
     }
@@ -159,6 +160,15 @@ class EditorToolsDock final : public CCNode {
             }
         }
         set(m_previewPlay,previewPlay);set(m_previewStop,previewStop);
+        std::optional<CCPoint> bundle,unbundle;
+        if (!test && shown(m_ui->m_linkBtn)) {
+            auto p=center(m_ui->m_linkBtn);
+            bundle=findSlot({p.x+28,p.y},0,25,32);
+            if (bundle) m_occupied.push_back(hit(*bundle,2));
+            auto q=shown(m_ui->m_unlinkBtn)?center(m_ui->m_unlinkBtn):p;
+            unbundle=findSlot({q.x+28,q.y},0,33,36);
+        }
+        set(m_bundle,bundle);set(m_unbundle,unbundle);
         if (preview) {
             auto origin=previewStop.value_or(previewPlay.value_or(CCPoint{45.f,m_screen.height*.63f}));
             inspector=findSlot({origin.x+size+gap,origin.y},0,47,45);
@@ -263,6 +273,9 @@ class EditorToolsDock final : public CCNode {
         if (auto transport=Transport::from(m_ui->m_editorLayer)) transport->stopPreview();
     }
     void record(CCObject*) {captureHere(m_ui->m_editorLayer);}
+    void groupBundle(CCObject* sender) {
+        picker::studio::editGroupBundle(m_ui->m_editorLayer,static_cast<CCNode*>(sender)->getTag()!=0);
+    }
 public:
     static bool captureHere(LevelEditorLayer* layer) {
         if (auto record=Recorder::from(layer)) {
@@ -291,6 +304,8 @@ public:
         dock->original(dock->m_previewStop,"GJ_stopEditorBtn_001.png",PreviewStop,0xf8bd90,true);
         dock->m_inspector=dock->control("trigger-inspector",7,tools_ui::hues[7],menu_selector(EditorToolsDock::inspect));
         dock->m_capture=dock->control("capture-pose",Capture,0xf8bd90,menu_selector(EditorToolsDock::record));
+        dock->m_bundle=dock->control("group-bundle",Bundle,0x78e4aa,menu_selector(EditorToolsDock::groupBundle));
+        dock->m_unbundle=dock->control("ungroup-bundle",Unbundle,0xf9af81,menu_selector(EditorToolsDock::groupBundle),1);
         for (std::size_t i=0;i<dock->m_tools.size();++i)
             if (tools_ui::Hub::shown(i))
                 dock->m_tools[i]=dock->control(tools_ui::quick[i],int(i),tools_ui::hues[i],menu_selector(EditorToolsDock::openQuick),int(i));

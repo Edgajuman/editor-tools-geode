@@ -9,7 +9,7 @@ namespace picker::glyphs {
 using namespace geode::prelude;
 enum class Icon { Dropper, Optimize, Keyframe, Physics, Object, Pattern, Rhythm, Inspect, Template, Bend,
     Ribbon, Reference, PackX, Batch, Onion, Layers, PackY, Workspace, Lock, Unlock, Play, Pause, Stop,
-    Previous, Next, Gear, ZoomIn, ZoomOut, Record, Preview };
+    Previous, Next, Gear, ZoomIn, ZoomOut, Record, Preview, Eye, Remove };
 
 inline void paint(CCDrawNode* art,Icon icon,CCPoint center,float size,ccColor4F ink,ccColor4F accent) {
     auto p=[&](float x,float y) {return CCPoint{center.x+x*size,center.y+y*size};};
@@ -95,6 +95,12 @@ inline void paint(CCDrawNode* art,Icon icon,CCPoint center,float size,ccColor4F 
             line(-.21f,.07f,.07f,.07f);if (icon==Icon::ZoomIn) line(-.07f,-.07f,-.07f,.21f);break;
         case Icon::Record: ring(0,0,.34f,ink);dot(0,0,.19f);break;
         case Icon::Preview: rect(-.40f,-.32f,.80f,.64f);fill({{-.12f,-.19f},{.22f,0},{-.12f,.19f}},accent);break;
+        case Icon::Eye:
+            trace({{-.46f,0},{-.28f,.18f},{0,.25f},{.28f,.18f},{.46f,0},{.28f,-.18f},{0,-.25f},{-.28f,-.18f},{-.46f,0}});
+            dot(0,0,.115f);break;
+        case Icon::Remove:
+            trace({{-.28f,.20f},{-.22f,-.36f},{.22f,-.36f},{.28f,.20f}});
+            line(-.35f,.26f,.35f,.26f);line(-.12f,.38f,.12f,.38f);line(0,.12f,0,-.22f);break;
     }
 }
 

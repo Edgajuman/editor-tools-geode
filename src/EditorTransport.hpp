@@ -17,6 +17,7 @@
 #include <commctrl.h>
 #include <chrono>
 #include <deque>
+#include "EditorAudio.hpp"
 
 namespace picker::studio {
 class Transport final : public CCNode {
@@ -69,6 +70,9 @@ private:
     Slider* m_seekBar=nullptr;
     CCLabelBMFont* m_timeLabel=nullptr;
     CCDrawNode* m_beats=nullptr;
+    CCDrawNode* m_wave=nullptr;
+    std::string m_audioSource;
+    int m_audioSong=-1,m_audioTrack=-1;
     bool m_leftDrag=false,m_pivotPicking=false;
     std::optional<Vec> m_pivot;
     float m_beatRefresh=0.f;
@@ -418,24 +422,62 @@ public:
         paintCamera();refreshPausedView();
     }
     void showEditorSlider() {if (m_locked) showSlider();}
+    std::string const& audioPath(bool refresh=false) {
+        auto editor=layer();
+        if (!editor || !editor->m_level) {m_audioSource.clear();return m_audioSource;}
+        auto level=editor->m_level;
+        if (refresh || m_audioSong!=level->m_songID || m_audioTrack!=level->m_audioTrack) {
+            m_audioSource=audio::source(editor);m_audioSong=level->m_songID;m_audioTrack=level->m_audioTrack;
+        }
+        return m_audioSource;
+    }
+    double chartTime(CCPoint p) const {return timeAt(p);}
+    CCPoint chartPosition(double t) const {return coordinate(t);}
     void rhythm(float dt) {
         if ((m_beatRefresh-=dt)>0.f) return;
         m_beatRefresh=.10f;
         auto editor=layer();
+        auto mod=Mod::get();
+        bool marks=mod->getSavedValue<bool>("rhythm-visible",false);
+        bool waveform=mod->getSavedValue<bool>("rhythm-waveform",false);
         if (!editor || !editor->m_objectLayer || !editor->m_drawGridLayer || editor->m_isPlatformer ||
-            !Mod::get()->getSavedValue<bool>("rhythm-visible",false) || (testing() && !m_locked)) {
+            (!marks && !waveform) || (testing() && !m_locked)) {
             if (m_beats) m_beats->setVisible(false);
+            if (m_wave) m_wave->setVisible(false);
             return;
         }
-        if (!m_beats) {m_beats=CCDrawNode::create();addChild(m_beats,-1);}
-        m_beats->clear();m_beats->setVisible(true);
         auto size=CCDirector::sharedDirector()->getWinSize();
         auto node=editor->m_objectLayer;
         auto a=node->convertToNodeSpace({0,size.height*.5f});
         auto b=node->convertToNodeSpace({size.width,size.height*.5f});
         auto first=timeAt({a.x,0}),last=timeAt({b.x,0});
         if (first>last) std::swap(first,last);
-        auto count=std::clamp(Mod::get()->getSavedValue<int>("rhythm-division",1),1,8);
+        auto track=waveform?audio::Service::get().state(audioPath()).data:nullptr;
+        if (m_wave) m_wave->setVisible(track!=nullptr);
+        if (track) {
+            if (!m_wave) {m_wave=CCDrawNode::create();addChild(m_wave,-2);}
+            m_wave->clear();
+            auto alpha=std::clamp(mod->getSavedValue<double>("rhythm-wave-opacity",.60),.05,1.);
+            auto y=size.height*.255f;
+            auto phase=audio::offset(editor);
+            auto stride=std::max(track->step,(last-first)/180.);
+            m_wave->drawSegment({0,y},{size.width,y},.36f,ccc4f(.64f,.91f,.85f,float(alpha*.35)));
+            for (unsigned i=0;i<183;++i) {
+                auto t=first+stride*i;
+                if (t>last) break;
+                auto sample=track->at(t+phase);
+                if (!sample) continue;
+                auto p=convertToNodeSpace(node->convertToWorldSpace(coordinate(t)));
+                if (p.x<0 || p.x>size.width) continue;
+                auto lo=std::sqrt(std::abs(sample->low)),hi=std::sqrt(std::abs(sample->high));
+                m_wave->drawSegment({p.x,y-10.f*lo},{p.x,y+11.f*hi},.62f,ccc4f(.35f,.96f,.77f,float(alpha)));
+            }
+        }
+        if (m_beats) m_beats->setVisible(marks);
+        if (!marks) return;
+        if (!m_beats) {m_beats=CCDrawNode::create();addChild(m_beats,-1);}
+        m_beats->clear();
+        auto count=std::clamp(mod->getSavedValue<int>("rhythm-division",1),1,8);
         auto bpm=Mod::get()->getSavedValue<double>("rhythm-bpm",120.);
         auto offset=Mod::get()->getSavedValue<double>("rhythm-offset",0.);
         if (!std::isfinite(bpm) || !std::isfinite(offset)) return;

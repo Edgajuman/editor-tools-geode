@@ -119,7 +119,7 @@ class PatternPanel final : public WorkspacePopup {
     Recorder* recorder=nullptr;
     Settings options;
     TextInput *radius=nullptr,*lastRadius=nullptr,*start=nullptr,*angle=nullptr,*count=nullptr,*duration=nullptr,*gridRows=nullptr;
-    Chip circular,path,grid,spin,groups,animate,choosePivot,clearPivot;
+    Chip circular,path,grid,spin,groups,animate,choosePivot,clearPivot,connectButton;
     CCLabelTTF *countLabel=nullptr,*rowsLabel=nullptr,*spacingLabel=nullptr,*radiusLabel=nullptr,*angleLabel=nullptr;
     CCLabelTTF *status=nullptr,*hint=nullptr,*pivotStatus=nullptr;
     CCDrawNode* diagram=nullptr;
@@ -148,8 +148,8 @@ class PatternPanel final : public WorkspacePopup {
     }
     std::vector<picker::timeline::Anchor> calculate(bool baking=false) {
         if (options.mode==1) {
-            auto points=pathPoints(*recorder);
-            return repeat(points,options.count,options.spin,recorder->loop);
+            auto draft=CurveStampDraft::from(transport->layer());
+            return draft?draft->selectedPath(options.count,options.spin):std::vector<picker::timeline::Anchor>{};
         }
         Vec picked{};
         if (!centerOfSelection(picked)) return {};
@@ -174,6 +174,7 @@ class PatternPanel final : public WorkspacePopup {
         clearPivot.item->setEnabled(!isCurve && !isGrid && transport->pivot().has_value());
         animate.item->setEnabled(!isCurve && !isGrid);
         animate.item->setVisible(!isCurve && !isGrid);
+        connectButton.item->setVisible(isCurve);connectButton.item->setEnabled(isCurve);
         spin.item->setVisible(!isGrid);
         for (auto field:{start,angle,duration}) field->setVisible(!isCurve && !isGrid);
         for (auto field:{radius,lastRadius}) field->setVisible(!isCurve);
@@ -186,11 +187,11 @@ class PatternPanel final : public WorkspacePopup {
         count->setString(std::to_string(isGrid?options.columns:options.count).c_str());
         gridRows->setString(std::to_string(options.rows).c_str());
         pivotStatus->setString(isCurve?"Distancia uniforme en el trazado":isGrid?"Cuadricula centrada en la seleccion":transport->pivot()?"Centro marcado en el editor":"Centro de la seleccion");
-        bounded(hint,isCurve?"Usa la ruta de Keyframes e incluye las curvas.":isGrid?"La copia original ocupa la celda central mas cercana.":"Combina radios para una espiral; el original queda intacto.",244);
+        bounded(hint,isCurve?"Usa la curva seleccionada en el lienzo.":isGrid?"La copia original ocupa la celda central mas cercana.":"Usa 90 o 180 grados para un arco, o 360 para un circulo.",244);
         diagram->clear();
         auto anchors=calculate();
         if (anchors.empty()) {
-            bounded(status,isCurve?"Graba primero una ruta con al menos dos posiciones diferentes.":"Selecciona los objetos que quieres repetir.",510);
+            bounded(status,isCurve?"Dibuja una curva primero o usa Unir dos objetos.":"Selecciona los objetos que quieres repetir.",510);
             return;
         }
         auto left=anchors.front().p.x,right=left,bottom=anchors.front().p.y,top=bottom;
@@ -221,6 +222,15 @@ class PatternPanel final : public WorkspacePopup {
         Notification::create("Haz clic en el lienzo para fijar el centro del patron.",NotificationIcon::Info,4.f)->show();
     }
     void resetPivot(CCObject*) {transport->resetPivot();refresh();}
+    void connect(CCObject*) {
+        read();
+        auto draft=CurveStampDraft::from(transport->layer());
+        if (!draft) return;
+        if (!draft->begin(std::max(3u,options.count))) {bounded(status,draft->status,500);return;}
+        focusCurve(CurveOwner::Stamp);draft->setEditing(true);
+        onClose(nullptr);
+        Notification::create("Ajusta la union en el lienzo. Ctrl+clic divide; el boton Play genera las copias.",NotificationIcon::Info,4.f)->show();
+    }
     void apply(CCObject*) {
         read();
         auto out=copyPattern(transport->layer(),calculate(),options.groups);
@@ -274,6 +284,7 @@ class PatternPanel final : public WorkspacePopup {
         pivotStatus=label("",294,210-12,8.5f,skin::dim,true);
         hint=label("",294,94,8.f,skin::dim,true);
         animate=chip("Animar orbita",353,69,117,22,menu_selector(PatternPanel::orbitTake));
+        connectButton=chip("Unir dos objetos",353,69,117,22,menu_selector(PatternPanel::connect));
         primary(chip("Crear copias",478,69,117,22,menu_selector(PatternPanel::apply)),hues[5]);
         status=label("",24,25,8.7f,skin::dim,true);
         refresh();
