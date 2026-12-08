@@ -59,6 +59,13 @@ int main() {
     assert(expand(positions,std::span(&arch,1),true,false,10).empty());
     auto close=expand(positions,std::span(&arch,1),true,true);
     assert(close.back().at==4. && norm(center(close.back().poses)-a)<.001);
+    auto styled=arch;
+    styled.turns=0;styled.orient=true;styled.quality=100;
+    auto fine=expand(positions,std::span(&styled,1),false);
+    styled.quality=25;
+    auto coarse=expand(positions,std::span(&styled,1),false);
+    assert(fine.size()>coarse.size() && coarse.size()>2);
+    assert(fine.front().poses[0].angle==350. && fine.back().poses[0].angle==350.);
     assert(moving(Track{{{{0,0},0,1,1},0.},{{{0,0},360,1,1},1.}}));
     assert(sharedPath(expanded) && std::abs(sharedPath(expanded)->back().pose.angle+720.)<.1);
     segmented.turns=arch.turns;

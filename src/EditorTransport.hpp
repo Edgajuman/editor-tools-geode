@@ -308,6 +308,7 @@ public:
     }
     LevelEditorLayer* layer() const {return m_ui?m_ui->m_editorLayer:nullptr;}
     bool locked() const {return m_locked;}
+    bool wantsCanvasInput() const {return m_locked || m_pivotPicking;}
     bool testing() const {return layer() && layer()->m_playbackMode!=PlaybackMode::Not;}
     bool musicPaused() const {return m_musicPaused;}
     bool previewing() const {return m_preview;}

@@ -58,6 +58,7 @@ class Recorder final : public CCNode {
             m_path->setID("akiomae.editor-tools/timeline-markers");
             editor->m_objectLayer->addChild(m_path.data(),200);
             m_curveMenu=CCMenu::create();m_curveMenu->setPosition({0,0});
+            m_curveMenu->setID("akiomae.editor-tools/keyframe-canvas-controls");
             editor->m_objectLayer->addChild(m_curveMenu.data(),201);
             using G=glyphs::Icon;
             std::array icons{G::Play,G::Bend,G::Optimize,G::Remove};
@@ -242,7 +243,10 @@ public:
             auto a=center(frames[segment].poses),b=center(frames[segment+1].poses);
             auto& curve=curves[segment];
             auto ok=shift?joinCurve(a,b,curve,best->index):splitCurve(a,b,curve,best->index,best->t);
-            if (ok) status=fmt::format("{} subtramos hacia la pose {}.",curve.knots.size()+1,segment+2);
+              if (ok) {
+                  if (!shift) m_knot=best->index;
+                  status=fmt::format("{} subtramos hacia la pose {}.",curve.knots.size()+1,segment+2);
+              }
             else {
                 status="Elige un lugar separado de los extremos. Maximo: 24 divisiones por tramo.";
                 Notification::create(status,NotificationIcon::Info,2.1f)->show();

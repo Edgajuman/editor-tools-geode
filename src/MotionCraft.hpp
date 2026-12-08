@@ -237,7 +237,7 @@ inline std::vector<Frame> expand(std::span<Frame const> frames,std::span<Curve c
                     pose.p=guide+rotate((begin.poses[k].p-a)*std::lerp(1.,ratio,t),(delta+turn)*t);
                 else pose.p=pose.p+(guide-linear);
                 if (curve.orient && fraction<1.) {
-                    auto tangentAngle=[](Vec v) {return std::atan2(v.y,v.x)*180./std::numbers::pi;};
+                    auto tangentAngle=[](Vec v) {return -std::atan2(v.y,v.x)*180./std::numbers::pi;};
                     auto start=tangentAngle(curveTangent(a,b,curve,0.));
                     auto finish=tangentAngle(curveTangent(a,b,curve,1.));
                     auto baseline=start+shortest(finish-start)*t;

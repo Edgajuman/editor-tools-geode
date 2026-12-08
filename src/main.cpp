@@ -795,7 +795,7 @@ class $modify(PickerEditorHook,EditorUI) {
         picker::studio::SpacingOverlay::attachToToolbar(this);
         picker::studio::OnionOverlay::install(this);
         EditorToolsDock::install(this);
-        picker::studio::EditorGestures::install(this,layer);
+        picker::studio::EditorGestures::install(layer);
         return true;
     }
 #if GEODE_COMP_GD_VERSION == 22081
@@ -863,6 +863,7 @@ class $modify(EditorToolsTriggerPopup,SetupTriggerPopup) {
         onClose(nullptr);
         Loader::get()->queueInMainThread([scene,trigger] {
             auto level=scene.lock();auto object=trigger.lock();
+            if (!level || level.data()!=LevelEditorLayer::get()) return;
             auto t=picker::studio::Transport::from(level.data());
             if (!t || !object.data() || !t->probe(object.data())) {
                 Notification::create("No se pudo iniciar la prueba de ese trigger.",NotificationIcon::Warning)->show();

@@ -13,6 +13,10 @@ inline void editGroupBundle(LevelEditorLayer* layer,bool dissolve) {
     auto key="group-bundles-"+picker::props::levelName(layer);
     auto bundles=mod->getSavedValue<std::vector<int>>(key,{});
     std::unordered_set<int> ids;
+    std::unordered_set<int> localArtIDs;
+    for (auto const& asset:picker::props::Library::get().bindings()) {
+        localArtIDs.insert(asset.a);localArtIDs.insert(asset.b);
+    }
     auto groups=[](GameObject* object,auto fn) {
         auto values=reinterpret_cast<short const*>(object->m_groups);
         for (int i=0;values && i<std::clamp<int>(object->m_groupCount,0,groupLimit);++i)
@@ -20,7 +24,7 @@ inline void editGroupBundle(LevelEditorLayer* layer,bool dissolve) {
     };
     for (unsigned i=0;i<selected->count();++i)
         if (auto object=typeinfo_cast<GameObject*>(selected->objectAtIndex(i)))
-            groups(object,[&](int id){ids.insert(id);});
+            groups(object,[&](int id){if (!localArtIDs.contains(id)) ids.insert(id);});
     int parent=0;
     if (dissolve) {
         for (auto id:bundles) if (ids.contains(id)) {

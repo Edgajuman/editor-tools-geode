@@ -108,6 +108,7 @@ class CurveStampDraft final : public CCNode {
     void ensureView() {
         if (view.data() || !layer() || !layer()->m_objectLayer) return;
         view=CCNode::create();
+        view->setID("akiomae.editor-tools/stamp-canvas");
         layer()->m_objectLayer->addChild(view.data(),202);
         guide=CCDrawNode::create();
         view->addChild(guide,300);
@@ -171,7 +172,7 @@ class CurveStampDraft final : public CCNode {
         for (auto const& draft:parked) drawCurve(guide,draft.a,draft.b,draft.curve,zoom,ccc4f(.72f,.62f,.98f,.76f),false);
         placeQuick(0.f);
         if (auto dimensions=brush()) {
-            for (auto ghost:ghosts) ghost->removeFromParent();
+            for (auto ghost:ghosts) if (ghost) ghost->removeFromParent();
             ghosts.clear();ghostSources.clear();
             for (auto const& span:ribbon(*dimensions)) {
                 auto delta=rotate({span.length*.5,0.},span.angle);
@@ -186,36 +187,39 @@ class CurveStampDraft final : public CCNode {
         }
         if (brush()) return;
         auto list=anchors();
+        if (fillCount && list.size()>2) {list.erase(list.begin());list.pop_back();}
         std::vector<Ref<GameObject>> held;
         std::vector<GameObject*> selected;
         for (auto const& weak:actors) if (auto current=weak.lock()) {
             selected.push_back(current.data());held.push_back(std::move(current));
         }
-        auto limit=std::min<std::size_t>(list.size(),96);
+        auto perAnchor=std::min<std::size_t>(selected.size(),128);
+        auto limit=std::min<std::size_t>(list.size()*perAnchor,128);
         bool stale=ghosts.size()!=limit || ghostSources.size()!=selected.size();
         for (std::size_t i=0;!stale && i<selected.size();++i) stale=ghostSources[i]!=selected[i];
         if (stale) {
             for (auto node:ghosts) if (node) node->removeFromParent();
             ghosts.clear();ghostSources.clear();
             for (auto object:selected) ghostSources.push_back(object);
-            for (std::size_t i=0;i<limit && !selected.empty();++i) {
-                auto ghost=preview::clone({selected[i%selected.size()],{},{}},layer()->m_effectManager);
-                if (!ghost) continue;
-                fade(ghost);
-                view->addChild(ghost,static_cast<int>(i));
+            for (std::size_t i=0;i<limit;++i) {
+                auto ghost=preview::clone({selected[i%perAnchor],{},{}},layer()->m_effectManager);
+                if (ghost) {fade(ghost);view->addChild(ghost,static_cast<int>(i));}
                 ghosts.push_back(ghost);
             }
         }
         auto origin=std::vector<Pose>{};
         for (auto object:selected) origin.push_back(poseOf(object));
         auto centerPoint=center(origin);
-        for (std::size_t i=0;i<ghosts.size() && i<list.size() && !selected.empty();++i) {
-            auto source=selected[i%selected.size()];
-            auto p=list[i].p+rotate(poseOf(source).p-centerPoint,list[i].angle);
+        for (std::size_t i=0;i<ghosts.size() && perAnchor;++i) {
+            auto ghost=ghosts[i];
+            if (!ghost) continue;
+            auto source=selected[i%perAnchor];
+            auto const& station=list[i/perAnchor];
+            auto p=station.p+rotate(poseOf(source).p-centerPoint,station.angle);
             ghosts[i]->setPosition(cp(p));
-            ghosts[i]->setRotation(float(poseOf(source).angle+list[i].angle));
+            ghosts[i]->setRotation(float(poseOf(source).angle+station.angle));
         }
-        if (list.size()>limit) guide->drawDot(cp(list.back().p),2.f/zoom,ccc4f(1.f,.76f,.42f,.9f));
+        if (list.size()*perAnchor>limit) guide->drawDot(cp(list.back().p),2.f/zoom,ccc4f(1.f,.76f,.42f,.9f));
     }
 public:
     std::string status;
@@ -299,6 +303,7 @@ public:
             if (!hit) return false;
             grabbed.reset();endpoint=-1;
             if (shift?joinCurve(a,b,curve,hit->index):splitCurve(a,b,curve,hit->index,hit->t)) {
+                selectedPoint=shift?std::nullopt:std::optional(hit->index);
                 status=fmt::format("{} tramos en la curva.",curve.knots.size()+1);
                 paint();
             }

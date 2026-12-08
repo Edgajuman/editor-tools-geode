@@ -1,6 +1,7 @@
 namespace tools_ui {
 using namespace picker::studio;
 using picker::props::Kind;
+namespace audio=picker::audio;
 
 enum class Tool : int { Picker, Optimize, Animation, Physics, Objects, Patterns, Rhythm, Inspector, Templates, ObjectBend, CurveGenerator, Reference, Spacing, BatchInspector, OnionLayers, ReferenceLayers };
 enum class GuidePage : int { Start, Test, Bend, Animation, Patterns, Studio };
