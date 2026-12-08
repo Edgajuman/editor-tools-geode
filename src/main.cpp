@@ -24,6 +24,7 @@
 #include <Geode/modify/TransformTriggerGameObject.hpp>
 #include <Geode/modify/TriggerControlGameObject.hpp>
 #include <Geode/loader/GameEvent.hpp>
+#include <Geode/cocos/touch_dispatcher/CCTouchDispatcher.h>
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/Slider.hpp>
 #include <Geode/ui/Popup.hpp>
@@ -768,6 +769,7 @@ public:
 #include "StudioUi.inl"
 #include "ToolsDock.inl"
 }
+#include "EditorGestures.hpp"
 
 class $modify(PickerRenderHook,CCEGLView) {
     void swapBuffers() {
@@ -779,7 +781,6 @@ class $modify(PickerRenderHook,CCEGLView) {
 };
 
 class $modify(PickerEditorHook,EditorUI) {
-    struct Fields {CCTouch* pointer=nullptr;int mode=0;};
     bool init(LevelEditorLayer* layer) {
         if (!EditorUI::init(layer)) return false;
         colorEdit().clear();
@@ -792,6 +793,7 @@ class $modify(PickerEditorHook,EditorUI) {
         picker::studio::SpacingOverlay::attachToToolbar(this);
         picker::studio::OnionOverlay::install(this);
         EditorToolsDock::install(this);
+        picker::studio::EditorGestures::install(this,layer);
         return true;
     }
 #if GEODE_COMP_GD_VERSION == 22081
@@ -828,58 +830,6 @@ class $modify(PickerEditorHook,EditorUI) {
         EditorUI::sliderChanged(sender);
         if (auto t=picker::studio::Transport::from(m_editorLayer)) t->sliderMoved();
     }
-    bool ccTouchBegan(CCTouch* touch,CCEvent* event) {
-        auto t=picker::studio::Transport::from(m_editorLayer);
-        if (touch && !ChildPopup::isOpen() && !PickerPanel::isOpen() && !m_fields->pointer) {
-            auto p=touch->getLocation();
-            auto r=picker::studio::Recorder::from(m_editorLayer);
-            bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0;
-            bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
-            if (auto stamp=picker::studio::CurveStampDraft::from(m_editorLayer);stamp && stamp->isEditing() && stamp->beginDrag(p,shift,ctrl)) {
-                m_fields->pointer=touch;m_fields->mode=3;return true;
-            }
-            // The touch dispatcher has already offered this click to menus.
-            // Do not let the playback canvas' oversized hit boxes swallow a curve hit.
-            {
-                if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer);bend && bend->beginDrag(p,shift,ctrl)) {
-                    m_fields->pointer=touch;m_fields->mode=2;return true;
-                }
-                if (r && r->beginCurve(p,shift,ctrl)) {
-                    m_fields->pointer=touch;m_fields->mode=1;return true;
-                }
-            }
-            if (t && t->beginDrag(p)) {m_fields->pointer=touch;m_fields->mode=0;return true;}
-        }
-        return EditorUI::ccTouchBegan(touch,event);
-    }
-    void ccTouchMoved(CCTouch* touch,CCEvent* event) {
-        if (m_fields->pointer!=touch) {EditorUI::ccTouchMoved(touch,event);return;}
-        if (m_fields->mode==2) {
-            if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer)) bend->drag(touch->getLocation());
-        } else if (m_fields->mode==3) {
-            if (auto stamp=picker::studio::CurveStampDraft::from(m_editorLayer)) stamp->drag(touch->getLocation());
-        } else if (m_fields->mode==1) {
-            if (auto r=picker::studio::Recorder::from(m_editorLayer)) r->dragCurve(touch->getLocation());
-        } else if (auto t=picker::studio::Transport::from(m_editorLayer)) t->moveDrag(touch->getLocation());
-    }
-    bool endDrag(CCTouch* touch) {
-        if (m_fields->pointer!=touch) return false;
-        m_fields->pointer=nullptr;
-        if (m_fields->mode==2) {
-            if (auto bend=picker::studio::ObjectCurveDraft::from(m_editorLayer)) bend->endDrag();
-        } else if (m_fields->mode==3) {
-            if (auto stamp=picker::studio::CurveStampDraft::from(m_editorLayer)) stamp->endDrag();
-        } else if (m_fields->mode==1) {
-            if (auto r=picker::studio::Recorder::from(m_editorLayer)) r->endCurve();
-        } else if (auto t=picker::studio::Transport::from(m_editorLayer)) t->endDrag();
-        return true;
-    }
-    void ccTouchEnded(CCTouch* touch,CCEvent* event) {
-        if (!endDrag(touch)) EditorUI::ccTouchEnded(touch,event);
-    }
-    void ccTouchCancelled(CCTouch* touch,CCEvent* event) {
-        if (!endDrag(touch)) EditorUI::ccTouchCancelled(touch,event);
-    }
     void undoLastAction(CCObject* sender) {
         EditorUI::undoLastAction(sender);
         if (auto spacing=picker::studio::SpacingOverlay::from(m_editorLayer)) spacing->reseed();
@@ -893,20 +843,19 @@ class $modify(PickerEditorHook,EditorUI) {
 };
 
 class $modify(EditorToolsTriggerPopup,SetupTriggerPopup) {
-    void launchProbe(CCObject*) {
+    EffectGameObject* probeTarget() {
         auto target=m_gameObject;
-        if (m_gameObjects && m_gameObjects->count()>1) {
-            Notification::create("Selecciona un solo trigger para probarlo.",NotificationIcon::Info)->show();
-            return;
-        }
+        if (m_gameObjects && m_gameObjects->count()>1) return nullptr;
         if (!target && m_gameObjects && m_gameObjects->count()==1)
             target=typeinfo_cast<EffectGameObject*>(m_gameObjects->objectAtIndex(0));
+        if (!target || !target->isTrigger() || target->m_objectID==31 || target->m_objectID==3032 ||
+            typeinfo_cast<CheckpointGameObject*>(target) || typeinfo_cast<EndTriggerGameObject*>(target)) return nullptr;
+        return target;
+    }
+    void launchProbe(CCObject*) {
         auto editor=LevelEditorLayer::get();
-        if (!editor || !target || !target->isTrigger() || target->m_objectID==31 || target->m_objectID==3032 ||
-            typeinfo_cast<CheckpointGameObject*>(target) || typeinfo_cast<EndTriggerGameObject*>(target)) {
-            Notification::create("Este trigger necesita el contexto del nivel. Usa la vista previa naranja.",NotificationIcon::Info,4.f)->show();
-            return;
-        }
+        auto target=probeTarget();
+        if (!editor || !target) return;
         WeakRef<LevelEditorLayer> scene(editor);
         WeakRef<EffectGameObject> trigger(target);
         onClose(nullptr);
@@ -922,19 +871,26 @@ class $modify(EditorToolsTriggerPopup,SetupTriggerPopup) {
     }
     void show() {
         SetupTriggerPopup::show();
-        if (!m_buttonMenu || !LevelEditorLayer::get() || (!m_gameObject && (!m_gameObjects || !m_gameObjects->count())) ||
+        if (!m_buttonMenu || !LevelEditorLayer::get() || !probeTarget() ||
             m_buttonMenu->getChildByID("akiomae.editor-tools/trigger-test")) return;
-        auto skin=ButtonSprite::create("Probar trigger","goldFont.fnt","GJ_button_04.png",.48f);
-        if (!skin) return;
-        auto it=CCMenuItemSpriteExtra::create(skin,this,menu_selector(EditorToolsTriggerPopup::launchProbe));
-        it->setID("akiomae.editor-tools/trigger-test");
+        auto body=CCNode::create();body->setContentSize({22,22});
+        auto art=CCDrawNode::create();body->addChild(art);
+        glyphs::rounded(art,{11,11},21,21,5,ccc4f(.17f,.12f,.23f,1),ccc4f(.7f,.53f,.91f,1),.6f);
+        glyphs::paint(art,glyphs::Icon::Preview,{11,11},14,ccc4f(1,.92f,.85f,1),ccc4f(.98f,.73f,.48f,1));
+        auto it=CCMenuItemSpriteExtra::create(body,this,menu_selector(EditorToolsTriggerPopup::launchProbe));
         auto size=CCDirector::sharedDirector()->getWinSize();
-        auto width=std::max(64.f,skin->getContentSize().width+12.f);
-        auto x=std::clamp(size.width*.5f+std::max(0.f,m_width*.5f-width*.5f),width*.5f,size.width-width*.5f);
-        auto y=std::clamp(size.height*.5f+m_height*.5f+13.f,16.f,size.height-14.f);
+        if (size.width<28 || size.height<28) return;
+        auto outside=size.width*.5f+m_width*.5f+13.f;
+        auto x=std::clamp(outside,13.f,size.width-13.f);
+        auto y=std::clamp(size.height*.5f+m_height*.5f-15.f,13.f,size.height-13.f);
+        if (outside>size.width-13.f) {
+            auto top=size.height*.5f+m_height*.5f+13.f;
+            if (top>size.height-13.f) return;
+            x=size.width*.5f;y=top;
+        }
+        it->setID("akiomae.editor-tools/trigger-test");
         it->setPosition(m_buttonMenu->convertToNodeSpace({x,y}));
-        it->setZOrder(100);
-        m_buttonMenu->addChild(it);
+        m_buttonMenu->addChild(it,100);
     }
 };
 

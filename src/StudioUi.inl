@@ -393,7 +393,7 @@ class PropsPanel final : public WorkspacePopup {
     void gather() {
         m_visible.clear();
         for (auto const& asset:picker::props::Library::get().assets())
-            if (!referenceOnly || asset.kind==Kind::Reference) m_visible.push_back(asset);
+            if (referenceOnly==(asset.kind==Kind::Reference)) m_visible.push_back(asset);
     }
     void refresh() {
         gather();
@@ -410,7 +410,8 @@ class PropsPanel final : public WorkspacePopup {
             bounded(row.text,assets[at].label.empty()?"Imagen local":assets[at].label,150);
             paint(row,assets[at].id==picked?0x493268:skin::button,skin::bright,assets[at].id==picked);
         }
-        for (std::size_t i=0;i<modes.size();++i) paint(modes[i],i==unsigned(mode)?0x493268:skin::button,skin::bright,i==unsigned(mode));
+        for (std::size_t i=0;i<modes.size();++i) if (modes[i].item)
+            paint(modes[i],i==unsigned(mode)?0x493268:skin::button,skin::bright,i==unsigned(mode));
         auto exists=!picked.empty();
         place.item->setEnabled(exists);
         savePreset.item->setEnabled(exists);
@@ -524,7 +525,9 @@ class PropsPanel final : public WorkspacePopup {
                     library.update(next);
                 }
             }
-            self->page=(library.assets().size()-1)/self->rows.size();
+            self->gather();
+            auto at=std::ranges::find(self->m_visible,id,&picker::props::Preset::id);
+            if (at!=self->m_visible.end()) self->page=std::size_t(at-self->m_visible.begin())/self->rows.size();
             self->statusText=fmt::format("{} importado: {} cuadro(s). Ajusta opacidad y tamano.",
                 video?"Video":"Imagen",preview->frames.size());
             self->select(std::move(id));
@@ -573,10 +576,11 @@ class PropsPanel final : public WorkspacePopup {
         label("NOMBRE LOCAL",269,219,7.8f,skin::dim,true);
         title=input(388,194,247,"",false);
         for (std::size_t i=0;i<modes.size();++i) {
+            if (referenceOnly!=(i==unsigned(Kind::Reference))) continue;
             auto row=i<3?0u:1u;
             auto col=i<3?i:i-3;
-            auto x=i<3?278.f+82.f*float(col):319.f+82.f*float(col);
-            auto y=row?130.f:153.f;
+            auto x=referenceOnly?354.f:i<3?278.f+82.f*float(col):319.f+82.f*float(col);
+            auto y=row && !referenceOnly?130.f:153.f;
             modes[i]=chip(picker::props::name(static_cast<Kind>(i)),x,y,76,19,menu_selector(PropsPanel::setKind));
             modes[i].item->setTag(int(i));
         }

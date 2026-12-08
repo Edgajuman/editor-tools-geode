@@ -1,4 +1,6 @@
 #pragma once
+#include <limits>
+#include <numbers>
 
 #include "NativeTimeline.hpp"
 #include "LocalMedia.hpp"
@@ -76,7 +78,7 @@ struct Preset {
     double width=60,height=60,hitWidth=30,hitHeight=30,pulse=.35;
     double opacity=1.;
     int referenceOrder=0;
-    bool visible=true;
+    bool visible=true,behindGrid=false;
 };
 struct Placement {
     Preset art;
@@ -145,6 +147,7 @@ class Library {
             if (!row.get<bool>("opacityV2").unwrapOr(false) && p.art.kind!=Kind::Reference && p.art.opacity==.55) p.art.opacity=1.;
             p.art.referenceOrder=std::clamp(row.get<int>("referenceOrder").unwrapOr(p.art.referenceOrder),-500,500);
             p.art.visible=row.get<bool>("visible").unwrapOr(p.art.visible);
+            p.art.behindGrid=row.get<bool>("behindGrid").unwrapOr(false);
             if (p.a>0 && p.a<10000 && p.b>0 && p.b<10000 && p.a!=p.b && (p.key==1 || p.key==667 || p.key==3092))
                 placements.push_back(std::move(p));
             return true;
@@ -174,6 +177,7 @@ public:
             row["w"]=p.art.width;row["h"]=p.art.height;row["pulse"]=p.art.pulse;row["opacity"]=p.art.opacity;
             row["hitW"]=p.art.hitWidth;row["hitH"]=p.art.hitHeight;
             row["referenceOrder"]=p.art.referenceOrder;row["visible"]=p.art.visible;row["opacityV2"]=true;
+            row["behindGrid"]=p.art.behindGrid;
             placed.push_back(std::move(row));
         }
         auto data=matjson::Value::object();
@@ -192,6 +196,11 @@ public:
         if (index>=0 && std::size_t(index)<placements.size())
             placements[index].art.opacity=value;
         return value;
+    }
+    bool toggleBehindGrid(int index) {
+        if (index<0 || std::size_t(index)>=placements.size() || placements[index].art.kind!=Kind::Reference) return false;
+        auto& art=placements[index].art;
+        art.behindGrid=!art.behindGrid;save();return art.behindGrid;
     }
     std::string import(std::filesystem::path const& source,unsigned maxFrames,std::string& error,std::shared_ptr<Media>& preview) {
         if (presets.size()>=40) {error="La biblioteca admite hasta 40 imagenes.";return {};}
@@ -289,6 +298,7 @@ class Overlay final : public CCNode {
         std::size_t displayed=0;
         CCLabelBMFont* counter=nullptr;
         CCDrawNode* toggleIcon=nullptr;
+        CCDrawNode* eyeIcon=nullptr;
         CCNode* bar=nullptr;
         CCNode* gear=nullptr;
         CCNode* opacityPanel=nullptr;
@@ -296,6 +306,7 @@ class Overlay final : public CCNode {
         CCLabelBMFont* opacityValue=nullptr;
     };
     GJBaseGameLayer* m_game=nullptr;
+    Ref<CCNode> m_referenceBack,m_referenceGrid;
     std::vector<Sprite> m_items;
     bool m_meter=false,m_isMusical=false;
     bool m_dirtyOpacity=false;
@@ -320,7 +331,7 @@ class Overlay final : public CCNode {
         auto art=CCDrawNode::create();body->addChild(art,1);
         icon(art,glyph);
         auto item=CCMenuItemSpriteExtra::create(body,this,handler);
-        item->m_animationEnabled=false;
+        item->m_animationEnabled=true;item->m_scaleMultiplier=.94f;
         item->setTag(tag);item->setPosition(position);menu->addChild(item);
         return art;
     }
@@ -328,6 +339,51 @@ class Overlay final : public CCNode {
         if (item.art) item.art->removeFromParent();
         if (item.bar) item.bar->removeFromParent();
         if (item.gear) item.gear->removeFromParent();
+    }
+    static void concealCarrier(CCNode* node) {
+        if (auto sprite=typeinfo_cast<CCSprite*>(node);sprite && sprite->getOpacity()) sprite->setOpacity(0);
+        auto children=node->getChildren();
+        for (unsigned i=0;children && i<children->count();++i)
+            if (auto child=typeinfo_cast<CCNode*>(children->objectAtIndex(i))) concealCarrier(child);
+    }
+    void syncReferenceGrid(LevelEditorLayer* editor) {
+        if (!m_referenceGrid.data() || !m_referenceGrid->getParent() || !editor || !editor->m_objectLayer) return;
+        auto canvas=editor->m_objectLayer;
+        auto host=m_referenceGrid->getParent();
+        auto at=[&](CCPoint p) {return host->convertToNodeSpace(canvas->convertToWorldSpace(p));};
+        auto origin=at({0,0}),x=at({1,0})-origin,y=at({0,1})-origin;
+        m_referenceGrid->setPosition(origin);
+        m_referenceGrid->setRotation(-std::atan2(x.y,x.x)*180.f/std::numbers::pi_v<float>);
+        m_referenceGrid->setScaleX(std::hypot(x.x,x.y));m_referenceGrid->setScaleY(std::hypot(y.x,y.y));
+    }
+    CCNode* referenceParent(LevelEditorLayer* editor,bool behindGrid) {
+        auto canvas=m_game->m_objectLayer;
+        if (behindGrid && editor && editor->m_drawGridLayer) {
+            for (CCNode* grid=editor->m_drawGridLayer;grid && grid->getParent();grid=grid->getParent()) {
+                auto host=grid->getParent();
+                CCNode* branch=canvas;
+                while (branch && branch!=host && branch->getParent()!=host) branch=branch->getParent();
+                if (!branch) continue;
+                auto z=grid->getZOrder();
+                if (branch!=host) z=std::min(z,branch->getZOrder());
+                if (!m_referenceGrid.data()) {
+                    m_referenceGrid=CCNode::create();
+                    host->addChild(m_referenceGrid.data(),std::max(z,std::numeric_limits<int>::min()+1)-1);
+                    syncReferenceGrid(editor);
+                }
+                return m_referenceGrid.data();
+            }
+        }
+        if (!m_referenceBack.data()) {
+            m_referenceBack=CCNode::create();
+            canvas->addChild(m_referenceBack.data(),std::numeric_limits<int>::min()+8);
+        }
+        return m_referenceBack.data();
+    }
+    void releaseReferenceLayers() {
+        if (m_referenceBack.data()) m_referenceBack->removeFromParent();
+        if (m_referenceGrid.data()) m_referenceGrid->removeFromParent();
+        m_referenceBack=nullptr;m_referenceGrid=nullptr;
     }
     Sprite* byControl(int control) {
         auto it=std::ranges::find(m_items,control,&Sprite::control);
@@ -363,6 +419,7 @@ class Overlay final : public CCNode {
         }
         m_level=std::lerp(m_level,value,std::clamp(dt*(value>m_level?14.f:5.f),0.f,1.f));
         auto editor=m_game->m_isEditor?typeinfo_cast<LevelEditorLayer*>(m_game):nullptr;
+        syncReferenceGrid(editor);
         auto selection=editor && editor->m_editorUI?editor->m_editorUI->getSelectedObjects():nullptr;
         auto onion=studio::LayerOpacity::from(editor);
         for (auto it=m_items.begin();it!=m_items.end();) {
@@ -372,11 +429,12 @@ class Overlay final : public CCNode {
                 it=m_items.erase(it);continue;
             }
             auto node=it->art;
+            concealCarrier(obj.data());
             updateFrame(*it);
             auto size=node->getContentSize();
             auto p=obj->getPosition();
             auto parent=obj->getParent();
-            if (parent && parent!=m_game->m_objectLayer) p=convertToNodeSpace(parent->convertToWorldSpace(p));
+            if (parent && parent!=m_game->m_objectLayer) p=m_game->m_objectLayer->convertToNodeSpace(parent->convertToWorldSpace(p));
             node->setPosition(p);
             node->setRotationX(obj->getRotationX());node->setRotationY(obj->getRotationY());
             node->setFlipX(obj->isFlipX());node->setFlipY(obj->isFlipY());
@@ -393,8 +451,9 @@ class Overlay final : public CCNode {
             if (it->bar || it->gear) {
                 auto zoom=std::max(.05f,std::abs(m_game->m_objectLayer->getScaleX()));
                 auto show=selection && selection->containsObject(obj.data()) && editor->m_playbackMode==PlaybackMode::Not;
-                auto hit=node->boundingBox();
-                auto y=hit.getMaxY()+13.f/zoom;
+                auto rotation=obj->getRotationX()*std::numbers::pi_v<double>/180.;
+                auto height=std::abs(std::cos(rotation))*artHeight*y+std::abs(std::sin(rotation))*artWidth*x;
+                auto y=p.y+float(height*.5)+13.f/zoom;
                 if (it->bar) {
                     it->bar->setVisible(show);
                     it->bar->setPosition({p.x-9.f/zoom,y});
@@ -501,14 +560,28 @@ class Overlay final : public CCNode {
         auto bar=CCNode::create();
         auto menu=CCMenu::create();menu->setPosition({0,0});bar->addChild(menu);
         control(menu,Glyph::Gear,{0,0},sprite.control,menu_selector(Overlay::gearClicked));
+        if (sprite.preset.kind==Kind::Reference)
+            sprite.eyeIcon=control(menu,Glyph::Preview,{20,0},sprite.control,menu_selector(Overlay::eyeClicked));
         addChild(bar,110001);
         sprite.gear=bar;
+    }
+    void eyeClicked(CCObject* sender) {
+        auto item=byControl(static_cast<CCNode*>(sender)->getTag());
+        auto editor=typeinfo_cast<LevelEditorLayer*>(m_game);
+        if (!item || !editor || item->preset.kind!=Kind::Reference) return;
+        item->preset.behindGrid=Library::get().toggleBehindGrid(item->placement);
+        auto target=referenceParent(editor,item->preset.behindGrid);
+        auto hold=Ref(item->art);
+        item->art->removeFromParent();
+        target->addChild(item->art,item->preset.referenceOrder);
+        icon(item->eyeIcon,item->preset.behindGrid?Glyph::Layers:Glyph::Preview);
     }
 public:
     void rebuild() {
         std::unordered_map<std::string,std::shared_ptr<Media>> textures;
         for (auto const& item:m_items) textures.try_emplace(item.preset.id,item.media);
         removeAllChildren();
+        releaseReferenceLayers();
         m_items.clear();
         releaseMeter();m_isMusical=false;
         unschedule(schedule_selector(Overlay::tick));
@@ -540,6 +613,7 @@ public:
             }
             if (!selected) continue;
             auto const& preset=selected->art;
+            concealCarrier(obj);
             if (preset.kind==Kind::Reference && !m_game->m_isEditor) continue;
             auto [it,inserted]=textures.try_emplace(preset.id);
             if (inserted) it->second=library.spriteMedia(preset.id);
@@ -558,9 +632,13 @@ public:
                 if (item.media->animated()) buildBar(item);
                 buildGear(item);
             }
-            auto [z,order]=preview::renderOrder({obj,{}});
-            auto reference=preset.kind==Kind::Reference?preset.referenceOrder:0;
-            addChild(art,std::clamp(z*1000+order+reference,-100000,100000));
+            if (preset.kind==Kind::Reference) {
+                referenceParent(typeinfo_cast<LevelEditorLayer*>(m_game),preset.behindGrid)->addChild(art,preset.referenceOrder);
+                if (preset.behindGrid) icon(item.eyeIcon,Glyph::Layers);
+            } else {
+                auto [z,order]=preview::renderOrder({obj,{}});
+                addChild(art,std::clamp(z*1000+order,-100000,100000));
+            }
             musical=musical || preset.kind==Kind::Music;
         }
         m_isMusical=musical;

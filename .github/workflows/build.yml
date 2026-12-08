@@ -42,32 +42,10 @@ jobs:
           target: win
           sdk: given
           upload: true
-  windows-legacy:
-    name: Windows x64 · 2.2081 / Geode 5
-    needs: tests
-    runs-on: windows-2025
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: node tools/prepare-target.cjs 2.2081
-      - uses: geode-sdk/build-geode-mod@dce36b35e1c3d9d8af92347760b12eba3caf4004
-        id: legacy
-        with:
-          target: Win64
-          sdk: given
-          cli: v4.0.2
-          bindings-ref: 6ff67eb08fcd8e48fa2594086a7319b3a1bef031
-          configure-args: -DSKIP_BUILDING_CODEGEN=OFF
-          use-lto: false
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: geode-build-win-gd-2.2081
-          path: ${{ steps.legacy.outputs.build-output }}/akiomae.editor-tools.geode
-          if-no-files-found: error
   release:
-    name: Publish both Windows packages
+    name: Publish the Geode 6 Windows package
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [tests, windows, windows-legacy]
+    needs: [tests, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -75,7 +53,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: artifacts
-      - name: Select Geode 5 and 6 packages
+      - name: Select the Geode 6 package
         shell: bash
         run: |
           mkdir -p release-assets
@@ -83,12 +61,9 @@ jobs:
             manifest="$(unzip -p "$package" mod.json 2>/dev/null || true)"
             if grep -q '"geode"[[:space:]]*:[[:space:]]*"6\.1\.0"' <<< "$manifest"; then
               cp "$package" "release-assets/Editor-Tools-${GITHUB_REF_NAME}-GD-2.2091-Geode-6.geode"
-            elif grep -q '"geode"[[:space:]]*:[[:space:]]*"5\.0\.0"' <<< "$manifest"; then
-              cp "$package" "release-assets/Editor-Tools-${GITHUB_REF_NAME}-GD-2.2081-Geode-5.geode"
             fi
           done < <(find artifacts -type f -name '*.geode' -print0)
           test -f "release-assets/Editor-Tools-${GITHUB_REF_NAME}-GD-2.2091-Geode-6.geode"
-          test -f "release-assets/Editor-Tools-${GITHUB_REF_NAME}-GD-2.2081-Geode-5.geode"
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,5 +71,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             --title "Editor Tools ${GITHUB_REF_NAME}" \
-            --notes "Adds grid pattern duplication, batch inspection, alignment controls, non-destructive onion opacity for native editor layers, advanced reference-layer management, and an optional keyframe timeline. Includes builds for Geometry Dash 2.2091 / Geode 6 and Geometry Dash 2.2081 / Geode 5." \
+            --generate-notes \
             release-assets/*.geode

@@ -35,7 +35,8 @@ class EditorToolsDock final : public CCNode {
         auto body=CCNode::create();body->setContentSize({size,size});
         auto art=CCDrawNode::create();body->addChild(art);
         auto item=CCMenuItemSpriteExtra::create(body,this,click);
-        item->m_animationEnabled=false;
+        item->m_animationEnabled=true;
+        item->m_scaleMultiplier=.94f;
         item->setID(id);item->setTag(index);item->setVisible(false);item->setEnabled(false);
         m_menu->addChild(item);
         draw({item,art},icon,tint,false);
@@ -70,7 +71,7 @@ class EditorToolsDock final : public CCNode {
     }
     void occupied(CCNode* node,int level) {
         if (node==this || !node->isVisible() || !level) return;
-        if (auto item=typeinfo_cast<CCMenuItem*>(node)) {
+        if (auto item=node;typeinfo_cast<CCMenuItem*>(item) || item==m_ui->m_objectInfoLabel) {
             auto s=item->getContentSize();
             auto a=convertToNodeSpace(item->convertToWorldSpace({0,0}));
             auto b=convertToNodeSpace(item->convertToWorldSpace({s.width,s.height}));
@@ -119,6 +120,13 @@ class EditorToolsDock final : public CCNode {
         m_screen=CCDirector::sharedDirector()->getWinSize();
         m_occupied.clear();
         occupied(m_ui,5);
+        if (auto info=m_ui->m_objectInfoLabel;shown(info)) {
+            auto s=info->getContentSize();
+            auto a=convertToNodeSpace(info->convertToWorldSpace({0,0}));
+            auto b=convertToNodeSpace(info->convertToWorldSpace({s.width,s.height}));
+            m_occupied.emplace_back(std::min(a.x,b.x)-5,std::min(a.y,b.y)-4,
+                std::abs(a.x-b.x)+10,std::abs(a.y-b.y)+8);
+        }
         auto transport=Transport::from(m_ui->m_editorLayer);
         bool test=transport && transport->testing();
         bool preview=transport && transport->previewing();

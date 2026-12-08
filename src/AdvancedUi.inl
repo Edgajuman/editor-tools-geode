@@ -352,7 +352,11 @@ class InspectorPanel final : public WorkspacePopup {
     TextInput* filter=nullptr;
     CCLabelTTF* status=nullptr;
     std::array<Chip,6> rows{};
+    std::array<CCNode*,6> icons{};
     std::vector<Transport::Trigger> hits;
+    std::vector<std::pair<int,unsigned>> families;
+    std::optional<int> family;
+    Chip back;
     std::size_t page=0;
     static char const* name(int id) {
         switch(id) {
@@ -367,33 +371,64 @@ class InspectorPanel final : public WorkspacePopup {
         for (auto& c:text) if (c>='A' && c<='Z') c=static_cast<char>(c-'A'+'a');
         return text;
     }
+    std::size_t total() const {return family?hits.size():families.size();}
+    void actualIcon(std::size_t i,int id) {
+        auto holder=icons[i];
+        if (holder->getTag()==id) return;
+        holder->setTag(id);holder->removeAllChildren();
+        auto toolbox=ObjectToolbox::sharedState();
+        if (auto frame=toolbox?toolbox->intKeyToFrame(id):nullptr;frame && *frame) {
+            if (auto texture=CCSpriteFrameCache::sharedSpriteFrameCache()->spriteFrameByName(frame)) {
+                auto icon=CCSprite::createWithSpriteFrame(texture);
+                auto s=icon->getContentSize();icon->setScale(17.f/std::max({1.f,s.width,s.height}));
+                holder->addChild(icon);return;
+            }
+        }
+        auto art=CCDrawNode::create();holder->addChild(art);
+        glyphs::paint(art,glyphs::Icon::Inspect,{0,0},12.f,ccc4f(.95f,.85f,1,1),ccc4f(.91f,.68f,.44f,1));
+    }
     void refresh(float=0.f) {
         hits.clear();
         auto query=lower(filter->getString());
+        std::map<int,unsigned> counts;
         for (auto i=transport->trace().rbegin();i!=transport->trace().rend();++i) {
             auto row=lower(fmt::format("{} #{} grupo {}",name(i->id),i->id,i->group));
-            if (query.empty() || row.find(query)!=std::string::npos) hits.push_back(*i);
+            if (!query.empty() && row.find(query)==std::string::npos) continue;
+            ++counts[i->id];
+            if (family && *family==i->id) hits.push_back(*i);
         }
-        auto pages=std::max<std::size_t>(1,(hits.size()+rows.size()-1)/rows.size());
+        families.assign(counts.begin(),counts.end());
+        std::stable_sort(families.begin(),families.end(),[](auto const& a,auto const& b){return a.second>b.second;});
+        auto pages=std::max<std::size_t>(1,(total()+rows.size()-1)/rows.size());
         page=std::min(page,pages-1);
+        back.item->setVisible(family.has_value());back.item->setEnabled(family.has_value());
         for (std::size_t i=0;i<rows.size();++i) {
             auto at=page*rows.size()+i;
             auto& row=rows[i];
-            row.item->setVisible(at<hits.size());row.item->setEnabled(at<hits.size());
-            if (at>=hits.size()) continue;
-            auto const& hit=hits[at];
-            bounded(row.text,fmt::format("{:.3f} s    {} #{}    /    Grupo {}    /    X {:.0f}",hit.at,name(hit.id),hit.id,hit.group,hit.point.x),470);
+            row.item->setVisible(at<total());row.item->setEnabled(at<total());
+            if (at>=total()) continue;
+            if (family) {
+                auto const& hit=hits[at];actualIcon(i,hit.id);
+                bounded(row.text,fmt::format("{:.3f} s    /    Grupo {}    /    X {:.0f}",hit.at,hit.group,hit.point.x),423);
+            } else {
+                auto [id,count]=families[at];actualIcon(i,id);
+                bounded(row.text,fmt::format("{} #{}     /     {} activaciones     >",name(id),id,count),423);
+            }
         }
-        bounded(status,hits.empty()?"No hay coincidencias. Ejecuta la vista previa naranja para registrar triggers.":
-            fmt::format("{} activaciones   /   Pagina {}/{}   /   Pulsa un evento para centrarlo",hits.size(),page+1,pages),490);
+        bounded(status,!total()?"No hay coincidencias. Ejecuta la vista previa naranja para registrar triggers.":
+            fmt::format("{}   /   Pagina {}/{}   /   {}",family?name(*family):"Tipos de trigger",page+1,pages,
+                family?"Pulsa un evento para centrarlo":"Pulsa un tipo para ver sus activaciones"),490);
     }
     void pick(CCObject* sender) {
         auto at=page*rows.size()+std::size_t(static_cast<CCNode*>(sender)->getTag());
-        if (at<hits.size()) {transport->inspectAt(hits[at].point);onClose(nullptr);}
+        if (at>=total()) return;
+        if (!family) {family=families[at].first;page=0;refresh();return;}
+        transport->inspectAt(hits[at].point);onClose(nullptr);
     }
     void prev(CCObject*) {if (page) --page;refresh();}
-    void next(CCObject*) {if ((page+1)*rows.size()<hits.size()) ++page;refresh();}
-    void clear(CCObject*) {transport->clearTrace();page=0;refresh();}
+    void next(CCObject*) {if ((page+1)*rows.size()<total()) ++page;refresh();}
+    void up(CCObject*) {family.reset();page=0;refresh();}
+    void clear(CCObject*) {transport->clearTrace();up(nullptr);}
     void testSelected(CCObject*) {
         auto level=transport->layer();
         auto chosen=level && level->m_editorUI?level->m_editorUI->getSelectedObjects():nullptr;
@@ -414,10 +449,13 @@ class InspectorPanel final : public WorkspacePopup {
         for (std::size_t i=0;i<rows.size();++i) {
             rows[i]=chip("",264,216.f-float(i)*26.f,501,21,menu_selector(InspectorPanel::pick));
             rows[i].item->setTag(static_cast<int>(i));
+            icons[i]=CCNode::create();icons[i]->setTag(-1);icons[i]->setPosition({21,10.5f});
+            rows[i].item->getNormalImage()->addChild(icons[i],2);
         }
         chip("<",49,55,55,19,menu_selector(InspectorPanel::prev));
-        chip("Limpiar",144,55,102,19,menu_selector(InspectorPanel::clear));
-        primary(chip("Probar seleccion",324,55,217,19,menu_selector(InspectorPanel::testSelected)),hues[7]);
+        chip("Limpiar",122,55,73,19,menu_selector(InspectorPanel::clear));
+        back=chip("Tipos",197,55,66,19,menu_selector(InspectorPanel::up));
+        primary(chip("Probar seleccion",336,55,190,19,menu_selector(InspectorPanel::testSelected)),hues[7]);
         chip(">",482,55,55,19,menu_selector(InspectorPanel::next));
         status=label("",24,24,8.5f,skin::dim,true);
         refresh();
