@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioBands.hpp"
+#include <Geode/binding/MusicDownloadManager.hpp>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
@@ -21,13 +22,18 @@ struct Analysis {
 
 inline std::string source(LevelEditorLayer* editor) {
     if (!editor || !editor->m_level) return {};
-    auto name=editor->m_level->getAudioFileName();
-    if (name.empty()) return {};
-    auto path=CCFileUtils::sharedFileUtils()->fullPathForFilename(name.c_str(),false);
-    std::error_code ec;
-    if (std::filesystem::is_regular_file(std::filesystem::u8path(path.c_str()),ec)) return path.c_str();
-    ec.clear();
-    return std::filesystem::is_regular_file(std::filesystem::u8path(name),ec)?name:std::string{};
+    auto check=[](std::string const& name)->std::string {
+        if (name.empty()) return {};
+        auto path=CCFileUtils::sharedFileUtils()->fullPathForFilename(name.c_str(),false);
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(std::filesystem::u8path(path.c_str()),ec)) return path.c_str();
+        ec.clear();
+        return std::filesystem::is_regular_file(std::filesystem::u8path(name),ec)?name:std::string{};
+    };
+    if (auto primary=check(editor->m_level->getAudioFileName());!primary.empty()) return primary;
+    if (editor->m_level->m_songID>0) if (auto download=MusicDownloadManager::sharedState())
+        return check(download->pathForSong(editor->m_level->m_songID));
+    return {};
 }
 inline double offset(LevelEditorLayer* editor) {
     auto value=editor && editor->m_levelSettings?editor->m_levelSettings->m_songOffset:0.f;

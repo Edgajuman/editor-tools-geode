@@ -13,6 +13,11 @@ int main() {
     assert(fine.colors.size()==2 && fine.tiles.size()==2);
     assert(fine.tiles[0].x==1 && fine.tiles[0].y==1 && fine.tiles[0].w==2 && fine.tiles[0].h==6);
     assert((fine.colors[fine.tiles[1].palette]==Color{0,0,255,128}));
+    splitLongTiles(fine,2,3);
+    assert(fine.tiles.size()==6);
+    unsigned covered=0;
+    for (auto t:fine.tiles) {assert(t.w<=2 && t.h<=3);covered+=t.w*t.h;}
+    assert(covered==24);
     assert(tile(image,9,9,8,8).tiles.empty());
     image.assign(8*8*4,0);
     assert(tile(image,8,8,8,8).tiles.empty());

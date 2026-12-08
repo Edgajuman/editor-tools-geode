@@ -111,7 +111,7 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
     constexpr int pixelID=917;
     auto pixel=GameObject::createWithKey(pixelID);
     if (!pixel || pixel->getType()==GameObjectType::Solid || pixel->getType()==GameObjectType::Hazard ||
-        !editor::spriteFor(pixel,editor::Part::Base))
+        (!editor::spriteFor(pixel,editor::Part::Base) && !editor::spriteFor(pixel,editor::Part::Detail)))
         return {0,0,"El juego no pudo cargar una pieza decorativa con color."};
     auto dim=pixel->getContentSize();
     if (dim.width<=0 || dim.height<=0) return {0,0,"La pieza de pixel art no esta disponible."};
@@ -137,8 +137,9 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
         auto sx=t.w*dx/dim.width,sy=t.h*dy/dim.height;
         if (sx<.015 || sy<.015 || sx>30 || sy>30 || std::abs(center.x)>1900000 || std::abs(center.y)>1900000)
             return {0,0,"La escala nativa no admite una pieza de ese tamano. Ajusta la calidad."};
-        objectString+=fmt::format("1,{},2,{:.9g},3,{:.9g},21,{},128,{:.9g},129,{:.9g};",
-            pixelID,center.x,center.y,palette[t.palette].id,sx,sy);
+        auto channel=palette[t.palette].id;
+        objectString+=fmt::format("1,{},2,{:.9g},3,{:.9g},21,{},22,{},128,{:.9g},129,{:.9g};",
+            pixelID,center.x,center.y,channel,channel,sx,sy);
     }
     auto result=studio::insertPattern(layer,objectString,static_cast<unsigned>(plan.tiles.size()));
     if (!result.error.empty()) return result;

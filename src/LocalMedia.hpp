@@ -272,7 +272,7 @@ inline std::shared_ptr<Media> decode(Bytes& bytes,unsigned maxFrames=0,Bytes* sa
     if (sampledGif) *sampledGif=std::move(packed);
     return result;
 }
-inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std::string& error) {
+inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std::string& error,std::stop_token stop={}) {
     auto fail=[&](char const* message){error=message;return Bytes{};};
     if (requested<1 || requested>45) return fail("Elige entre 1 y 45 fotogramas para el video.");
     Apartment apartment;
@@ -318,7 +318,7 @@ inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std
     if (SUCCEEDED(reader->GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE,MF_PD_DURATION,&durationValue)) && durationValue.vt==VT_UI8)
         duration=durationValue.uhVal.QuadPart;
     PropVariantClear(&durationValue);
-    if (!duration || duration>300'000'0000ULL) return fail("Usa un video de hasta cinco minutos con duracion conocida.");
+    if (!duration || duration>3'000'000'000ULL) return fail("Usa un video de hasta cinco minutos con duracion conocida.");
     auto ratio=std::min({1.,480./double(width),270./double(height)});
     auto outW=std::max(1u,static_cast<unsigned>(std::lround(width*ratio)));
     auto outH=std::max(1u,static_cast<unsigned>(std::lround(height*ratio)));
@@ -334,6 +334,7 @@ inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std
     for (unsigned frameIndex=0;frameIndex<requested;++frameIndex) {
         auto target=duration*frameIndex/requested;
         for (unsigned attempts=0;!endOfStream && lastTime<static_cast<LONGLONG>(target) && attempts<20000;++attempts) {
+            if (stop.stop_requested()) return fail("Importacion cancelada.");
             Com<IMFSample> sample;
             LONGLONG timestamp=0;
             DWORD flags=0,stream=0;
@@ -378,12 +379,12 @@ inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std
 }
 class VideoImport {
     std::mutex mutex;
-    std::jthread worker;
 public:
     struct Result {std::filesystem::path source;Bytes pixels;std::string error;};
 private:
     std::optional<Result> ready;
     bool busy=false;
+    std::jthread worker;
 public:
     static VideoImport& get() {static VideoImport task;return task;}
     bool start(std::filesystem::path path,unsigned count) {
@@ -393,9 +394,9 @@ public:
             busy=true;ready.reset();
         }
         try {
-            worker=std::jthread([this,path=std::move(path),count] {
+            worker=std::jthread([this,path=std::move(path),count](std::stop_token stop) {
                 Result result{path,{},{}};
-                try {result.pixels=videoBytes(path,count,result.error);}
+                try {result.pixels=videoBytes(path,count,result.error,stop);}
                 catch (...) {result.error="No se pudo procesar este video."; }
                 std::lock_guard lock(mutex);
                 ready=std::move(result);busy=false;

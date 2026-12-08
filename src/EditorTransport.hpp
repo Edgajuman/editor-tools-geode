@@ -72,6 +72,7 @@ private:
     CCDrawNode* m_beats=nullptr;
     Ref<CCDrawNode> m_wave;
     std::string m_audioSource;
+    std::string m_autoWave;
     int m_audioSong=-1,m_audioTrack=-1;
     bool m_leftDrag=false,m_pivotPicking=false;
     std::optional<Vec> m_pivot;
@@ -453,7 +454,9 @@ public:
         auto b=node->convertToNodeSpace({size.width,size.height*.5f});
         auto first=timeAt({a.x,0}),last=timeAt({b.x,0});
         if (first>last) std::swap(first,last);
-        auto track=waveform?audio::Service::get().state(audioPath()).data:nullptr;
+        auto path=waveform?audioPath():std::string{};
+        if (!path.empty() && path!=m_autoWave && audio::Service::get().start(path)) m_autoWave=path;
+        auto track=waveform?audio::Service::get().state(path).data:nullptr;
         if (m_wave) m_wave->setVisible(track!=nullptr);
         if (track) {
             if (!m_wave) {

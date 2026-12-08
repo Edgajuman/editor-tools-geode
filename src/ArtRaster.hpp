@@ -15,6 +15,16 @@ struct Color {
 };
 struct Tile {unsigned x,y,w,h,palette;};
 struct Plan {unsigned width=0,height=0;std::vector<Color> colors;std::vector<Tile> tiles;};
+inline void splitLongTiles(Plan& plan,unsigned maxW,unsigned maxH,std::size_t limit=1401) {
+    maxW=std::max(1u,maxW);maxH=std::max(1u,maxH);
+    std::vector<Tile> split;
+    for (auto const& tile:plan.tiles)
+        for (unsigned y=0;y<tile.h;y+=maxH) for (unsigned x=0;x<tile.w;x+=maxW) {
+            split.push_back({tile.x+x,tile.y+y,std::min(maxW,tile.w-x),std::min(maxH,tile.h-y),tile.palette});
+            if (split.size()>=limit) {plan.tiles=std::move(split);return;}
+        }
+    plan.tiles=std::move(split);
+}
 inline unsigned distance(Color a,Color b) {
     auto d=[](unsigned x,unsigned y){auto v=int(x)-int(y);return unsigned(v*v);};
     return 2*d(a.r,b.r)+3*d(a.g,b.g)+2*d(a.b,b.b)+3*d(a.a,b.a);

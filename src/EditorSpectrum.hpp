@@ -244,8 +244,8 @@ public:
     }
     void end() {grip=0;}
     void onExit() override {
-        if (view) view->removeFromParent();
-        view=nullptr;shown=false;track.reset();CCNode::onExit();
+        if (view) view->setVisible(false);
+        shown=false;grip=0;track.reset();CCNode::onExit();
     }
 };
 }

@@ -37,6 +37,9 @@ class ArtPanel final : public WorkspacePopup {
         qualityReadout->setString(fmt::format("{} celdas / {} colores",cells,colors).c_str());
         if (image && (cells!=prior || colors!=priorPalette)) {
             result=picker::art::tile(image->rgba,image->w,image->h,cells,colors);
+            picker::art::splitLongTiles(result,
+                unsigned(std::max(1.,std::floor(96.*result.width/image->size.x))),
+                unsigned(std::max(1.,std::floor(96.*result.height/image->size.y))));
             prior=cells;priorPalette=colors;
         }
         auto pieces=result.tiles.size();
@@ -130,7 +133,7 @@ class ArtPanel final : public WorkspacePopup {
     void onExit() override {closed=true;WorkspacePopup::onExit();}
 public:
     static void open(bool optimize) {
-        auto editor=preview::editorLayer();
+        auto editor=picker::preview::editorLayer();
         if (!editor) return;
         auto node=new ArtPanel;
         if (!node->init(editor,optimize)) {delete node;return;}

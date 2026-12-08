@@ -202,10 +202,6 @@ public:
         auto& art=placements[index].art;
         art.behindGrid=!art.behindGrid;save();return art.behindGrid;
     }
-    void setPlacementScale(int index,double sx,double sy) {
-        if (index<0 || std::size_t(index)>=placements.size()) return;
-        placements[index].sx=sx;placements[index].sy=sy;
-    }
     std::string import(std::filesystem::path const& source,unsigned maxFrames,std::string& error,std::shared_ptr<Media>& preview) {
         if (presets.size()>=40) {error="La biblioteca admite hasta 40 imagenes.";return {};}
         auto bytes=read(source);
@@ -353,8 +349,18 @@ class Overlay final : public CCNode {
         if (!editor || !editor->m_objectLayer) return;
         auto canvas=editor->m_objectLayer;
         for (auto plane:{m_referenceBack.data(),m_referenceGrid.data()}) {
-            if (!plane || !plane->getParent() || plane->getParent()==canvas) continue;
-            auto host=plane->getParent();
+            if (!plane) continue;
+            auto grid=editor->m_drawGridLayer;
+            CCNode* host=grid && grid->getParent() && grid->isVisible()?static_cast<CCNode*>(grid):canvas;
+            if (plane->getParent()!=host) {
+                if (plane->getParent()) plane->removeFromParentAndCleanup(false);
+                host->addChild(plane,host==canvas?std::numeric_limits<int>::min()+8:
+                    (plane==m_referenceGrid.data()?-1000:1000));
+            }
+            if (host==canvas) {
+                plane->setPosition({0,0});plane->setRotation(0);plane->setScale(1);
+                continue;
+            }
             auto at=[&](CCPoint p) {return host->convertToNodeSpace(canvas->convertToWorldSpace(p));};
             auto origin=at({0,0}),x=at({1,0})-origin,y=at({0,1})-origin;
             plane->setPosition(origin);
@@ -423,6 +429,8 @@ class Overlay final : public CCNode {
             }
             auto node=it->art;
             concealCarrier(obj.data());
+            if (it->preset.kind==Kind::Reference)
+                node->setVisible(editor && editor->m_playbackMode==PlaybackMode::Not && it->preset.visible);
             updateFrame(*it);
             auto size=node->getContentSize();
             auto p=obj->getPosition();

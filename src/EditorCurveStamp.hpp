@@ -168,6 +168,7 @@ class CurveStampDraft final : public CCNode {
     void paint() {
         ensureView();
         if (!guide) return;
+        view->setVisible(editing && active() && layer()->m_playbackMode==PlaybackMode::Not);
         if (!active() || !editing) {guide->clear();placeQuick(0.f);return;}
         guide->clear();
         auto zoom=std::max(.08f,std::abs(layer()->m_objectLayer->getScaleX()));
@@ -337,7 +338,7 @@ public:
         if (grabbed) {curve=dragCurve;dragOnCurve(curve,*grabbed,delta);paint();}
     }
     void endDrag() {grabbed.reset();endpoint=-1;}
-    void testing(bool running) {if (view.data()) view->setVisible(!running);endDrag();}
+    void testing(bool running) {if (view.data()) view->setVisible(!running && editing);endDrag();}
     void refresh() {paint();}
     bool apply() {
         auto editor=layer();
