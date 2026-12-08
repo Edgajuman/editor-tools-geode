@@ -126,6 +126,7 @@ class CurveStampDraft final : public CCNode {
         button(0,G::Play);button(1,G::Bend);button(2,G::Optimize);
         button(3,G::ZoomOut);button(4,G::ZoomIn);button(5,G::Reference);
         minusPoint=button(6,G::Remove);
+        button(7,G::Stop);
         schedule(schedule_selector(CurveStampDraft::placeQuick),.08f);
     }
     void placeQuick(float) {
@@ -158,6 +159,8 @@ class CurveStampDraft final : public CCNode {
         } else if (tag==5) {
             roundCaps=!roundCaps;paint();
             Notification::create(roundCaps?"Puntas redondeadas":"Puntas rectas",NotificationIcon::Info,1.3f)->show();
+        } else if (tag==7) {
+            setEditing(false);
         } else if (selectedPoint) {
             joinCurve(a,b,curve,*selectedPoint);selectedPoint.reset();endDrag();paint();
         }
@@ -165,7 +168,7 @@ class CurveStampDraft final : public CCNode {
     void paint() {
         ensureView();
         if (!guide) return;
-        if (!active()) {guide->clear();return;}
+        if (!active() || !editing) {guide->clear();placeQuick(0.f);return;}
         guide->clear();
         auto zoom=std::max(.08f,std::abs(layer()->m_objectLayer->getScaleX()));
         auto ink=ccc4f(.43f,1.f,.82f,.96f);

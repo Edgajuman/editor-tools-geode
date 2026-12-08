@@ -389,7 +389,7 @@ class PropsPanel final : public WorkspacePopup {
     std::size_t thumbIndex=0;
     bool thumbPaused=false;
     Kind mode=Kind::Decoration;
-    bool closed=false,referenceOnly=false;
+    bool closed=false,referenceOnly=false,decodingVideo=false;
 
     void gather() {
         m_visible.clear();
@@ -499,7 +499,7 @@ class PropsPanel final : public WorkspacePopup {
         if (frameValue) frameValue->setString(fmt::format("{}",framesToSample()).c_str());
     }
     void importFile(CCObject*) {
-        if (choosing) return;
+        if (choosing || decodingVideo) return;
         using namespace geode::utils::file;
         FilePickOptions options;
         options.filters.push_back({"Imagen PNG, JPEG, GIF o video",{"*.png","*.jpg","*.jpeg","*.gif","*.mp4","*.m4v","*.mov","*.avi","*.wmv"}});
@@ -509,30 +509,45 @@ class PropsPanel final : public WorkspacePopup {
             if (self->closed || result.isErr()) return;
             auto selected=std::move(result).unwrap();
             if (!selected) return;
-            auto& library=picker::props::Library::get();
-            std::string error;
-            std::shared_ptr<picker::props::Media> preview;
             auto source=std::filesystem::path(selected->native());
             auto extension=source.extension().string();
             std::ranges::transform(extension,extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
             bool video=extension==".mp4" || extension==".m4v" || extension==".mov" || extension==".avi" || extension==".wmv";
             auto frames=self->framesToSample();
-            auto id=video?library.importVideo(source,frames,error,preview):library.import(source,frames,error,preview);
-            if (id.empty()) {self->statusText=std::move(error);self->refresh();return;}
-            if (self->referenceOnly) {
-                if (auto created=library.lookup(id)) {
-                    auto next=*created;
-                    next.kind=Kind::Reference;
-                    library.update(next);
-                }
+            if (video) {
+                self->decodingVideo=picker::props::media::VideoImport::get().start(std::move(source),frames);
+                self->statusText=self->decodingVideo?"Decodificando video sin audio...":"Ya hay otro video en proceso.";
+                self->refresh();
+                if (self->decodingVideo) self->schedule(schedule_selector(PropsPanel::pollVideo),.12f);
+                return;
             }
-            self->gather();
-            auto at=std::ranges::find(self->m_visible,id,&picker::props::Preset::id);
-            if (at!=self->m_visible.end()) self->page=std::size_t(at-self->m_visible.begin())/self->rows.size();
-            self->statusText=fmt::format("{} importado: {} cuadro(s). Ajusta opacidad y tamano.",
-                video?"Video":"Imagen",preview->frames.size());
-            self->select(std::move(id));
+            std::string error;
+            std::shared_ptr<picker::props::Media> preview;
+            auto id=picker::props::Library::get().import(source,frames,error,preview);
+            self->finishImport(std::move(id),std::move(error),preview,false);
         });
+    }
+    void pollVideo(float) {
+        auto result=picker::props::media::VideoImport::get().take();
+        if (!result) return;
+        unschedule(schedule_selector(PropsPanel::pollVideo));decodingVideo=false;
+        if (closed) return;
+        std::shared_ptr<picker::props::Media> preview;
+        auto id=result->pixels.empty()?std::string{}:picker::props::Library::get().importVideo(result->source,
+            std::move(result->pixels),referenceOnly?Kind::Reference:Kind::Decoration,result->error,preview);
+        finishImport(std::move(id),std::move(result->error),preview,true);
+    }
+    void finishImport(std::string id,std::string error,std::shared_ptr<picker::props::Media> const& preview,bool video) {
+        if (id.empty() || !preview) {statusText=error.empty()?"No se pudo importar el archivo.":std::move(error);refresh();return;}
+        auto& library=picker::props::Library::get();
+        if (referenceOnly) if (auto created=library.lookup(id);created && created->kind!=Kind::Reference) {
+            auto next=*created;next.kind=Kind::Reference;library.update(next);
+        }
+        gather();
+        auto at=std::ranges::find(m_visible,id,&picker::props::Preset::id);
+        if (at!=m_visible.end()) page=std::size_t(at-m_visible.begin())/rows.size();
+        statusText=fmt::format("{} importado: {} cuadro(s). Ajusta opacidad y tamano.",video?"Video":"Imagen",preview->frames.size());
+        select(std::move(id));
     }
     void row(CCObject* sender) {
         auto const& assets=m_visible;

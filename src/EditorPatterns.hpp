@@ -1,12 +1,14 @@
 #pragma once
 
 #include "EditorRecorder.hpp"
+#include "NativeLinks.hpp"
 
 namespace picker::studio {
 inline Inserted insertPattern(LevelEditorLayer* layer,std::string const& native,unsigned count) {
     auto created=layer->createObjectsFromString(NativeString(native.c_str()),true,true);
     auto undo=created && created->count()==count?UndoObject::createWithArray(created,UndoCommand::Paste):nullptr;
     if (!undo) {rollback(layer,created);return {0,0,"El juego no pudo crear todo el patron. No se aplicaron cambios."};}
+    linkDecoration(layer,created);
     layer->addToUndoList(undo,false);
     layer->recreateGroups();
     layer->dirtifyTriggers();

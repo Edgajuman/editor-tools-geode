@@ -61,7 +61,7 @@ class Recorder final : public CCNode {
             m_curveMenu->setID("akiomae.editor-tools/keyframe-canvas-controls");
             editor->m_objectLayer->addChild(m_curveMenu.data(),201);
             using G=glyphs::Icon;
-            std::array icons{G::Play,G::Bend,G::Optimize,G::Remove};
+            std::array icons{G::Play,G::Bend,G::Optimize,G::Remove,G::Stop};
             for (std::size_t i=0;i<icons.size();++i) {
                 auto body=CCNode::create();body->setContentSize({19,19});
                 auto art=CCDrawNode::create();body->addChild(art);
@@ -109,6 +109,8 @@ class Recorder final : public CCNode {
         } else if (tag==2) {
             c.quality=c.quality>=100?25:std::min(100u,c.quality+25);
             Notification::create(fmt::format("Calidad del tramo: {}%",c.quality),NotificationIcon::Info,1.4f)->show();
+        } else if (tag==4) {
+            curveEditing=false;m_knot.reset();endCurve();
         } else if (m_knot) {
             joinCurve(center(frames[m_focused-1].poses),center(frames[m_focused].poses),c,*m_knot);
             m_knot.reset();endCurve();

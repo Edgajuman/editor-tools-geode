@@ -6,7 +6,7 @@ namespace picker::studio {
 class EditorGestures final : public CCNode, public CCTouchDelegate {
     WeakRef<LevelEditorLayer> editor;
     CCTouch* captured=nullptr;
-    enum class Mode { Camera, Keyframes, Objects, Stamp } mode=Mode::Camera;
+    enum class Mode { Camera, Keyframes, Objects, Stamp, Spectrum } mode=Mode::Camera;
 
     Ref<LevelEditorLayer> active() {
         auto level=editor.lock();
@@ -40,6 +40,8 @@ class EditorGestures final : public CCNode, public CCTouchDelegate {
             if (auto curve=ObjectCurveDraft::from(level.data())) curve->endDrag();
         } else if (mode==Mode::Stamp) {
             if (auto stamp=CurveStampDraft::from(level.data())) stamp->endDrag();
+        } else if (mode==Mode::Spectrum) {
+            if (auto spectrum=SpectrumCanvas::from(level.data())) spectrum->end();
         } else if (auto transport=Transport::from(level.data())) transport->endDrag();
     }
     void onEnter() override {
@@ -62,13 +64,16 @@ class EditorGestures final : public CCNode, public CCTouchDelegate {
         auto stamp=CurveStampDraft::from(level.data());
         auto bend=ObjectCurveDraft::from(level.data());
         auto recorder=Recorder::from(level.data());
+        auto spectrum=SpectrumCanvas::from(level.data());
         if ((!transport || !transport->wantsCanvasInput()) && (!stamp || !stamp->isEditing()) &&
-            (!bend || !bend->active()) && (!recorder || !recorder->curveEditing)) return false;
+            (!bend || !bend->active()) && (!recorder || !recorder->curveEditing) && (!spectrum || !spectrum->active())) return false;
         if (overControl(ui,p,7)) return false;
-        for (auto id:{"akiomae.editor-tools/stamp-canvas","akiomae.editor-tools/keyframe-canvas-controls","akiomae.editor-tools/local-art"})
+        for (auto id:{"akiomae.editor-tools/stamp-canvas","akiomae.editor-tools/keyframe-canvas-controls",
+            "akiomae.editor-tools/local-art","akiomae.editor-tools/spectrum-overlay"})
             if (overControl(level->m_objectLayer->getChildByID(id),p,5)) return false;
         bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0,ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
-        if (stamp && stamp->beginDrag(p,shift,ctrl)) mode=Mode::Stamp;
+        if (spectrum && spectrum->begin(p)) mode=Mode::Spectrum;
+        else if (stamp && stamp->beginDrag(p,shift,ctrl)) mode=Mode::Stamp;
         else if (bend && bend->beginDrag(p,shift,ctrl)) mode=Mode::Objects;
         else if (recorder && recorder->beginCurve(p,shift,ctrl)) mode=Mode::Keyframes;
         else if (transport && transport->beginDrag(p)) mode=Mode::Camera;
@@ -86,6 +91,8 @@ class EditorGestures final : public CCNode, public CCTouchDelegate {
             if (auto curve=ObjectCurveDraft::from(level.data())) curve->drag(p);
         } else if (mode==Mode::Stamp) {
             if (auto stamp=CurveStampDraft::from(level.data())) stamp->drag(p);
+        } else if (mode==Mode::Spectrum) {
+            if (auto spectrum=SpectrumCanvas::from(level.data())) spectrum->drag(p);
         } else if (auto transport=Transport::from(level.data())) transport->moveDrag(p);
     }
     void ccTouchEnded(CCTouch* touch,CCEvent*) override {finish(touch);}

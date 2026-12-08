@@ -1,6 +1,87 @@
 #pragma once
 
 namespace picker::studio {
+inline std::optional<std::string> editLinkedBundle(LevelEditorLayer* layer,std::span<GameObject* const> selected,bool dissolve) {
+    std::unordered_set<int> links;
+    for (auto object:selected) if (object->m_linkedGroup>0) links.insert(object->m_linkedGroup);
+    if (links.empty()) return {};
+    auto mod=Mod::get();
+    auto key=[&](int id) {return fmt::format("selection-bundle/{}/{}",picker::props::levelName(layer),id);};
+    struct Change {GameObject* object;int old,marker;};
+    std::vector<Change> changes;
+    if (dissolve) {
+        int bundle=0;
+        std::vector<int> markers;
+        for (auto id:links) {
+            auto pairs=mod->getSavedValue<std::vector<int>>(key(id),{});
+            if (pairs.empty() || pairs.size()%2) continue;
+            if (bundle) return "Selecciona un solo contenedor de enlaces.";
+            bundle=id;markers=std::move(pairs);
+        }
+        if (!bundle) return {};
+        auto members=linkedMembers(layer,bundle);
+        if (!members) return "El contenedor ya no existe.";
+        for (unsigned i=0;i<members->count();++i) {
+            auto object=typeinfo_cast<GameObject*>(members->objectAtIndex(i));
+            if (!object || !layer->m_objects->containsObject(object)) continue;
+            for (std::size_t j=0;j<markers.size();j+=2) if (member(object,markers[j])) {
+                changes.push_back({object,markers[j+1],markers[j]});break;
+            }
+        }
+        if (changes.empty()) return "No quedan objetos con sus enlaces originales registrados.";
+        for (auto const& change:changes) {
+            if (!relink(layer,change.object,change.old)) return "No se pudo reconstruir un enlace nativo.";
+            change.object->removeFromGroup(change.marker);
+        }
+        mod->setSavedValue(key(bundle),std::vector<int>{});
+    } else {
+        if (links.size()<2) return {};
+        GroupSlots slots(layer);
+        std::unordered_map<int,int> markers;
+        for (auto link:links) {
+            auto marker=slots.takeHigh();
+            if (!marker) return "No hay IDs disponibles para recordar los enlaces originales.";
+            markers.emplace(link,marker);
+        }
+        for (unsigned i=0;i<layer->m_objects->count();++i) {
+            auto object=typeinfo_cast<GameObject*>(layer->m_objects->objectAtIndex(i));
+            if (!object) continue;
+            auto it=markers.find(object->m_linkedGroup);
+            if (it==markers.end()) continue;
+            if (object->m_groupCount>=groupLimit) return "Un objeto ya usa los diez Group IDs. No se cambio la seleccion.";
+            changes.push_back({object,object->m_linkedGroup,it->second});
+        }
+        auto bundle=nextLinkedID(layer);
+        if (!bundle || changes.empty()) return "No se pudo preparar el enlace contenedor.";
+        std::size_t completed=0;
+        for (auto const& change:changes) {
+            change.object->addToGroup(change.marker);
+            if (!member(change.object,change.marker) || !relink(layer,change.object,bundle)) {
+                change.object->removeFromGroup(change.marker);
+                for (std::size_t i=0;i<completed;++i) {
+                    relink(layer,changes[i].object,changes[i].old);
+                    changes[i].object->removeFromGroup(changes[i].marker);
+                }
+                layer->recreateGroups();
+                return "No se pudo agrupar toda la seleccion. Se conservaron los enlaces.";
+            }
+            ++completed;
+        }
+        std::vector<int> pairs;
+        for (auto const& [id,marker]:markers) {pairs.push_back(marker);pairs.push_back(id);}
+        mod->setSavedValue(key(bundle),std::move(pairs));
+    }
+    if (mod->saveData().isErr()) log::warn("Could not save linked bundles");
+    layer->recreateGroups();layer->dirtifyTriggers();
+    auto ui=layer->m_editorUI;
+    auto list=CCArray::create();
+    for (auto const& change:changes) list->addObject(change.object);
+    ui->deselectAll();ui->selectObjects(list,true);
+    Notification::create(fmt::format("{}: {} objetos.",dissolve?"Enlaces originales restaurados":"Enlaces agrupados",changes.size()),
+        NotificationIcon::Success,3.f)->show();
+    return std::string{};
+}
+
 inline void editGroupBundle(LevelEditorLayer* layer,bool dissolve) {
     auto notice=[](std::string const& message,NotificationIcon icon=NotificationIcon::Info) {
         Notification::create(message,icon,3.f)->show();
@@ -8,7 +89,15 @@ inline void editGroupBundle(LevelEditorLayer* layer,bool dissolve) {
     if (!layer || !layer->m_objects || !layer->m_editorUI || !layer->m_level ||
         layer->m_playbackMode!=PlaybackMode::Not) return;
     auto selected=layer->m_editorUI->getSelectedObjects();
-    if (!selected || !selected->count()) {notice("Selecciona objetos de los grupos primero.");return;}
+    std::vector<GameObject*> objects;
+    for (unsigned i=0;selected && i<selected->count();++i)
+        if (auto object=typeinfo_cast<GameObject*>(selected->objectAtIndex(i))) objects.push_back(object);
+    if (objects.empty() && layer->m_editorUI->m_selectedObject) objects.push_back(layer->m_editorUI->m_selectedObject);
+    if (objects.empty()) {notice("Selecciona objetos de los grupos primero.");return;}
+    if (auto linked=editLinkedBundle(layer,objects,dissolve);linked) {
+        if (!linked->empty()) notice(*linked,NotificationIcon::Warning);
+        return;
+    }
     auto mod=Mod::get();
     auto key="group-bundles-"+picker::props::levelName(layer);
     auto bundles=mod->getSavedValue<std::vector<int>>(key,{});
@@ -22,9 +111,7 @@ inline void editGroupBundle(LevelEditorLayer* layer,bool dissolve) {
         for (int i=0;values && i<std::clamp<int>(object->m_groupCount,0,groupLimit);++i)
             if (values[i]>0) fn(static_cast<int>(values[i]));
     };
-    for (unsigned i=0;i<selected->count();++i)
-        if (auto object=typeinfo_cast<GameObject*>(selected->objectAtIndex(i)))
-            groups(object,[&](int id){if (!localArtIDs.contains(id)) ids.insert(id);});
+    for (auto object:objects) groups(object,[&](int id){if (!localArtIDs.contains(id)) ids.insert(id);});
     int parent=0;
     if (dissolve) {
         for (auto id:bundles) if (ids.contains(id)) {
@@ -33,7 +120,7 @@ inline void editGroupBundle(LevelEditorLayer* layer,bool dissolve) {
         }
         if (!parent) {notice("La seleccion no pertenece a un grupo contenedor de Editor Tools.");return;}
     } else {
-        if (ids.size()<2) {notice("Selecciona miembros de al menos dos grupos nativos.");return;}
+        if (ids.size()<2) {notice("Selecciona dos enlaces distintos (cadena nativa) o dos Group IDs.");return;}
         GroupSlots slots(layer);
         for (auto id:bundles) slots.reserve(id);
         parent=slots.take();

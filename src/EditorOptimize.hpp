@@ -69,6 +69,7 @@ public:
             values[129]=fmt::format("{:.9g}",scale->second);
         }
         if (!keepGroups) values.erase(57);
+        values.erase(108);
         std::string out;
         for (auto const& [key,value]:values) {
             if (!out.empty()) out.push_back(',');

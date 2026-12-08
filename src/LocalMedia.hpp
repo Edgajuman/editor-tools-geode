@@ -12,6 +12,8 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <tuple>
 #include <cstdint>
 #include "FrameSampling.hpp"
@@ -295,22 +297,28 @@ inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std
     };
     if (!open(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING) && !open(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING))
         return fail("El video no contiene una pista visual que Windows pueda decodificar.");
-    Com<IMFMediaType> current;
     UINT32 width=0,height=0;
-    if (FAILED(reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,current.put())) ||
-        FAILED(MFGetAttributeSize(current.value,MF_MT_FRAME_SIZE,&width,&height)) || !width || !height || width>8192 || height>8192)
-        return fail("No se pudo leer la resolucion del video.");
-    UINT32 rawStride=0;
-    current->GetUINT32(MF_MT_DEFAULT_STRIDE,&rawStride);
-    LONG stride=static_cast<LONG>(rawStride);
-    if (!stride && FAILED(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1,width,&stride)))
-        stride=static_cast<LONG>(width*4);
+    LONG stride=0;
+    auto readFormat=[&] {
+        Com<IMFMediaType> type;
+        GUID format{};
+        UINT32 rawStride=0;
+        if (FAILED(reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,type.put())) ||
+            FAILED(type->GetGUID(MF_MT_SUBTYPE,&format)) || format!=MFVideoFormat_RGB32 ||
+            FAILED(MFGetAttributeSize(type.value,MF_MT_FRAME_SIZE,&width,&height)) ||
+            !width || !height || width>8192 || height>8192) return false;
+        stride=0;
+        if (SUCCEEDED(type->GetUINT32(MF_MT_DEFAULT_STRIDE,&rawStride))) stride=static_cast<LONG>(rawStride);
+        if (!stride) stride=static_cast<LONG>(width*4);
+        return std::abs(std::int64_t(stride))>=std::int64_t(width)*4;
+    };
+    if (!readFormat()) return fail("No se pudo leer el formato de video RGB.");
     UINT64 duration=0;
     PROPVARIANT durationValue{};PropVariantInit(&durationValue);
     if (SUCCEEDED(reader->GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE,MF_PD_DURATION,&durationValue)) && durationValue.vt==VT_UI8)
         duration=durationValue.uhVal.QuadPart;
     PropVariantClear(&durationValue);
-    if (!duration) return fail("No se pudo determinar la duracion del video.");
+    if (!duration || duration>300'000'0000ULL) return fail("Usa un video de hasta cinco minutos con duracion conocida.");
     auto ratio=std::min({1.,480./double(width),270./double(height)});
     auto outW=std::max(1u,static_cast<unsigned>(std::lround(width*ratio)));
     auto outH=std::max(1u,static_cast<unsigned>(std::lround(height*ratio)));
@@ -325,20 +333,15 @@ inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std
     bool endOfStream=false;
     for (unsigned frameIndex=0;frameIndex<requested;++frameIndex) {
         auto target=duration*frameIndex/requested;
-        for (unsigned attempts=0;!endOfStream && lastTime<static_cast<LONGLONG>(target) && attempts<100000;++attempts) {
+        for (unsigned attempts=0;!endOfStream && lastTime<static_cast<LONGLONG>(target) && attempts<20000;++attempts) {
             Com<IMFSample> sample;
             LONGLONG timestamp=0;
             DWORD flags=0,stream=0;
             if (FAILED(reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM,0,&stream,&flags,&timestamp,sample.put()))) return fail("El video se interrumpio durante la decodificacion.");
-            if (flags&MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
-                Com<IMFMediaType> changed;
-                UINT32 newWidth=0,newHeight=0,newStride=0;
-                if (FAILED(reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,changed.put())) ||
-                    FAILED(MFGetAttributeSize(changed.value,MF_MT_FRAME_SIZE,&newWidth,&newHeight)) ||
-                    newWidth!=width || newHeight!=height)
-                    return fail("El video cambia de resolucion durante la reproduccion.");
-                if (SUCCEEDED(changed->GetUINT32(MF_MT_DEFAULT_STRIDE,&newStride))) stride=static_cast<LONG>(newStride);
-            }
+            if ((flags&(MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED|MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED)) &&
+                !readFormat() &&
+                (FAILED(reader->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,nullptr,output.value)) || !readFormat()))
+                return fail("Windows no pudo renegociar el formato de este video. Usa MP4 con H.264.");
             endOfStream=(flags&MF_SOURCE_READERF_ENDOFSTREAM)!=0;
             if (!sample.value) continue;
             if (timestamp<static_cast<LONGLONG>(target) && frameIndex+1<requested && !lastFrame.empty()) continue;
@@ -348,13 +351,19 @@ inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std
             if (FAILED(buffer->Lock(&sourcePixels,&maximum,&length))) return fail("No se pudo acceder a los pixeles del video.");
             auto absStride=static_cast<std::size_t>(std::abs(std::int64_t(stride)));
             if (length<absStride*(height-1)+width*4 || absStride<width*4) {buffer->Unlock();return fail("El decodificador entrego un fotograma incompleto.");}
-            lastFrame.resize(pixelBytes);
-            for (unsigned y=0;y<outH;++y) {
-                auto sy=std::min(height-1,static_cast<unsigned>((std::uint64_t(y)*height)/outH));
+            // Keep a constant canvas when the decoder reports a new coded
+            // resolution, including cropped/padded H.264 frames.
+            auto fit=std::min(double(outW)/width,double(outH)/height);
+            auto fitW=std::clamp(static_cast<unsigned>(std::lround(width*fit)),1u,outW);
+            auto fitH=std::clamp(static_cast<unsigned>(std::lround(height*fit)),1u,outH);
+            auto left=(outW-fitW)/2,top=(outH-fitH)/2;
+            lastFrame.assign(pixelBytes,0);
+            for (unsigned y=0;y<fitH;++y) {
+                auto sy=std::min(height-1,static_cast<unsigned>((std::uint64_t(y)*height)/fitH));
                 auto row=sourcePixels+(stride<0?std::size_t(height-1-sy)*absStride:std::size_t(sy)*absStride);
-                for (unsigned x=0;x<outW;++x) {
-                    auto sx=std::min(width-1,static_cast<unsigned>((std::uint64_t(x)*width)/outW));
-                    auto input=row+std::size_t(sx)*4;auto pixel=lastFrame.data()+(std::size_t(y)*outW+x)*4;
+                for (unsigned x=0;x<fitW;++x) {
+                    auto sx=std::min(width-1,static_cast<unsigned>((std::uint64_t(x)*width)/fitW));
+                    auto input=row+std::size_t(sx)*4;auto pixel=lastFrame.data()+(std::size_t(y+top)*outW+x+left)*4;
                     pixel[0]=input[2];pixel[1]=input[1];pixel[2]=input[0];pixel[3]=255;
                 }
             }
@@ -367,5 +376,39 @@ inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std
     }
     error.clear();return payload;
 }
+class VideoImport {
+    std::mutex mutex;
+    std::jthread worker;
+public:
+    struct Result {std::filesystem::path source;Bytes pixels;std::string error;};
+private:
+    std::optional<Result> ready;
+    bool busy=false;
+public:
+    static VideoImport& get() {static VideoImport task;return task;}
+    bool start(std::filesystem::path path,unsigned count) {
+        {
+            std::lock_guard lock(mutex);
+            if (busy) return false;
+            busy=true;ready.reset();
+        }
+        try {
+            worker=std::jthread([this,path=std::move(path),count] {
+                Result result{path,{},{}};
+                try {result.pixels=videoBytes(path,count,result.error);}
+                catch (...) {result.error="No se pudo procesar este video."; }
+                std::lock_guard lock(mutex);
+                ready=std::move(result);busy=false;
+            });
+        } catch (...) {
+            std::lock_guard lock(mutex);busy=false;
+            return false;
+        }
+        return true;
+    }
+    std::optional<Result> take() {
+        std::lock_guard lock(mutex);return std::exchange(ready,std::nullopt);
+    }
+};
 }
 }

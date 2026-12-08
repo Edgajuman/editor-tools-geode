@@ -202,6 +202,10 @@ public:
         auto& art=placements[index].art;
         art.behindGrid=!art.behindGrid;save();return art.behindGrid;
     }
+    void setPlacementScale(int index,double sx,double sy) {
+        if (index<0 || std::size_t(index)>=placements.size()) return;
+        placements[index].sx=sx;placements[index].sy=sy;
+    }
     std::string import(std::filesystem::path const& source,unsigned maxFrames,std::string& error,std::shared_ptr<Media>& preview) {
         if (presets.size()>=40) {error="La biblioteca admite hasta 40 imagenes.";return {};}
         auto bytes=read(source);
@@ -237,9 +241,8 @@ public:
         save();
         return id;
     }
-    std::string importVideo(std::filesystem::path const& source,unsigned frameCount,std::string& error,std::shared_ptr<Media>& preview) {
+    std::string importVideo(std::filesystem::path const& source,Bytes bytes,Kind kind,std::string& error,std::shared_ptr<Media>& preview) {
         if (presets.size()>=40) {error="La biblioteca admite hasta 40 imagenes o referencias.";return {};}
-        auto bytes=media::videoBytes(source,frameCount,error);
         if (bytes.empty() || bytes.size()>videoPayloadLimit) return {};
         preview=media::decode(bytes);
         if (!preview) {error="El video produjo un formato local no valido.";return {};}
@@ -257,7 +260,7 @@ public:
             std::filesystem::remove(dest,ec);error="No se pudo guardar la secuencia local de video.";return {};
         }
         Preset p;
-        p.id=id;p.kind=Kind::Reference;
+        p.id=id;p.kind=kind;
         auto label=source.stem().u8string();p.label.assign(label.begin(),label.end());p.label=p.label.substr(0,48);
         auto texture=preview->at();
         if (texture) {
@@ -347,38 +350,28 @@ class Overlay final : public CCNode {
             if (auto child=typeinfo_cast<CCNode*>(children->objectAtIndex(i))) concealCarrier(child);
     }
     void syncReferenceGrid(LevelEditorLayer* editor) {
-        if (!m_referenceGrid.data() || !m_referenceGrid->getParent() || !editor || !editor->m_objectLayer) return;
+        if (!editor || !editor->m_objectLayer) return;
         auto canvas=editor->m_objectLayer;
-        auto host=m_referenceGrid->getParent();
-        auto at=[&](CCPoint p) {return host->convertToNodeSpace(canvas->convertToWorldSpace(p));};
-        auto origin=at({0,0}),x=at({1,0})-origin,y=at({0,1})-origin;
-        m_referenceGrid->setPosition(origin);
-        m_referenceGrid->setRotation(-std::atan2(x.y,x.x)*180.f/std::numbers::pi_v<float>);
-        m_referenceGrid->setScaleX(std::hypot(x.x,x.y));m_referenceGrid->setScaleY(std::hypot(y.x,y.y));
+        for (auto plane:{m_referenceBack.data(),m_referenceGrid.data()}) {
+            if (!plane || !plane->getParent() || plane->getParent()==canvas) continue;
+            auto host=plane->getParent();
+            auto at=[&](CCPoint p) {return host->convertToNodeSpace(canvas->convertToWorldSpace(p));};
+            auto origin=at({0,0}),x=at({1,0})-origin,y=at({0,1})-origin;
+            plane->setPosition(origin);
+            plane->setRotation(-std::atan2(x.y,x.x)*180.f/std::numbers::pi_v<float>);
+            plane->setScaleX(std::hypot(x.x,x.y));plane->setScaleY(std::hypot(y.x,y.y));
+        }
     }
     CCNode* referenceParent(LevelEditorLayer* editor,bool behindGrid) {
         auto canvas=m_game->m_objectLayer;
-        if (behindGrid && editor && editor->m_drawGridLayer) {
-            for (CCNode* grid=editor->m_drawGridLayer;grid && grid->getParent();grid=grid->getParent()) {
-                auto host=grid->getParent();
-                CCNode* branch=canvas;
-                while (branch && branch!=host && branch->getParent()!=host) branch=branch->getParent();
-                if (!branch) continue;
-                auto z=grid->getZOrder();
-                if (branch!=host) z=std::min(z,branch->getZOrder());
-                if (!m_referenceGrid.data()) {
-                    m_referenceGrid=CCNode::create();
-                    host->addChild(m_referenceGrid.data(),std::max(z,std::numeric_limits<int>::min()+1)-1);
-                    syncReferenceGrid(editor);
-                }
-                return m_referenceGrid.data();
-            }
+        auto& plane=behindGrid?m_referenceGrid:m_referenceBack;
+        if (!plane.data()) {
+            plane=CCNode::create();
+            if (editor && editor->m_drawGridLayer) editor->m_drawGridLayer->addChild(plane.data(),behindGrid?-1000:1000);
+            else canvas->addChild(plane.data(),std::numeric_limits<int>::min()+8);
+            syncReferenceGrid(editor);
         }
-        if (!m_referenceBack.data()) {
-            m_referenceBack=CCNode::create();
-            canvas->addChild(m_referenceBack.data(),std::numeric_limits<int>::min()+8);
-        }
-        return m_referenceBack.data();
+        return plane.data();
     }
     void releaseReferenceLayers() {
         if (m_referenceBack.data()) m_referenceBack->removeFromParent();
@@ -575,8 +568,21 @@ class Overlay final : public CCNode {
         item->art->removeFromParent();
         target->addChild(item->art,item->preset.referenceOrder);
         icon(item->eyeIcon,item->preset.behindGrid?Glyph::Layers:Glyph::Eye);
+        Notification::create(item->preset.behindGrid?"Referencia debajo de la cuadricula":"Referencia encima de la cuadricula",
+            NotificationIcon::Info,1.4f)->show();
     }
 public:
+    static void afterVisibility(LevelEditorLayer* editor) {
+        auto overlay=get(editor);
+        if (!overlay) return;
+        overlay->syncReferenceGrid(editor);
+        for (auto const& item:overlay->m_items) if (auto actor=item.actor.lock()) {
+            concealCarrier(actor.data());
+            if (actor->m_colorSprite && actor->m_colorSprite->getOpacity()) actor->m_colorSprite->setOpacity(0);
+            if (actor->m_glowSprite && actor->m_glowSprite->getOpacity()) actor->m_glowSprite->setOpacity(0);
+            if (item.preset.kind==Kind::Reference) actor->setVisible(false);
+        }
+    }
     void rebuild() {
         std::unordered_map<std::string,std::shared_ptr<Media>> textures;
         for (auto const& item:m_items) textures.try_emplace(item.preset.id,item.media);
@@ -691,7 +697,11 @@ inline bool Library::place(LevelEditorLayer* layer,Preset preset,std::string& er
     auto undoArr=CCArray::createWithObject(obj);
     auto r=obj->getObjectRect();
     bool physical=preset.kind==Kind::Solid || preset.kind==Kind::Hazard;
+    auto spriteSize=obj->getContentSize();
     auto width=r.size.width>0?r.size.width:30.f,height=r.size.height>0?r.size.height:30.f;
+    if (preset.kind==Kind::Reference) {
+        width=std::max(1.f,spriteSize.width);height=std::max(1.f,spriteSize.height);
+    }
     double sx=std::clamp(preset.width/width,.025,30.);
     double sy=std::clamp(preset.height/height,.025,30.);
     preset.hitWidth=width*sx;preset.hitHeight=height*sy;

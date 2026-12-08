@@ -305,7 +305,7 @@ class SpectrumPanel final : public WorkspacePopup {
     WeakRef<Transport> transport;
     SpectrumSettings settings;
     Chip layout,palette,spin,make;
-    TextInput *start=nullptr,*length=nullptr,*scale=nullptr,*gain=nullptr;
+    TextInput *start=nullptr,*length=nullptr,*scale=nullptr,*gain=nullptr,*bass=nullptr;
     CCDrawNode* art=nullptr;
     CCLabelTTF* status=nullptr;
     double clock=0.;
@@ -317,6 +317,7 @@ class SpectrumPanel final : public WorkspacePopup {
         auto state=audio::Service::get().state(path);
         settings.start=number(start,0,0,1200);settings.duration=number(length,8,.5,30);
         settings.size=number(scale,120,30,640);settings.gain=number(gain,1,.15,3);
+        settings.bass=number(bass,1.35,.2,4.);
         auto sourceTime=settings.start+audio::offset(t->layer());
         auto ok=state.data && sourceTime>=0 && sourceTime<state.data->duration();
         make.item->setEnabled(bool(ok));
@@ -372,20 +373,34 @@ class SpectrumPanel final : public WorkspacePopup {
         Notification::create(fmt::format("{} objetos nativos generados. Cruza el Spawn para iniciarlos.",result.objects),
             NotificationIcon::Success,4.f)->show();
     }
+    void canvas(CCObject*) {
+        auto t=transport.lock();
+        auto track=audio::Service::get().state(path).data;
+        if (!t || !track) {Notification::create("Analiza el audio antes de abrir el lienzo.",NotificationIcon::Info)->show();return;}
+        update(0);
+        if (!SpectrumCanvas::open(t->layer(),settings,std::move(track))) {
+            Notification::create("Selecciona una decoracion sin colision para el espectro.",NotificationIcon::Warning)->show();return;
+        }
+        onClose(nullptr);
+        Notification::create("Arrastra el marco. Morado: tamano; verde: duracion; naranja: graves.",NotificationIcon::Info,4.f)->show();
+    }
     bool init(Transport* t) {
         transport=WeakRef<Transport>(t);
         if (!surface(490,249,"Generador de espectros","BETA  /  OCHO BANDAS  /  TRIGGERS NATIVOS",hues[6])) return false;
         skin::round(m_background,228,54,249,131,8,skin::panel,skin::border,.4f);
         start=input(76,160,67,"0");length=input(167,160,67,"8");
         scale=input(76,117,67,"120");gain=input(167,117,67,"1");
+        bass=input(76,56,67,"1.35");
         label("Inicio (s)",76,177,8.2f);label("Duracion (s)",167,177,8.2f);
         label("Tamano (u)",76,134,8.2f);label("Ganancia",167,134,8.2f);
         layout=chip("",68,89,84,19,menu_selector(SpectrumPanel::nextLayout));
         palette=chip("",160,89,86,19,menu_selector(SpectrumPanel::nextPalette));
-        spin=chip("",68,66,84,19,menu_selector(SpectrumPanel::spinRing));
+        spin=chip("",85,190,84,18,menu_selector(SpectrumPanel::spinRing));
+        label("Graves",34,57,7.8f);
         chip("Analizar",160,66,86,19,menu_selector(SpectrumPanel::analyzeSong));
         art=CCDrawNode::create();m_mainLayer->addChild(art);
         make=chip("Generar",420,27,107,19,menu_selector(SpectrumPanel::generate));
+        chip("Editar en lienzo",382,61,148,21,menu_selector(SpectrumPanel::canvas));
         status=label("",22,25,8.5f,skin::dim,true);
         analyzeSong(nullptr);
         schedule(schedule_selector(SpectrumPanel::update),1.f/20.f);

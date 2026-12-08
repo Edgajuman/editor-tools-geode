@@ -70,7 +70,7 @@ private:
     Slider* m_seekBar=nullptr;
     CCLabelBMFont* m_timeLabel=nullptr;
     CCDrawNode* m_beats=nullptr;
-    CCDrawNode* m_wave=nullptr;
+    Ref<CCDrawNode> m_wave;
     std::string m_audioSource;
     int m_audioSong=-1,m_audioTrack=-1;
     bool m_leftDrag=false,m_pivotPicking=false;
@@ -456,22 +456,36 @@ public:
         auto track=waveform?audio::Service::get().state(audioPath()).data:nullptr;
         if (m_wave) m_wave->setVisible(track!=nullptr);
         if (track) {
-            if (!m_wave) {m_wave=CCDrawNode::create();addChild(m_wave,-2);}
+            if (!m_wave) {
+                m_wave=CCDrawNode::create();
+                auto parent=m_ui->getParent();
+                if (parent) parent->addChild(m_wave.data(),m_ui->getZOrder()-1);
+                else addChild(m_wave.data(),-2);
+            }
             m_wave->clear();
             auto alpha=std::clamp(mod->getSavedValue<double>("rhythm-wave-opacity",.60),.05,1.);
-            auto y=size.height*.255f;
+            auto y=std::clamp(m_ui->m_toolbarHeight+21.f,29.f,size.height*.39f+29.f);
             auto phase=audio::offset(editor);
-            auto stride=std::max(track->step,(last-first)/180.);
-            m_wave->drawSegment({0,y},{size.width,y},.36f,ccc4f(.64f,.91f,.85f,float(alpha*.35)));
-            for (unsigned i=0;i<183;++i) {
+            auto stride=std::max(track->step,(last-first)/240.);
+            auto pos=[&](float x,float h){return m_wave->convertToNodeSpace({x,h});};
+            CCPoint frame[]{pos(0,y-16),pos(size.width,y-16),pos(size.width,y+16),pos(0,y+16)};
+            m_wave->drawPolygon(frame,4,ccc4f(.03f,.052f,.101f,float(alpha*.85)),.42f,ccc4f(.29f,.48f,.66f,float(alpha*.7)));
+            m_wave->drawSegment(pos(0,y),pos(size.width,y),.3f,ccc4f(.61f,.78f,.89f,float(alpha*.45)));
+            for (unsigned i=0;i<244;++i) {
                 auto t=first+stride*i;
                 if (t>last) break;
                 auto sample=track->at(t+phase);
                 if (!sample) continue;
-                auto p=convertToNodeSpace(node->convertToWorldSpace(coordinate(t)));
+                auto p=node->convertToWorldSpace(coordinate(t));
                 if (p.x<0 || p.x>size.width) continue;
                 auto lo=std::sqrt(std::abs(sample->low)),hi=std::sqrt(std::abs(sample->high));
-                m_wave->drawSegment({p.x,y-10.f*lo},{p.x,y+11.f*hi},.62f,ccc4f(.35f,.96f,.77f,float(alpha)));
+                auto bass=std::max(sample->bands[0],sample->bands[1]);
+                auto mids=std::max({sample->bands[2],sample->bands[3],sample->bands[4]});
+                auto highs=std::max({sample->bands[5],sample->bands[6],sample->bands[7]});
+                m_wave->drawSegment(pos(p.x,y-14.f*lo),pos(p.x,y+14.f*hi),.53f,
+                    ccc4f(.22f+.7f*bass,.39f+.53f*mids,.68f+.3f*highs,float(alpha)));
+                if (bass>.09f) m_wave->drawSegment(pos(p.x,y),pos(p.x,y-13.f*bass),.77f,ccc4f(.97f,.48f,.22f,float(alpha)));
+                if (highs>.16f) m_wave->drawDot(pos(p.x,y+12.f*highs),.62f,ccc4f(.52f,.86f,1.f,float(alpha)));
             }
         }
         if (m_beats) m_beats->setVisible(marks);

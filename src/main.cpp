@@ -832,6 +832,13 @@ class $modify(PickerEditorHook,EditorUI) {
         EditorUI::sliderChanged(sender);
         if (auto t=picker::studio::Transport::from(m_editorLayer)) t->sliderMoved();
     }
+    void updateZoom(float zoom,CCPoint anchor) {
+        auto active=LevelEditorLayer::get();
+        if (!active || active!=m_editorLayer || active->m_editorUI!=this ||
+            !active->getParent() || !active->m_objectLayer || !active->m_objectLayer->getParent() ||
+            !std::isfinite(zoom) || zoom<=0.f || !std::isfinite(anchor.x) || !std::isfinite(anchor.y)) return;
+        EditorUI::updateZoom(zoom,anchor);
+    }
     void undoLastAction(CCObject* sender) {
         EditorUI::undoLastAction(sender);
         if (auto spacing=picker::studio::SpacingOverlay::from(m_editorLayer)) spacing->reseed();
@@ -1068,6 +1075,7 @@ class $modify(EditorToolsLayer,LevelEditorLayer) {
         if (auto t=picker::studio::Transport::from(this);t && t->locked()) {
             t->visibilityFromCamera([&]{LevelEditorLayer::updateVisibility(dt);});
         } else LevelEditorLayer::updateVisibility(dt);
+        picker::props::Overlay::afterVisibility(this);
     }
     void updateDebugDraw() {
         if (auto t=picker::studio::Transport::from(this);t && t->locked()) {
