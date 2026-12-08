@@ -45,6 +45,7 @@
 #include "LassoCompat.hpp"
 #include "LegacyMigration.hpp"
 #include "LocalProps.hpp"
+#include "ArtEditor.hpp"
 #include "EditorGroupBundles.hpp"
 #include "Palette.hpp"
 #include "WindowsPick.hpp"
@@ -340,6 +341,7 @@ public:
     }
 };
 
+namespace tools_ui { void openArt(bool optimize); }
 class OptimizePanel final : public ChildPopup {
     static constexpr float Width=512,Height=296;
     static constexpr unsigned PreviewLimit=720;
@@ -352,6 +354,7 @@ class OptimizePanel final : public ChildPopup {
     Chip m_original,m_result,m_create,m_reduce,m_visualMode;
     unsigned m_target=50;
     bool m_showResult=true,m_created=false,m_visual=false;
+    bool m_replan=false;
     std::function<void()> m_onCopied;
 
     void renderView(bool fit=false) {
@@ -394,7 +397,7 @@ class OptimizePanel final : public ChildPopup {
         if (m_created) return;
         m_target=static_cast<unsigned>(std::lround(std::clamp(m_slider->getValue(),0.f,1.f)*100.f));
         m_input->setString(std::to_string(m_target).c_str());
-        recalculate();
+        m_replan=true;
     }
     void onInput(std::string const& value) {
         if (m_created || value.empty()) return;
@@ -444,6 +447,8 @@ class OptimizePanel final : public ChildPopup {
     }
     void onCreate(CCObject*) { commit(true); }
     void onReduce(CCObject*) { if (m_plan.removed) commit(false); }
+    void onArt(CCObject*) {onClose(nullptr);tools_ui::openArt(true);}
+    void updateSlider(float) {if (std::exchange(m_replan,false) && !m_created) recalculate();}
     bool init(std::function<void()> copied) {
         if (!prepare(Width,Height)) return false;
         m_onCopied=std::move(copied);
@@ -454,9 +459,10 @@ class OptimizePanel final : public ChildPopup {
         skin::round(m_background,12,51,200,184,9,skin::panel,skin::border,.45f);
         skin::round(m_background,220,51,280,184,9,0x181425,skin::border,.45f);
         skin::round(m_background,12,11,488,31,8,skin::panel,skin::border,.45f);
-        label("Optimizar dibujo",24,268,17.f,skin::bright,true);
+        label("Optimizar estructuras",24,268,17.f,skin::bright,true);
         label("REDUCE EN EL LUGAR  /  O CREA UNA COPIA APARTE",25,253,7.7f,skin::mint,true);
         chip("x",480,263,24,23,menu_selector(OptimizePanel::closeTap));
+        chip("Optimizar arte",393,263,124,22,menu_selector(OptimizePanel::onArt));
         label("META DE REDUCCION",25,218,8.2f,skin::dim,true);
         label("%",185,191,9.5f,skin::bright);
         m_input=TextInput::create(43.f,"50","chatFont.fnt");
@@ -471,7 +477,7 @@ class OptimizePanel final : public ChildPopup {
         if (!m_slider) return false;
         m_slider->setPosition({111,166});
         m_slider->setValue(float(m_target)/100.f);
-        m_slider->setLiveDragging(false);
+        m_slider->setLiveDragging(true);
         m_mainLayer->addChild(m_slider,1);
         m_visualMode=chip("",111,139,167,21,menu_selector(OptimizePanel::onVisual));
         label("OBJETOS ANTES Y DESPUES",25,119,7.8f,skin::dim,true);
@@ -491,6 +497,7 @@ class OptimizePanel final : public ChildPopup {
         chip("Ajustar",448,64,71,17,menu_selector(OptimizePanel::onFit));
         m_hint=label("",24,27,9.f,skin::dim,true);
         recalculate(true);
+        schedule(schedule_selector(OptimizePanel::updateSlider),.12f);
         return true;
     }
 public:

@@ -53,7 +53,7 @@ inline void reserveActions(ChannelSet& used,GJEffectManager* manager) {
         if (action) { reserve(used,action->m_colorID); reserve(used,action->m_copyID); }
     }
 }
-inline int newChannel(LevelEditorLayer* layer) {
+inline ChannelSet channelUsage(LevelEditorLayer* layer) {
     ChannelSet used;
     reserveActions(used,layer->m_effectManager);
     reserveActions(used,layer->m_levelSettings->m_effectManager);
@@ -77,8 +77,9 @@ inline int newChannel(LevelEditorLayer* layer) {
         auto saved=layer->m_levelSettings->m_effectManager->m_colorActionDict;
         if ((live && live->objectForKey(i)) || (saved && saved->objectForKey(i))) reserve(used,i);
     }
-    return freeChannel(used,layer->getNextColorChannel());
+    return used;
 }
+inline int newChannel(LevelEditorLayer* layer) {return freeChannel(channelUsage(layer),layer->getNextColorChannel());}
 inline void installColor(GJEffectManager* manager,ColorAction* action,int id,RGB value) {
     action->m_color=native(value);
     action->m_currentOpacity=1.f;

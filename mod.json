@@ -41,6 +41,7 @@
     "quick-spacing": { "name": "Pin object spacing", "type": "bool", "default": false },
     "quick-batch-inspector": { "name": "Pin batch inspector", "type": "bool", "default": false },
     "quick-onion-layers": { "name": "Pin editor layer opacity", "type": "bool", "default": false },
-    "quick-reference-layers": { "name": "Pin reference layers", "type": "bool", "default": false }
+    "quick-reference-layers": { "name": "Pin reference layers", "type": "bool", "default": false },
+    "quick-art-converter": { "name": "Pin art converter (Beta)", "type": "bool", "default": false }
   }
 }

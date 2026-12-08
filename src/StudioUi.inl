@@ -3,19 +3,19 @@ using namespace picker::studio;
 using picker::props::Kind;
 namespace audio=picker::audio;
 
-enum class Tool : int { Picker, Optimize, Animation, Physics, Objects, Patterns, Rhythm, Inspector, Templates, ObjectBend, CurveGenerator, Reference, Spacing, BatchInspector, OnionLayers, ReferenceLayers };
+enum class Tool : int { Picker, Optimize, Animation, Physics, Objects, Patterns, Rhythm, Inspector, Templates, ObjectBend, CurveGenerator, Reference, Spacing, BatchInspector, OnionLayers, ReferenceLayers, ArtConverter };
 enum class GuidePage : int { Start, Test, Bend, Animation, Patterns, Studio };
-constexpr std::array<char const*,16> names {"Color Picker","Optimizador","Keyframes","Fisicas","Objetos locales",
+constexpr std::array<char const*,17> names {"Color Picker","Optimizador","Keyframes","Fisicas","Objetos locales",
     "Generador de patrones","Marcadores de ritmo","Inspector de triggers","Plantillas","Curvar objetos",
-    "Generador de curvas","Assets Reference","Distribuir objetos","Inspeccion por lotes","Capas onion","Capas de referencia"};
+    "Generador de curvas","Assets Reference","Distribuir objetos","Inspeccion por lotes","Capas onion","Capas de referencia","Convertir arte (BETA)"};
 using G=glyphs::Icon;
 constexpr std::array toolGlyphs{G::Dropper,G::Optimize,G::Keyframe,G::Physics,G::Object,G::Pattern,G::Rhythm,
-    G::Inspect,G::Template,G::Bend,G::Ribbon,G::Reference,G::PackX,G::Batch,G::Onion,G::Layers};
-constexpr std::array<char const*,16> quick {"quick-colors","quick-optimize","quick-keyframes","quick-physics","quick-objects",
+    G::Inspect,G::Template,G::Bend,G::Ribbon,G::Reference,G::PackX,G::Batch,G::Onion,G::Layers,G::Object};
+constexpr std::array<char const*,17> quick {"quick-colors","quick-optimize","quick-keyframes","quick-physics","quick-objects",
     "quick-patterns","quick-rhythm","quick-inspector","quick-templates","quick-bend","quick-curve-generator","quick-reference","quick-spacing",
-    "quick-batch-inspector","quick-onion-layers","quick-reference-layers"};
-constexpr std::array<unsigned,16> hues {skin::lavender,0xaabffa,skin::mint,0xf8bd90,0xf2acd6,
-    0xd2b4ff,0x7bead0,0xf9bd87,0xaec2ff,0x7fe9c8,0xf6bd75,0xf2acd6,0x95baff,0x7bead0,0x83d9c5,0xeab2de};
+    "quick-batch-inspector","quick-onion-layers","quick-reference-layers","quick-art-converter"};
+constexpr std::array<unsigned,17> hues {skin::lavender,0xaabffa,skin::mint,0xf8bd90,0xf2acd6,
+    0xd2b4ff,0x7bead0,0xf9bd87,0xaec2ff,0x7fe9c8,0xf6bd75,0xf2acd6,0x95baff,0x7bead0,0x83d9c5,0xeab2de,0xf9af85};
 void open(Tool tool);
 void openGuide(GuidePage page,std::optional<Tool> back={});
 bool toggleHub();
@@ -77,6 +77,7 @@ protected:
 };
 
 #include "GuideUi.inl"
+#include "ArtUi.inl"
 
 class AnimationPanel final : public WorkspacePopup {
     static constexpr float W=520,H=333;
@@ -667,7 +668,8 @@ class Hub final : public WorkspacePopup {
             "Ajusta en simultaneo el espaciado horizontal y vertical.",
             "Resume tipos, capas, limites, grupos y escala de una seleccion.",
             "Controla la opacidad temporal de cada capa nativa del editor.",
-            "Ordena, oculta y ajusta la opacidad de cada referencia."};
+            "Ordena, oculta y ajusta la opacidad de cada referencia.",
+            "Convierte una seleccion, PNG o JPEG en decoracion nativa."};
         for (std::size_t i=0;i<tabs.size();++i) paint(tabs[i],section==int(i)?0x493268:skin::button,skin::bright,section==int(i));
         std::vector<std::size_t> visibleTools;
         for (std::size_t i=0;i<names.size();++i) if (shown(i)) visibleTools.push_back(i);
@@ -760,6 +762,7 @@ void open(Tool tool) {
         case Tool::BatchInspector: BatchInspectorPanel::open();break;
         case Tool::OnionLayers: OnionOverlay::toggle();break;
         case Tool::ReferenceLayers: break;
+        case Tool::ArtConverter: openArt(false);break;
     }
 }
 bool toggleHub() {return Hub::toggle();}

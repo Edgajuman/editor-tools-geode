@@ -32,6 +32,8 @@ jobs:
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/frames.test.cpp -o "$RUNNER_TEMP/frames" && "$RUNNER_TEMP/frames"
       - name: Verify audio waveform and frequency bands
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/audio.test.cpp -o "$RUNNER_TEMP/audio" && "$RUNNER_TEMP/audio"
+      - name: Verify transparent art reconstruction and merged tiles
+        run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/art.test.cpp -o "$RUNNER_TEMP/art" && "$RUNNER_TEMP/art"
   windows:
     name: Windows x64 · 2.2091 / Geode 6
     needs: tests

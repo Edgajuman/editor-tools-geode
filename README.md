@@ -1,4 +1,4 @@
-# Editor Tools 3.0.1
+# Editor Tools 3.0.2
 
 ![Editor Tools](logo.png)
 
@@ -38,6 +38,8 @@ Select a structure and open **Optimizar**. Enter a reduction target and compare 
 
 The percentage is a goal, not a guarantee. **Reducir** replaces only verified merges in place and cannot increase the object count. GD must create the full replacement before removing any originals. **Crear copia** adds a separate copy on the right and intentionally increases the level total. Undo with **Ctrl+Z**; replacing originals may take two native undo steps.
 
+**Optimizar arte** captures the sprites in your selection against transparency (no grid or background), reduces the palette, and merges adjoining pixels into editable decoration. Compare the capture and result, then adjust detail and palette. The original stays intact, and export is enabled only when the copy uses fewer pieces. **Convertir arte (BETA)** accepts a selection or a local PNG/JPEG without requiring savings. Both work offline, export up to 1,400 linked native pieces and may reserve new color channels. This is a visual approximation; collision, shaders, triggers and animations are not transferred.
+
 The strip and rectangle planner includes [Paimbnails' editor optimizer](https://github.com/FlozWerDev/Paimbnails/tree/8eafb63714a6b7d558b884a109c44b824554c189/src/features/editor-optimizer) by FlozWerDev under the [MIT license](resources/Paimbnails-MIT.txt). Only the geometry planner is included; the editor adapter and commit workflow belong to Editor Tools.
 
 ## Animate and simulate
@@ -57,6 +59,8 @@ Export uses native keyframes for translation and native Rotate triggers for each
 - **Marcadores de ritmo:** analyze the downloaded level song locally to show its waveform along the bottom of the classic-level canvas. Adjust the waveform opacity, or continue using manual BPM, subdivisions and optional pose snapping. It does not download tracks or analyze audio streamed by other apps.
 - **Generador de espectros (BETA):** open it from **Marcadores de ritmo**. Pick bars, circle or line, preview eight frequency bands, choose a palette, and select a visible decoration as the template. It exports native Spawn/Move triggers, with optional Rotate triggers for the circular preset. Export works on intervals of up to 30 seconds in classic levels. The start Spawn must be reached during gameplay. A palette may reserve new color channels.
 - **Grupos de grupos:** the dock beside the native links adds one new native group to the members of the chosen groups. Dissolving the container removes only that extra membership; original groups remain.
+
+The same buttons also recognize the editor's chain links. Bundling two or more sets makes their members select together; dissolving the bundle restores their earlier links. Bundles reserve one temporary Group ID per original link and need one spare group slot on each object. Generated curves and patterns are linked for selection without linking their animation triggers.
 - **Plantillas:** save curves, timing, turns and transforms as a named local template. Select matching objects in another level and load it as a new animation draft, without reusing group IDs.
 - **Inspector de triggers:** browse recent activations grouped by trigger type, with icons and counts. Open a type and select an event to center the editor on it. The small eye button is reserved for supported single-trigger dialogs.
 - **Inspeccion por lotes:** summarize selected object IDs, native editor layers, group counts, bounds, rotation and scale, updating live as the selection changes.
@@ -65,6 +69,8 @@ Export uses native keyframes for translation and native Rotate triggers for each
 ## Local objects and editor playback
 
 - **Objetos locales** and **Assets Reference** are separate libraries. References are editor-only and draw behind level objects; the eye beside the opacity gear moves them behind the grid. Set the frame limit (1–45) before importing a GIF or supported Windows video. Art stays on your PC and is not uploaded with the level.
+- Video import samples silent frames in the background and fits resolution changes to one canvas. If Windows does not support the codec, try an H.264 MP4. Reference videos play a sampled sequence, not the full-resolution stream.
+- The waveform sits behind the editor UI; warm accents show bass and cool tips show highs. In **Espectros BETA → Editar en lienzo**, drag the frame to move it. Purple adjusts size, green adjusts duration, and orange adjusts bass. Play on the frame exports native objects; Stop leaves the level unchanged.
 - The opacity slider under the native layer selector follows the numbered layer you select. It previews opacity in the editor only; original object opacity is restored for playtests and when you leave.
 - During a playtest, click the lock beside the playtest controls for a camera that doesn't follow the player. Drag the canvas with the left mouse button or use the editor's original position slider. Zoom with the wheel, **Ctrl +/−**, or the on-screen **+/−** controls.
 - The amber preview button runs the level with the editor open. It uses the native song time-to-position mapping in classic levels, skips hazards, gravity/vehicle portals and orbs, and supports pause and stop. Use its separate time slider to seek; the preview rebuilds trigger state before resuming. Platformer levels do not have a fixed song route and do not support time seeking. Events that require input or skipped gameplay interactions will not fire.
