@@ -85,6 +85,24 @@ inline Plan tile(std::span<unsigned char const> rgba,unsigned w,unsigned h,unsig
         if (a>=n*24) {
             auto straight=[&](auto col) {return static_cast<unsigned>(std::min<std::uint64_t>(255,(col*255+a/2)/a));};
             c={straight(r),straight(g),straight(b),static_cast<unsigned>((a+n/2)/n)};
+            if (step>1) {
+                auto ex=std::min(w,x+step),ey=std::min(h,y+step);
+                auto best=~0u;
+                Color representative=c;
+                // Snap to an observed color across a high-contrast edge
+                // rather than introducing a fringe made of mixed hues.
+                for (unsigned j=0;j<3;++j) for (unsigned i=0;i<3;++i) {
+                    auto px=x+(ex-x-1)*i/2,py=y+(ey-y-1)*j/2;
+                    auto idx=(std::size_t(py)*w+px)*4;
+                    unsigned alpha=rgba[idx+3];
+                    if (alpha<80) continue;
+                    auto component=[&](unsigned k){return std::min(255u,(rgba[idx+k]*255u+alpha/2)/alpha);};
+                    Color p{component(0),component(1),component(2),c.a};
+                    auto d=distance(p,c);
+                    if (d<best) {best=d;representative=p;}
+                }
+                if (best!=~0u && best>1500) c=representative;
+            }
             auto k=(c.r/24<<12)|(c.g/24<<8)|(c.b/24<<4)|(c.a/24);
             auto& bucket=histogram[k];
             ++bucket.count;bucket.sum.r+=c.r;bucket.sum.g+=c.g;bucket.sum.b+=c.b;bucket.sum.a+=c.a;

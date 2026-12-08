@@ -1,6 +1,8 @@
-# Editor Tools 3.0.1
+# Editor Tools 3.0.3
 
 An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or the workspace icon. Pin your most-used tools for quick access and press **?** for in-game guides.
+
+**Art optimizer and converter (BETA):** Fit native circles, angled pieces, and other decorative silhouettes where they reduce the object count. Preview before exporting from a transparent selection or a local PNG/JPEG. The result is editable Geometry Dash geometry.
 
 ### Layout and construction
 

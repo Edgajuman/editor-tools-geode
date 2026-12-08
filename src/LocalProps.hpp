@@ -443,7 +443,7 @@ class Overlay final : public CCNode {
         m_level=std::lerp(m_level,value,std::clamp(dt*(value>m_level?14.f:5.f),0.f,1.f));
         auto editor=m_game->m_isEditor?typeinfo_cast<LevelEditorLayer*>(m_game):nullptr;
         syncReferenceGrid(editor);
-        auto selection=editor && editor->m_editorUI?editor->m_editorUI->getSelectedObjects():nullptr;
+        auto ui=editor?editor->m_editorUI:nullptr;
         auto onion=studio::LayerOpacity::from(editor);
         for (auto it=m_items.begin();it!=m_items.end();) {
             auto obj=it->actor.lock();
@@ -475,7 +475,8 @@ class Overlay final : public CCNode {
             node->setOpacity(static_cast<GLubyte>(std::lround(std::clamp(it->preset.opacity*dim,0.,1.)*255.)));
             if (it->bar || it->gear) {
                 auto zoom=std::max(.05f,std::abs(m_game->m_objectLayer->getScaleX()));
-                auto show=selection && selection->containsObject(obj.data()) && editor->m_playbackMode==PlaybackMode::Not;
+                auto show=ui && (obj->m_isSelected || ui->m_selectedObject==obj.data()) &&
+                    editor->m_playbackMode==PlaybackMode::Not;
                 auto rotation=obj->getRotationX()*std::numbers::pi_v<double>/180.;
                 auto height=std::abs(std::cos(rotation))*artHeight*y+std::abs(std::sin(rotation))*artWidth*x;
                 auto y=p.y+float(height*.5)+13.f/zoom;

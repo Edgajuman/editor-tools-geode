@@ -71,6 +71,9 @@ private:
     CCLabelBMFont* m_timeLabel=nullptr;
     CCDrawNode* m_beats=nullptr;
     Ref<CCDrawNode> m_wave;
+    std::weak_ptr<audio::Analysis const> m_waveDrawnTrack;
+    std::optional<std::array<double,8>> m_waveStamp;
+    std::optional<std::array<double,8>> m_beatStamp;
     std::string m_audioSource;
     std::string m_autoWave;
     int m_audioSong=-1,m_audioTrack=-1;
@@ -465,40 +468,47 @@ public:
                 if (parent) parent->addChild(m_wave.data(),m_ui->getZOrder()-1);
                 else addChild(m_wave.data(),-2);
             }
-            m_wave->clear();
             auto alpha=std::clamp(mod->getSavedValue<double>("rhythm-wave-opacity",.60),.05,1.);
             auto y=std::clamp(m_ui->m_toolbarHeight+21.f,29.f,size.height*.39f+29.f);
             auto phase=audio::offset(editor);
-            auto stride=std::max(track->step,(last-first)/240.);
-            auto pos=[&](float x,float h){return m_wave->convertToNodeSpace({x,h});};
-            CCPoint frame[]{pos(0,y-16),pos(size.width,y-16),pos(size.width,y+16),pos(0,y+16)};
-            m_wave->drawPolygon(frame,4,ccc4f(.03f,.052f,.101f,float(alpha*.85)),.42f,ccc4f(.29f,.48f,.66f,float(alpha*.7)));
-            m_wave->drawSegment(pos(0,y),pos(size.width,y),.3f,ccc4f(.61f,.78f,.89f,float(alpha*.45)));
-            for (unsigned i=0;i<244;++i) {
-                auto t=first+stride*i;
-                if (t>last) break;
-                auto sample=track->at(t+phase);
-                if (!sample) continue;
-                auto p=node->convertToWorldSpace(coordinate(t));
-                if (p.x<0 || p.x>size.width) continue;
-                auto lo=std::sqrt(std::abs(sample->low)),hi=std::sqrt(std::abs(sample->high));
-                auto bass=std::max(sample->bands[0],sample->bands[1]);
-                auto mids=std::max({sample->bands[2],sample->bands[3],sample->bands[4]});
-                auto highs=std::max({sample->bands[5],sample->bands[6],sample->bands[7]});
-                m_wave->drawSegment(pos(p.x,y-14.f*lo),pos(p.x,y+14.f*hi),.53f,
-                    ccc4f(.22f+.7f*bass,.39f+.53f*mids,.68f+.3f*highs,float(alpha)));
-                if (bass>.09f) m_wave->drawSegment(pos(p.x,y),pos(p.x,y-13.f*bass),.77f,ccc4f(.97f,.48f,.22f,float(alpha)));
-                if (highs>.16f) m_wave->drawDot(pos(p.x,y+12.f*highs),.62f,ccc4f(.52f,.86f,1.f,float(alpha)));
+            auto snapped=[](double x){return std::round(x*1000.)*.001;};
+            std::array<double,8> stamp{snapped(first),snapped(last),size.width,size.height,y,alpha,phase,node->getScaleX()};
+            if (m_waveStamp!=stamp || m_waveDrawnTrack.lock()!=track) {
+                m_waveStamp=stamp;m_waveDrawnTrack=track;
+                m_wave->clear();
+                auto stride=std::max(track->step,(last-first)/180.);
+                auto pos=[&](float x,float h){return m_wave->convertToNodeSpace({x,h});};
+                CCPoint frame[]{pos(0,y-16),pos(size.width,y-16),pos(size.width,y+16),pos(0,y+16)};
+                m_wave->drawPolygon(frame,4,ccc4f(.03f,.052f,.101f,float(alpha*.85)),.42f,ccc4f(.29f,.48f,.66f,float(alpha*.7)));
+                m_wave->drawSegment(pos(0,y),pos(size.width,y),.3f,ccc4f(.61f,.78f,.89f,float(alpha*.45)));
+                for (unsigned i=0;i<184;++i) {
+                    auto t=first+stride*i;
+                    if (t>last) break;
+                    auto sample=track->at(t+phase);
+                    if (!sample) continue;
+                    auto p=node->convertToWorldSpace(coordinate(t));
+                    if (p.x<0 || p.x>size.width) continue;
+                    auto lo=std::sqrt(std::abs(sample->low)),hi=std::sqrt(std::abs(sample->high));
+                    auto bass=std::max(sample->bands[0],sample->bands[1]);
+                    auto mids=std::max({sample->bands[2],sample->bands[3],sample->bands[4]});
+                    auto highs=std::max({sample->bands[5],sample->bands[6],sample->bands[7]});
+                    m_wave->drawSegment(pos(p.x,y-14.f*lo),pos(p.x,y+14.f*hi),.53f,
+                        ccc4f(.22f+.7f*bass,.39f+.53f*mids,.68f+.3f*highs,float(alpha)));
+                    if (bass>.09f) m_wave->drawSegment(pos(p.x,y),pos(p.x,y-13.f*bass),.77f,ccc4f(.97f,.48f,.22f,float(alpha)));
+                    if (highs>.16f) m_wave->drawDot(pos(p.x,y+12.f*highs),.62f,ccc4f(.52f,.86f,1.f,float(alpha)));
+                }
             }
         }
         if (m_beats) m_beats->setVisible(marks);
         if (!marks) return;
         if (!m_beats) {m_beats=CCDrawNode::create();addChild(m_beats,-1);}
-        m_beats->clear();
         auto count=std::clamp(mod->getSavedValue<int>("rhythm-division",1),1,8);
         auto bpm=Mod::get()->getSavedValue<double>("rhythm-bpm",120.);
         auto offset=Mod::get()->getSavedValue<double>("rhythm-offset",0.);
         if (!std::isfinite(bpm) || !std::isfinite(offset)) return;
+        std::array<double,8> stamp{first,last,size.width,size.height,double(count),bpm,offset,node->getScaleX()};
+        if (m_beatStamp==stamp) return;
+        m_beatStamp=stamp;m_beats->clear();
         auto period=60./(std::clamp(bpm,20.,400.)*count);
         auto start=static_cast<int>(std::floor(std::clamp((first-offset)/period,-500000.,500000.)));
         auto stride=std::max(1,int(std::ceil((last-first)/period/110.)));
