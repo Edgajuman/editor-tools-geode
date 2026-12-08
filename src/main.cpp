@@ -38,6 +38,7 @@
 #include "EditorRecorder.hpp"
 #include "EditorPatterns.hpp"
 #include "EditorTransport.hpp"
+#include "EditorSpectrum.hpp"
 #include "EditorLayers.hpp"
 #include "EditorSpacing.hpp"
 #include "EditorOnion.hpp"

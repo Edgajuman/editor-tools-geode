@@ -1,12 +1,12 @@
-# Editor Tools 3.0
+# Editor Tools 3.0.1
 
 An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or the workspace icon. Pin your most-used tools for quick access and press **?** for in-game guides.
 
 ### Layout and construction
 
 - **Spacing and grid packing:** Floating controls follow the selected objects as you pan and zoom. Distribute on X or Y, or pack objects into a straight row or column. Larger and rotated pieces reserve the grid cells they need.
-- **Patterns:** Duplicate a selection into rows and columns, rings, spirals or along an animation path. Adjust the count, spacing, orientation and shape before adding copies.
-- **Object curves and curve generator:** Bend an existing line of objects or create decorative strokes from a template. Drag Bézier handles, split with **Ctrl+click**, or rejoin with **Ctrl+Shift+click**. The adjustable quality setting trades object count for a smoother stroke.
+- **Patterns and group bundles:** Fill arcs, grids and editable paths, or fill the gap between two matching objects. Bundle native groups without replacing their existing memberships.
+- **Object curves and curve generator:** Bend objects or draw decorative strokes. Select among several curve drafts, split with **Ctrl+click**, or select a knot and remove it. Change tangent alignment, quality, thickness and end caps on the canvas.
 - **Optimizer:** Compare a structure with a reduced result. Merge compatible decorations, remove duplicates and, where safe, merge matching rectangular solids. Keep the original as a separate copy or apply verified reductions in place.
 - **Batch inspector:** Read object types, IDs, layers, groups, bounds, scale and rotation for the current selection.
 
@@ -20,12 +20,12 @@ An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or t
 
 - **Keyframes:** Capture poses with **F6**, edit timing and easing, rotate through full turns, and shape paths with Bézier controls. Use the classic pose list or optional timeline, with optional ghost poses. Export to native Geometry Dash triggers.
 - **Physics:** Simulate falls, rebounds, friction, ramps, rotation and optional tipping. Turn the simulated path into native triggers; it is not a live physics engine.
-- **Beat markers and animation templates:** Add BPM guides with an offset and subdivisions, snap new poses to beats, and reuse named takes across local levels.
+- **Beat markers and animation templates:** View the waveform of the local song, add BPM guides, snap new poses to beats, and reuse named takes. **Spectrum generator (BETA)** previews eight bands and exports short sections to native move triggers.
 - **Trigger inspector and isolated tests:** See which triggers fired, filter by name, ID or group, and jump to the event. Test a single trigger with pause, resume and stop.
 - **Playtest and music controls:** Preview triggers without a visible player, seek in classic levels, use the free camera, or pause editor music separately.
 
 ### Installation and upgrades
 
-Windows x64 builds are available for **Geometry Dash 2.2091 / Geode 6** and **Geometry Dash 2.2081 / Geode 5**. Install only the matching package.
+This build targets **Windows x64 / Geometry Dash 2.2091 / Geode 6.1.0**. The Geode 5 build stays on 3.0.0.
 
 Version 3.0 uses **`akiomae.editor-tools`**. Remove the old `akiomae.color-picker` package **without deleting its saved data** before starting 3.0. On first launch, the new ID copies missing settings, palettes, templates, local placements and imported media from the old save folder without modifying that folder.

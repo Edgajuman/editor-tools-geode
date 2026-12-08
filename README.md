@@ -1,4 +1,4 @@
-# Editor Tools 3.0
+# Editor Tools 3.0.1
 
 ![Editor Tools](logo.png)
 
@@ -6,10 +6,7 @@ An in-editor toolkit for Geometry Dash. Arrange objects on the grid, draw curves
 
 ## Download
 
-Download **Editor Tools 3.0** from [Releases](https://github.com/Edgajuman/editor-tools-geode/releases) and choose the Windows x64 build that matches your game:
-
-- Geometry Dash **2.2091** with **Geode 6.1.0 or newer compatible 6.x**.
-- Geometry Dash **2.2081** with **Geode 5.x**.
+From **3.0.1** onward, new Windows x64 packages target **Geometry Dash 2.2091 / Geode 6.1.0** only. Geode 5 users can still find the previous 3.0.0 package in [Releases](https://github.com/Edgajuman/editor-tools-geode/releases).
 
 Put the matching `.geode` file in `geode/mods` and restart the game. Version 3.0 uses the ID `akiomae.editor-tools`. When upgrading from 2.x, remove the old package (`akiomae.color-picker`) **without deleting its saved data**. On first launch, 3.0 imports missing palettes, settings, animation templates, local placements and media. It leaves the original files untouched. Do not enable both packages.
 
@@ -55,16 +52,19 @@ Export uses native keyframes for translation and native Rotate triggers for each
 
 ## Patterns, beat guides and templates
 
-- **Generador de patrones:** repeat a selection around its center or a point you mark in the editor. Change the start/end radii to make a spiral, or choose **Animar órbita** to prepare a native keyframe take. **Repetir sobre una curva** places evenly spaced copies along the current take, with optional tangent orientation. **Cuadricula** creates a centered row/column pattern with adjustable spacing. Compare the layout first; creating copies is undoable.
-- **Marcadores de ritmo:** enter the BPM, first beat time and subdivisions. Show beat guides at the song positions in a classic level, and optionally quantize new pose timings. The BPM is entered manually.
+- **Generador de patrones:** choose an angle (such as 90°, 180°, or 360°), change the radii to make a spiral, or select a curve draft on the canvas and repeat objects along it. Select two identical decorations and use **Unir dos objetos** to adjust a path between them before filling it, without duplicating the endpoints. **Cuadrícula** offers centered rows and columns.
+- **Curve drafts:** click a draft to select it. **Ctrl + click** splits a span; select a gold knot and click the trash icon to remove it. Canvas icons generate decoration, toggle tangent alignment, change quality and width, and switch between flat and rounded ends. Drafts stay editable in the current editor session, including after you generate a copy. In **Keyframes**, the canvas controls preview the take, adjust alignment and quality for the selected segment, or remove a knot. Save takes in **Plantillas** to reuse them across sessions.
+- **Marcadores de ritmo:** analyze the downloaded level song locally to show its waveform along the bottom of the classic-level canvas. Adjust the waveform opacity, or continue using manual BPM, subdivisions and optional pose snapping. It does not download tracks or analyze audio streamed by other apps.
+- **Generador de espectros (BETA):** open it from **Marcadores de ritmo**. Pick bars, circle or line, preview eight frequency bands, choose a palette, and select a visible decoration as the template. It exports native Spawn/Move triggers, with optional Rotate triggers for the circular preset. Export works on intervals of up to 30 seconds in classic levels. The start Spawn must be reached during gameplay. A palette may reserve new color channels.
+- **Grupos de grupos:** the dock beside the native links adds one new native group to the members of the chosen groups. Dissolving the container removes only that extra membership; original groups remain.
 - **Plantillas:** save curves, timing, turns and transforms as a named local template. Select matching objects in another level and load it as a new animation draft, without reusing group IDs.
-- **Inspector de triggers:** open the log next to the amber controls or from the tools panel. Filter recent activations by name, ID or group. Select an event to center the editor on it.
+- **Inspector de triggers:** browse recent activations grouped by trigger type, with icons and counts. Open a type and select an event to center the editor on it. The small eye button is reserved for supported single-trigger dialogs.
 - **Inspeccion por lotes:** summarize selected object IDs, native editor layers, group counts, bounds, rotation and scale, updating live as the selection changes.
 - **Curvar objetos:** select a row of blocks, spikes or decorations, then click **Tomar selección**. Use **Ctrl + click** on the curve for extra segments and drag the gold points or green handles to shape it. Return to the panel to apply. Use **Orientar con la curva** to turn pieces along the curve. The tool moves the originals; Ctrl+Z undoes the operation.
 
 ## Local objects and editor playback
 
-- In **Objetos locales**, import PNG, JPEG or GIF up to 2048 × 2048 and 5 MB (up to 180 source GIF frames). Before importing a GIF or video, set the frame limit (1–45). **Assets Reference** places guides visible only in the editor. For an animated reference, step through frames or play/pause using the buttons above it. Each placed copy has its own opacity gear. Use the normal editor save to keep placements with the level. Art stays on your PC and is not uploaded with the level.
+- **Objetos locales** and **Assets Reference** are separate libraries. References are editor-only and draw behind level objects; the eye beside the opacity gear moves them behind the grid. Set the frame limit (1–45) before importing a GIF or supported Windows video. Art stays on your PC and is not uploaded with the level.
 - The opacity slider under the native layer selector follows the numbered layer you select. It previews opacity in the editor only; original object opacity is restored for playtests and when you leave.
 - During a playtest, click the lock beside the playtest controls for a camera that doesn't follow the player. Drag the canvas with the left mouse button or use the editor's original position slider. Zoom with the wheel, **Ctrl +/−**, or the on-screen **+/−** controls.
 - The amber preview button runs the level with the editor open. It uses the native song time-to-position mapping in classic levels, skips hazards, gravity/vehicle portals and orbs, and supports pause and stop. Use its separate time slider to seek; the preview rebuilds trigger state before resuming. Platformer levels do not have a fixed song route and do not support time seeking. Events that require input or skipped gameplay interactions will not fire.

@@ -301,19 +301,147 @@ public:
     }
 };
 
+class SpectrumPanel final : public WorkspacePopup {
+    WeakRef<Transport> transport;
+    SpectrumSettings settings;
+    Chip layout,palette,spin,make;
+    TextInput *start=nullptr,*length=nullptr,*scale=nullptr,*gain=nullptr;
+    CCDrawNode* art=nullptr;
+    CCLabelTTF* status=nullptr;
+    double clock=0.;
+    std::string path;
+    bool making=false;
+    void update(float dt) {
+        auto t=transport.lock();
+        if (!t) return;
+        auto state=audio::Service::get().state(path);
+        settings.start=number(start,0,0,1200);settings.duration=number(length,8,.5,30);
+        settings.size=number(scale,120,30,640);settings.gain=number(gain,1,.15,3);
+        auto sourceTime=settings.start+audio::offset(t->layer());
+        auto ok=state.data && sourceTime>=0 && sourceTime<state.data->duration();
+        make.item->setEnabled(bool(ok));
+        paint(make,ok?skin::mint:skin::button,ok?skin::surface:skin::dim);
+        bounded(status,path.empty()?"Descarga la cancion del nivel para analizarla.":
+            state.loading?"Analizando el archivo de audio en segundo plano...":
+            !state.data?"Analisis no disponible. Puedes reintentarlo.":
+            !ok?"El inicio esta fuera de la cancion.":
+            fmt::format("Audio listo: {:.1f} s. Selecciona una decoracion para generar.",state.data->duration()),336);
+        layout.text->setString(settings.layout==0?"Barras":settings.layout==1?"Circular":"Lineal");
+        constexpr char const* colors[]={"Color original","Aurora","Atardecer"};
+        palette.text->setString(colors[settings.palette]);
+        spin.item->setVisible(settings.layout==1);spin.item->setEnabled(settings.layout==1);
+        spin.text->setString(settings.spin?"Giro: Si":"Giro: No");
+        art->clear();
+        clock=std::fmod(clock+std::clamp<double>(dt,0,.08),settings.duration);
+        auto visual=settings;visual.size=124.;
+        auto origin=CCPoint{373,120};
+        if (settings.layout!=1) origin.y-=21;
+        for (unsigned i=0;i<8;++i) {
+            auto p=spectrumOrigin(visual,i),dir=spectrumDirection(settings.layout,i);
+            auto h=ok?spectrumValue(*state.data,visual,i,sourceTime+clock):3.;
+            auto a=origin+CCPoint{float(p.x),float(p.y)},b=a+CCPoint{float(dir.x*h),float(dir.y*h)};
+            auto swatch=visual.palette?spectrumPalettes[visual.palette-1][i/2]:RGB{125,232,219};
+            auto ink=ccc4f(swatch.r/255.f,swatch.g/255.f,swatch.b/255.f,.96f);
+            if (settings.layout!=2) art->drawSegment(a,b,settings.layout==0?4.f:2.f,ink);
+            art->drawDot(b,settings.layout==0?3.f:2.8f,ink);
+        }
+    }
+    void nextLayout(CCObject*) {settings.layout=(settings.layout+1)%3;update(0);}
+    void nextPalette(CCObject*) {settings.palette=(settings.palette+1)%3;update(0);}
+    void spinRing(CCObject*) {settings.spin=!settings.spin;update(0);}
+    void analyzeSong(CCObject*) {
+        auto t=transport.lock();if (!t) return;
+        path=t->audioPath(true);
+        if (!path.empty() && !audio::Service::get().start(path))
+            Notification::create("Termina primero el analisis en curso.",NotificationIcon::Info)->show();
+        update(0);
+    }
+    void generate(CCObject*) {
+        auto t=transport.lock();
+        if (!t || making) return;
+        update(0);
+        auto state=audio::Service::get().state(path);
+        if (!state.data) return;
+        making=true;
+        auto result=exportSpectrum(t.data(),*state.data,settings);
+        making=false;
+        if (!result.error.empty()) {
+            Notification::create(result.error,NotificationIcon::Warning,4.f)->show();return;
+        }
+        onClose(nullptr);
+        Notification::create(fmt::format("{} objetos nativos generados. Cruza el Spawn para iniciarlos.",result.objects),
+            NotificationIcon::Success,4.f)->show();
+    }
+    bool init(Transport* t) {
+        transport=WeakRef<Transport>(t);
+        if (!surface(490,249,"Generador de espectros","BETA  /  OCHO BANDAS  /  TRIGGERS NATIVOS",hues[6])) return false;
+        skin::round(m_background,228,54,249,131,8,skin::panel,skin::border,.4f);
+        start=input(76,160,67,"0");length=input(167,160,67,"8");
+        scale=input(76,117,67,"120");gain=input(167,117,67,"1");
+        label("Inicio (s)",76,177,8.2f);label("Duracion (s)",167,177,8.2f);
+        label("Tamano (u)",76,134,8.2f);label("Ganancia",167,134,8.2f);
+        layout=chip("",68,89,84,19,menu_selector(SpectrumPanel::nextLayout));
+        palette=chip("",160,89,86,19,menu_selector(SpectrumPanel::nextPalette));
+        spin=chip("",68,66,84,19,menu_selector(SpectrumPanel::spinRing));
+        chip("Analizar",160,66,86,19,menu_selector(SpectrumPanel::analyzeSong));
+        art=CCDrawNode::create();m_mainLayer->addChild(art);
+        make=chip("Generar",420,27,107,19,menu_selector(SpectrumPanel::generate));
+        status=label("",22,25,8.5f,skin::dim,true);
+        analyzeSong(nullptr);
+        schedule(schedule_selector(SpectrumPanel::update),1.f/20.f);
+        return true;
+    }
+public:
+    static void open(Transport* t) {
+        if (!t) return;
+        auto node=new SpectrumPanel;
+        if (!node->init(t)) {delete node;return;}
+        node->autorelease();node->setID("akiomae.editor-tools/spectrum");node->activate();
+    }
+};
+
 class RhythmPanel final : public WorkspacePopup {
     TextInput *bpm=nullptr,*offset=nullptr,*division=nullptr;
-    Chip visible,snap;
+    Chip visible,snap,wave;
+    Slider* opacity=nullptr;
     CCLabelTTF* status=nullptr;
-    bool on=false,quantize=false;
+    WeakRef<Transport> transport;
+    bool on=false,quantize=false,waveOn=false;
     void refresh() {
         visible.text->setString(on?"Marcadores visibles":"Marcadores ocultos");
         snap.text->setString(quantize?"Ajuste al pulso: si":"Ajuste al pulso: no");
         paint(visible,on?0x493268:skin::button,skin::bright,on);
         paint(snap,quantize?0x493268:skin::button,skin::bright,quantize);
+        wave.text->setString(waveOn?"Onda: visible":"Onda: oculta");
+        paint(wave,waveOn?0x493268:skin::button,skin::bright,waveOn);
     }
     void showMarks(CCObject*) {on=!on;refresh();}
     void snapPose(CCObject*) {quantize=!quantize;refresh();}
+    void analyze(CCObject*) {
+        auto t=transport.lock();
+        if (!t) return;
+        auto path=t->audioPath(true);
+        if (path.empty()) {bounded(status,"Descarga la cancion del nivel e intentalo otra vez.",406);return;}
+        if (!audio::Service::get().start(path)) {bounded(status,"Hay otro audio en analisis. Intenta luego.",406);return;}
+        waveOn=true;refresh();
+    }
+    void toggleWave(CCObject*) {
+        if (waveOn) {waveOn=false;refresh();}
+        else analyze(nullptr);
+    }
+    void spectrum(CCObject*) {
+        auto t=transport.lock();
+        if (!t) return;
+        onClose(nullptr);SpectrumPanel::open(t.data());
+    }
+    void monitor(float) {
+        auto t=transport.lock();
+        if (!waveOn || !t) return;
+        auto state=audio::Service::get().state(t->audioPath());
+        if (state.loading) bounded(status,"Analizando audio local...",406);
+        if (state.failed) bounded(status,"No se pudo decodificar el archivo. Vuelve a analizar o usa BPM manual.",406);
+        if (state.data) bounded(status,fmt::format("Onda lista: {:.1f} s / 8 bandas.",state.data->duration()),406);
+    }
     void save(CCObject*) {
         auto speed=number(bpm,120.,20.,400.);
         auto phase=number(offset,0.,-120.,120.);
@@ -324,15 +452,26 @@ class RhythmPanel final : public WorkspacePopup {
         mod->setSavedValue<int>("rhythm-division",div);
         mod->setSavedValue<bool>("rhythm-visible",on);
         mod->setSavedValue<bool>("rhythm-snap",quantize);
+        mod->setSavedValue<bool>("rhythm-waveform",waveOn);
+        mod->setSavedValue<double>("rhythm-wave-opacity",std::clamp<double>(opacity->getValue(),.05,1.));
         Notification::create("Preferencias de ritmo guardadas.",NotificationIcon::Success)->show();
         onClose(nullptr);
     }
-    bool init(Transport* transport) {
-        if (!surface(460,248,"Marcadores de ritmo","TEMPO MANUAL   /   GUIAS EN EL LIENZO",hues[6])) return false;
+    bool init(Transport* t) {
+        transport=WeakRef<Transport>(t);
+        if (!surface(460,282,"Marcadores de ritmo","ONDA LOCAL  /  MARCADORES Y SUBDIVISIONES",hues[6])) return false;
         help(GuidePage::Studio,Tool::Rhythm);
         auto mod=Mod::get();
         on=mod->getSavedValue<bool>("rhythm-visible",false);
         quantize=mod->getSavedValue<bool>("rhythm-snap",false);
+        waveOn=mod->getSavedValue<bool>("rhythm-waveform",false);
+        wave=chip("",87,202,118,19,menu_selector(RhythmPanel::toggleWave));
+        label("Opacidad",165,202,8.2f);
+        opacity=Slider::create(this,nullptr,.51f);
+        if (!opacity) return false;
+        opacity->setValue(float(std::clamp(mod->getSavedValue<double>("rhythm-wave-opacity",.60),.05,1.)));
+        opacity->setPosition({236,202});m_mainLayer->addChild(opacity,2);
+        chip("Espectros BETA",361,202,145,19,menu_selector(RhythmPanel::spectrum));
         skin::round(m_background,12,51,436,133,8,skin::panel,skin::border,.4f);
         label("BPM",90,164,9.3f,skin::dim);
         label("Primer pulso (s)",229,164,9.3f,skin::dim);
@@ -344,8 +483,10 @@ class RhythmPanel final : public WorkspacePopup {
         snap=chip("",340,106,176,21,menu_selector(RhythmPanel::snapPose));
         primary(chip("Guardar y volver al editor",230,70,392,23,menu_selector(RhythmPanel::save)),hues[6]);
         status=label("",23,25,8.2f,skin::dim,true);
-        bounded(status,transport->layer()->m_isPlatformer?"Las guias del lienzo requieren un nivel clasico; el ajuste de poses sigue disponible.":
+        bounded(status,t->layer()->m_isPlatformer?"Las guias del lienzo requieren un nivel clasico; el ajuste de poses sigue disponible.":
             "Indica el BPM de la cancion y su desfase. Las guias respetan los portales de velocidad.",406);
+        if (waveOn) analyze(nullptr);
+        schedule(schedule_selector(RhythmPanel::monitor),.2f);
         refresh();return true;
     }
 public:
