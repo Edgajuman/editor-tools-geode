@@ -28,7 +28,8 @@ Select two or more objects, then click the two-block **Distribuir objetos** icon
    - **Canal RGB** creates a new unused native color channel with the sampled RGB, and assigns it only to the chosen part of the selection.
    - **HSV** keeps each object's existing channel and fits the native HSV values to that channel's current color. It reports when the underlying color is approximate.
 
-The last sample remains available when moving from a menu into the editor. **Revertir** restores the latest change to objects still in the editor that have not since had their color changed. It does not delete the recorded channel.
+
+The eyedropper samples the displayed pixel, including its blending and effects. The applied channel is the exact recorded RGB; a sprite's texture, blending, transparency and level effects can make its final appearance differ. The Windows picker can't sample content hidden behind other windows or protected by Windows. There is no background recording, screenshot storage, network access, or telemetry.
 
 ## Color library and selection preview
 
@@ -88,8 +89,6 @@ The same buttons also recognize the editor's chain links. Bundling two or more s
 - While previewing the song in the editor, click the pause button near the music control. Resume there without starting the song over.
 - To see only one trigger, open its settings and click **Probar trigger**. The isolated test does not activate other triggers. Pause, resume, or stop using the purple bar; stopping restores the editor scene. Use the full preview for dependencies, checkpoints, or end-of-level triggers.
 - **Generador de curvas** stamps decorative pieces along an editable Bézier path. With one piece and tangent alignment, it stretches short segments and adapts their lengths around tighter turns. Lower quality produces fewer objects; the originals are preserved. Curve and keyframe paths support extra points with **Ctrl+click** and rejoin them with **Ctrl+Shift+click**. Press **?** in Editor Tools for short guides.
-
-The eyedropper samples the displayed pixel, including its blending and effects. The applied channel is the exact recorded RGB; a sprite's texture, blending, transparency and level effects can make its final appearance differ. The Windows picker can't sample content hidden behind other windows or protected by Windows. There is no background recording, screenshot storage, network access, or telemetry.
 
 ## Production workspace
 
