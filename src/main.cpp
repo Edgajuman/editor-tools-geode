@@ -6,11 +6,13 @@
 #include <Geode/modify/CheckpointGameObject.hpp>
 #include <Geode/modify/CountTriggerGameObject.hpp>
 #include <Geode/modify/CustomSongLayer.hpp>
+#include <Geode/modify/ColorSelectPopup.hpp>
 #include <Geode/modify/DrawGridLayer.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/modify/EditLevelLayer.hpp>
 #include <Geode/modify/EditorPauseLayer.hpp>
+#include <Geode/modify/FLAlertLayer.hpp>
 #include <Geode/modify/EndTriggerGameObject.hpp>
 #include <Geode/modify/EventLinkTrigger.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
@@ -22,6 +24,7 @@
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/RandTriggerGameObject.hpp>
 #include <Geode/modify/SequenceTriggerGameObject.hpp>
+#include <Geode/modify/SetupOpacityPopup.hpp>
 #include <Geode/modify/SetupTriggerPopup.hpp>
 #include <Geode/modify/SongSelectNode.hpp>
 #include <Geode/modify/SpawnTriggerGameObject.hpp>
@@ -29,9 +32,18 @@
 #include <Geode/modify/TransformTriggerGameObject.hpp>
 #include <Geode/modify/TriggerControlGameObject.hpp>
 #include <Geode/loader/GameEvent.hpp>
+#include <Geode/utils/Keyboard.hpp>
+#include <Geode/utils/cocos.hpp>
+#include <Geode/cocos/misc_nodes/CCClippingNode.h>
 #include <Geode/cocos/touch_dispatcher/CCTouchDispatcher.h>
 #include <Geode/binding/AppDelegate.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
+#include <Geode/binding/ColorActionSprite.hpp>
+#include <Geode/binding/GJEffectManager.hpp>
+#include <Geode/binding/CreateMenuItem.hpp>
+#include <Geode/binding/EditButtonBar.hpp>
+#include <Geode/binding/GameLevelManager.hpp>
+#include <Geode/binding/LevelSettingsLayer.hpp>
 #include <Geode/binding/Slider.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
@@ -55,6 +67,7 @@
 #include "EditorGroupBundles.hpp"
 #include "Palette.hpp"
 #include "SavePlayFlow.hpp"
+#include "WorkspaceModel.hpp"
 #include "WindowsPick.hpp"
 #include <chrono>
 #include <cstdio>
@@ -64,10 +77,13 @@
 #include <numbers>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 using namespace geode::prelude;
 
 namespace {
+bool editorAlive(EditorUI* ui);
+bool hasNativeEditorPopup(EditorUI* ui);
 using picker::RGB;
 namespace glyphs=picker::glyphs;
 using picker::editor::Mode;
@@ -788,6 +804,40 @@ public:
 #include "ToolsDock.inl"
 }
 #include "EditorGestures.hpp"
+#include "NativeEditing.inl"
+namespace {
+#include "PalettePreview.inl"
+}
+
+namespace alpha::editor_touch::events {
+class BeginPinchGesture : public geode::Event<BeginPinchGesture,bool(bool&,cocos2d::CCTouch*&)> {
+public: using Event::Event;
+};
+class MovePinchGesture : public geode::Event<MovePinchGesture,bool(cocos2d::CCTouch*&)> {
+public: using Event::Event;
+};
+class EndPinchGesture : public geode::Event<EndPinchGesture,bool(cocos2d::CCTouch*&)> {
+public: using Event::Event;
+};
+}
+
+namespace {
+void installEditorInputGuards() {
+    using namespace alpha::editor_touch::events;
+    auto brokenPinch=[](CCTouch* touch) {
+        auto dependency=Loader::get()->getLoadedMod("alphalaneous.editor-touch-api");
+        if (!dependency || dependency->getVersion().toVString()!="v1.0.0-beta.12") return false;
+        auto layer=LevelEditorLayer::get();
+        return !touch || !layer || !editorAlive(layer->m_editorUI);
+    };
+    static auto begin=BeginPinchGesture().listen([brokenPinch](bool& handled,CCTouch*& touch) {
+        if (!brokenPinch(touch)) return false;
+        handled=false;return true;
+    },-10000);
+    static auto move=MovePinchGesture().listen([brokenPinch](CCTouch*& touch) {return brokenPinch(touch);},-10000);
+    static auto end=EndPinchGesture().listen([brokenPinch](CCTouch*& touch) {return brokenPinch(touch);},-10000);
+}
+}
 
 class $modify(PickerRenderHook,CCEGLView) {
     void swapBuffers() {
@@ -811,6 +861,8 @@ class $modify(PickerEditorHook,EditorUI) {
         picker::studio::SpacingOverlay::attachToToolbar(this);
         picker::studio::OnionOverlay::install(this);
         EditorToolsDock::install(this);
+        tools_ui::FrameStrip::install(this);
+        QuickSingleFrame::install(this);
         picker::studio::EditorGestures::install(layer);
         return true;
     }
@@ -854,6 +906,10 @@ class $modify(PickerEditorHook,EditorUI) {
             !active->getParent() || !active->m_objectLayer || !active->m_objectLayer->getParent() ||
             !std::isfinite(zoom) || zoom<=0.f || !std::isfinite(anchor.x) || !std::isfinite(anchor.y)) return;
         EditorUI::updateZoom(zoom,anchor);
+    }
+    void constrainGameLayerPosition(float x,float y) {
+        if (!editorAlive(this) || !std::isfinite(x) || !std::isfinite(y)) return;
+        EditorUI::constrainGameLayerPosition(x,y);
     }
     void undoLastAction(CCObject* sender) {
         EditorUI::undoLastAction(sender);
@@ -1206,6 +1262,8 @@ class $modify(EditorToolsSavePlay,EditorPauseLayer) {
 
 $on_mod(Loaded) {
     picker::migrateEditorToolsData();
+    installEditorInputGuards();
+    tools_ui::PalettePreview::install();
     listenForKeybindSettingPresses("open-picker",[](Keybind const&,bool down,bool repeat,double) {
         if (!down || repeat) return false;
         return tools_ui::Hub::toggle();

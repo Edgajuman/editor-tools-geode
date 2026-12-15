@@ -37,6 +37,10 @@ public:
         m_valid=m_data.contains(1) && m_data.contains(2) && m_data.contains(3);
     }
     bool valid() const { return m_valid; }
+    std::string_view value(int key) const {
+        auto it=m_data.find(key);
+        return it==m_data.end()?std::string_view{}:std::string_view(it->second);
+    }
     std::optional<double> number(int key) const {
         auto it=m_data.find(key);
         if (it==m_data.end() || it->second.empty()) return {};
@@ -53,6 +57,22 @@ public:
             signature+=std::to_string(key)+','+value+',';
         }
         return signature;
+    }
+    std::string animationCopy(double dx,int group,std::optional<int> layer) const {
+        auto x=number(2),y=number(3);
+        if (!m_valid || !x || !y || !std::isfinite(dx) || std::abs(*x+dx)>=1999900. || std::abs(*y)>=1999900. ||
+            group<1 || group>9999 || (layer && (*layer<0 || *layer>9999))) return {};
+        auto values=m_data;
+        values[2]=fmt::format("{:.9g}",*x+dx);
+        values[57]=std::to_string(group);
+        values.erase(108);
+        if (layer) {values[20]=std::to_string(*layer);values.erase(61);}
+        std::string out;
+        for (auto const& [key,value]:values) {
+            if (!out.empty()) out+=',';
+            out+=std::to_string(key)+','+value;
+        }
+        return out+';';
     }
     std::string copyAt(double x,double y,double angle,bool keepGroups,
         std::optional<std::pair<double,double>> scale={}) const {

@@ -25,7 +25,7 @@ class Recorder final : public CCNode {
     Curve m_dragBefore;
     Vec m_dragStart{};
     double m_playhead=0.;
-    bool m_playing=false;
+    bool m_playing=false,m_previewLoop=false;
 
     void paint() {
         if (!m_path.data()) return;
@@ -127,7 +127,7 @@ class Recorder final : public CCNode {
         if (!m_playing || !layer() || layer()->m_playbackMode==PlaybackMode::Playing || m_rendered.size()<2) { stopGhosts(); return; }
         m_playhead+=std::clamp<double>(dt,0.,.15);
         auto last=m_rendered.back().at;
-        if (loop && m_playhead>last) m_playhead=std::fmod(m_playhead,last);
+        if (m_previewLoop && last>0. && m_playhead>last) m_playhead=std::fmod(m_playhead,last);
         auto it=std::upper_bound(m_rendered.begin(),m_rendered.end(),m_playhead,[](double t,Frame const& f){return t<f.at;});
         auto const& a=it==m_rendered.begin()?m_rendered.front():*(it-1);
         auto const& b=it==m_rendered.end()?m_rendered.back():*it;
@@ -182,6 +182,13 @@ class Recorder final : public CCNode {
         }
     }
 public:
+    struct Recording {
+        std::vector<WeakRef<GameObject>> actors;
+        std::vector<Frame> frames;
+        std::vector<Curve> curves;
+        double step=.45;
+        int easing=0;
+    };
     static constexpr unsigned frameLimit=150,actorLimit=350;
     std::vector<Frame> frames;
     std::vector<Curve> curves;
@@ -285,6 +292,26 @@ public:
         }
         return out;
     }
+    std::optional<Recording> recording() const {
+        if (physical || frames.size()<2 || locked().empty()) return {};
+        return Recording{m_actors,frames,curves,step,easing};
+    }
+    bool restoreRecording(Recording const& take) {
+        auto editor=layer();
+        if (!editor || !editor->m_objectLayer || !editor->m_objects || editor->m_playbackMode!=PlaybackMode::Not) return false;
+        auto selected=CCArray::create();
+        for (auto const& ref:take.actors) {
+            auto obj=ref.lock();
+            if (!obj || !editor->m_objects->containsObject(obj.data())) return false;
+            selected->addObject(obj.data());
+        }
+        clear();
+        if (!selected->count() || take.frames.size()<2 || !mount()) return false;
+        m_actors=take.actors;frames=take.frames;curves=take.curves;step=take.step;easing=take.easing;loop=false;
+        m_ui->deselectAll();m_ui->selectObjects(selected,true);
+        focus(0);
+        return true;
+    }
     bool begin(bool physics=false) {
         auto editor=layer();
         auto chosen=selection(editor);
@@ -374,9 +401,14 @@ public:
     bool previewAnimation() {
         if (m_playing) { stopGhosts(); return true; }
         auto items=locked();
-        if (frames.size()<2 || items.empty() || !mount()) {status="Necesitas una seleccion con al menos dos poses.";return false;}
-        m_rendered=resolved(true);
-        if (m_rendered.empty()) {status="La toma necesita demasiados puntos. Reduce las vueltas o segmentos.";return false;}
+        return previewSequence(items,resolved(true),loop);
+    }
+    bool previewSequence(std::vector<Ref<GameObject>> const& items,std::vector<Frame> take,bool repeat=false,double startAt=0.) {
+        stopGhosts();
+        if (take.size()<2 || items.empty() || items.size()!=take.front().poses.size() || !mount()) {
+            status="Necesitas objetos disponibles y al menos dos poses.";return false;
+        }
+        m_rendered=std::move(take);m_previewLoop=repeat;
         m_ghostLayer=CCNode::create();
         layer()->m_objectLayer->addChild(m_ghostLayer.data(),201);
         auto cap=std::min<std::size_t>(items.size(),180);
@@ -388,7 +420,7 @@ public:
             m_ghosts.push_back({node,node->getScaleX()/float(p.sx),node->getScaleY()/float(p.sy)});
             m_ghostLayer->addChild(node,int(i));
         }
-        m_playhead=0;
+        m_playhead=std::clamp(startAt,0.,m_rendered.back().at);
         m_playing=true;
         tick(0);
         schedule(schedule_selector(Recorder::tick),1.f/45.f);

@@ -71,7 +71,10 @@ class $modify(EditorToolsSongLabel,SongSelectNode) {
 class $modify(EditorToolsSongPickerLifetime,CustomSongLayer) {
     struct Fields {
         WeakRef<SongSelectNode> owner;
+        WeakRef<LevelSettingsLayer> settings;
         CustomSongLayerDelegate* observed=nullptr;
+        CustomSongDelegate* selectionDelegate=nullptr;
+        CustomSongLayerDelegate* settingsDelegate=nullptr;
         bool closing=false;
     };
     bool init(CustomSongDelegate* delegate) {
@@ -79,15 +82,39 @@ class $modify(EditorToolsSongPickerLifetime,CustomSongLayer) {
         if (auto node=typeinfo_cast<SongSelectNode*>(delegate)) {
             m_fields->owner=WeakRef<SongSelectNode>(node);
             m_fields->observed=static_cast<CustomSongLayerDelegate*>(node);
+            m_fields->selectionDelegate=delegate;
         }
         return true;
+    }
+    void show() {
+        if (auto owner=m_fields->owner.lock();owner && owner->isRunning() && owner->getParent()) {
+            auto editor=LevelEditorLayer::get();
+            if (editor && editorAlive(editor->m_editorUI)) {
+                for (auto parent=owner->getParent();parent;parent=parent->getParent()) {
+                    auto settings=typeinfo_cast<LevelSettingsLayer*>(parent);
+                    if (!settings) continue;
+                    m_fields->settings=WeakRef<LevelSettingsLayer>(settings);
+                    m_fields->settingsDelegate=static_cast<CustomSongLayerDelegate*>(settings);
+                    break;
+                }
+                // Mount above the settings sheet, without replacing its native song delegates.
+                m_scene=CCDirector::get()->getRunningScene();
+            }
+        }
+        CustomSongLayer::show();
+        raiseEditorAlert(this);
     }
     void onClose(CCObject* sender) {
         if (m_fields->closing || !getParent()) return;
         m_fields->closing=true;
         auto node=m_fields->owner.lock();
-        if (m_delegate && m_delegate==m_fields->observed &&
-            (!node || !node->isRunning() || !node->getParent())) m_delegate=nullptr;
+        if (!node || !node->isRunning() || !node->getParent()) {
+            if (m_delegate && m_delegate==m_fields->observed) m_delegate=nullptr;
+            if (m_songDelegate && m_songDelegate==m_fields->selectionDelegate) m_songDelegate=nullptr;
+        }
+        auto settings=m_fields->settings.lock();
+        if (m_delegate && m_delegate==m_fields->settingsDelegate &&
+            (!settings || !settings->isRunning() || !settings->getParent())) m_delegate=nullptr;
         CustomSongLayer::onClose(sender);
     }
 };

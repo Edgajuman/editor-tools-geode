@@ -1,4 +1,4 @@
-# Editor Tools 3.0.5
+# Editor Tools 3.1.0
 
 ![Editor Tools](logo.png)
 
@@ -90,3 +90,13 @@ The same buttons also recognize the editor's chain links. Bundling two or more s
 - **Generador de curvas** stamps decorative pieces along an editable Bézier path. With one piece and tangent alignment, it stretches short segments and adapts their lengths around tighter turns. Lower quality produces fewer objects; the originals are preserved. Curve and keyframe paths support extra points with **Ctrl+click** and rejoin them with **Ctrl+Shift+click**. Press **?** in Editor Tools for short guides.
 
 The eyedropper samples the displayed pixel, including its blending and effects. The applied channel is the exact recorded RGB; a sprite's texture, blending, transparency and level effects can make its final appearance differ. The Windows picker can't sample content hidden behind other windows or protected by Windows. There is no background recording, screenshot storage, network access, or telemetry.
+
+## Production workspace
+
+- **Frame by Frame:** activate it from **Producción** and select native objects to show the collapsible timeline above the game's toolbar. **+ Frame** captures the current geometry, **Editar** reselects a clip's source objects, and **Actualizar** replaces its snapshot. Drag a clip to reposition it, drag either edge to adjust its length, or enter an exact duration. Scrub or play the preview, and open the isolated canvas for a larger view without changing the level.
+- **Native frame export:** Toggle disables objects and collision; Alpha changes only opacity. Choose whether the first frame is visible before the launcher and whether the last one holds or hides. **Capas** is off by default; enable it to place the exported frames on separate editor layers. Export creates an undoable copy with a Spawn launcher and native delays. Original objects remain untouched.
+- **Multitrack timeline:** capture keyframe takes with F6 and add them as separate tracks from **Producción**. Drag clips or resize their edges to adjust timing. Tracks support mute and edit lock, with a separate song waveform when local audio is available in a classic level. **Editar poses** opens the existing pose editor; use **Actualizar pista** to import an updated take. Preview the tracks together or export native triggers. Drafts belong to the current editor session; two active tracks cannot control the same object.
+- **Trigger connections:** open a group from the selection or enter its ID. Follow the branches for activation, contained triggers, modifications, references and member objects. Click a card to center the editor, or **> G** to follow a connection. The tree shows static relationships; it does not evaluate conditional triggers.
+- **Work bookmarks:** name the current camera and zoom, then return to it from the same level. Bookmarks are stored locally, never as objects in the level.
+- **Native dialogs:** Color and Alpha make the panel translucent while you drag to preview supported visible objects. The temporary visual changes are restored on release or closure. The optional floating **Single Frame** control appears only for native objects with animation frames; **A** returns to automatic playback. Both behaviors can be disabled in mod settings.
+- **Object palette preview:** right-click a stock or saved object to inspect it in a larger, read-only viewer. Pan, zoom, and play, pause or scrub supported effects such as Color, Move, Rotate, Alpha and Toggle without running triggers in your level. Effects that require external groups or unsupported gameplay logic may be omitted.

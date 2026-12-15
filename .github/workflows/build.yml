@@ -36,6 +36,8 @@ jobs:
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/art.test.cpp -o "$RUNNER_TEMP/art" && "$RUNNER_TEMP/art"
       - name: Verify Save and Play recovery without duplicate transitions
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/save-play.test.cpp -o "$RUNNER_TEMP/save-play" && "$RUNNER_TEMP/save-play"
+      - name: Verify frame durations, multitrack composition and trigger connections
+        run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/workspace.test.cpp -o "$RUNNER_TEMP/workspace" && "$RUNNER_TEMP/workspace"
   windows:
     name: Windows x64 · 2.2091 / Geode 6
     needs: tests
@@ -47,6 +49,10 @@ jobs:
         with:
           target: win
           sdk: given
+          bindings-ref: c6ebc0888048bebfb55dabb91b9676604317208e
+          configure-args: -DGEODE_DONT_INSTALL_MODS=ON
+          parallel: 2
+          use-lto: false
           upload: true
   release:
     name: Publish the Geode 6 Windows package
@@ -56,6 +62,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: artifacts
@@ -74,8 +83,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already published; leaving it unchanged."
+            exit 0
+          fi
+          notes=".github/release-notes/$GITHUB_REF_NAME.md"
+          if [[ -f "$notes" ]]; then
+            args=(--notes-file "$notes")
+          else
+            args=(--generate-notes)
+          fi
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Editor Tools ${GITHUB_REF_NAME}" \
-            --generate-notes \
+            --title "Editor Tools ${GITHUB_REF_NAME#v}" \
+            --verify-tag \
+            "${args[@]}" \
             release-assets/*.geode
