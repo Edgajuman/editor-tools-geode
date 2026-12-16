@@ -37,6 +37,53 @@ bool raiseEditorAlert(FLAlertLayer* alert) {
     return true;
 }
 
+class NativePanelOpacity final : public CCNode {
+    WeakRef<CCNode> lastBackground;
+    GLubyte baseScrim=0,basePanel=0;
+public:
+    static constexpr auto id="akiomae.editor-tools/native-backdrop-applied";
+    template<class T> static void apply(CCLayerColor* root,T* background) {
+        namespace app=picker::appearance;
+        auto binding=static_cast<NativePanelOpacity*>(root->getChildByID(id));
+        if (!binding) {
+            binding=new NativePanelOpacity;
+            if (!binding->init()) {delete binding;return;}
+            binding->setID(id);binding->baseScrim=root->getOpacity();
+            root->addChild(binding);binding->release();
+        }
+        root->setOpacity(app::scale(binding->baseScrim,app::Part::Scrim));
+        if (!background) return;
+        if (binding->lastBackground.lock().data()!=background) {
+            binding->lastBackground=WeakRef<CCNode>(background);
+            binding->basePanel=background->getOpacity();
+        }
+        background->setOpacity(app::scale(binding->basePanel,app::Part::Native));
+    }
+};
+
+void applyNativeBackdrop(FLAlertLayer* panel) {
+    auto level=LevelEditorLayer::get();
+    if (!panel || !panel->m_mainLayer || !level || !editorAlive(level->m_editorUI)) return;
+    namespace app=picker::appearance;
+    auto previous=panel->getChildByID(NativePanelOpacity::id);
+    if (!previous && app::get(app::Part::Scrim)==100 && app::get(app::Part::Native)==100) return;
+    cocos2d::extension::CCScale9Sprite* chosen=nullptr;
+    if (previous || app::get(app::Part::Native)!=100) {
+        auto size=CCDirector::get()->getWinSize();
+        auto kids=panel->m_mainLayer->getChildren();
+        float area=0;
+        for (unsigned i=0;kids && i<kids->count();++i) {
+            auto bg=typeinfo_cast<cocos2d::extension::CCScale9Sprite*>(kids->objectAtIndex(i));
+            if (!bg || !bg->isVisible()) continue;
+            auto dims=bg->getScaledContentSize();
+            auto w=panel->m_width>30?std::min(size.width*.3f,panel->m_width*.62f):size.width*.26f;
+            auto h=panel->m_height>30?std::min(size.height*.22f,panel->m_height*.62f):size.height*.15f;
+            if (dims.width>=w && dims.height>=h && dims.width*dims.height>area) {chosen=bg;area=dims.width*dims.height;}
+        }
+    }
+    NativePanelOpacity::apply(panel,chosen);
+}
+
 class QuickSingleFrame final : public CCNode {
     EditorUI* m_ui=nullptr;
     CCLabelTTF* m_text=nullptr;
@@ -89,7 +136,7 @@ class QuickSingleFrame final : public CCNode {
         if (!isVisible()) {setVisible(true);m_menu->setTouchEnabled(true);}
     }
     void change(CCObject* sender) {
-        if (!isVisible() || hasNativeEditorPopup(m_ui)) return;
+        if (!isVisible() || !Mod::get()->getSettingValue<bool>("quick-single-frame") || hasNativeEditorPopup(m_ui)) return;
         auto items=selection();if (items.objects.empty()) return;
         auto delta=static_cast<CCNode*>(sender)->getTag();
         auto next=delta==0?0:std::clamp(std::max(0,items.current)+delta,0,items.count);
@@ -223,6 +270,18 @@ class $modify(EditorToolsNestedAlerts,FLAlertLayer) {
     void show() {
         FLAlertLayer::show();
         raiseEditorAlert(this);
+        applyNativeBackdrop(this);
+    }
+};
+
+class $modify(EditorToolsDropdownBackdrop,GJDropDownLayer) {
+    void showLayer(bool instant) {
+        GJDropDownLayer::showLayer(instant);
+        auto level=LevelEditorLayer::get();
+        if (!level || !editorAlive(level->m_editorUI) || !m_listLayer) return;
+        namespace app=picker::appearance;
+        if (getChildByID(NativePanelOpacity::id) || app::get(app::Part::Scrim)!=100 || app::get(app::Part::Native)!=100)
+            NativePanelOpacity::apply(this,m_listLayer);
     }
 };
 

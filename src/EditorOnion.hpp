@@ -14,6 +14,7 @@ class OnionOverlay final : public CCNode {
     CCLabelBMFont* m_value=nullptr;
     bool m_on=false;
     int m_layer=-2;
+    static constexpr float halfWidth=47.f;
 
     void changed(CCObject*) {
         if (!m_controller || m_layer<0 || m_layer>=100) return;
@@ -29,7 +30,7 @@ class OnionOverlay final : public CCNode {
         m_slider->setValue(value);
         m_slider->setVisible(supported);
         m_value->setString(supported?fmt::format("{}%",int(std::lround(value*100))).c_str():"ELIGE CAPA");
-        m_value->setPosition({supported?47.f:0.f,0.f});
+        m_value->setPosition({supported?35.f:0.f,0.f});
     }
     void tick(float) {
         if (!m_controller) m_controller=LayerOpacity::from(m_ui?m_ui->m_editorLayer:nullptr);
@@ -47,8 +48,11 @@ class OnionOverlay final : public CCNode {
         };
         auto a=bottom(left),b=bottom(right);
         auto width=CCDirector::sharedDirector()->getWinSize().width;
-        setPosition({std::clamp((a.x+b.x)*.5f,62.f,std::max(62.f,width-62.f)),
-            std::max(9.f,std::min(a.y,b.y)-10.f)});
+        const auto scale=std::clamp((width-12.f)/(halfWidth*2.f),.6f,1.f);
+        const auto margin=halfWidth*scale+5.f;
+        setScale(scale);
+        setPosition({std::clamp((a.x+b.x)*.5f+15.f,margin,std::max(margin,width-margin)),
+            std::max(7.f,std::min(a.y,b.y)-8.f)});
         setVisible(true);
     }
     bool init(EditorUI* ui) {
@@ -56,15 +60,15 @@ class OnionOverlay final : public CCNode {
         m_ui=ui;
         setID("akiomae.editor-tools/onion-overlay");
         auto plate=CCDrawNode::create();
-        CCPoint shape[]={{-61,-7},{61,-7},{61,7},{-61,7}};
-        plate->drawPolygon(shape,4,ccc4f(.08f,.09f,.15f,.94f),.55f,ccc4f(.51f,.60f,.76f,.90f));
+        CCPoint shape[]={{-halfWidth,-5.5f},{halfWidth,-5.5f},{halfWidth,5.5f},{-halfWidth,5.5f}};
+        plate->drawPolygon(shape,4,ccc4f(.08f,.09f,.15f,.94f),.45f,ccc4f(.51f,.60f,.76f,.90f));
         addChild(plate);
-        m_slider=Slider::create(this,menu_selector(OnionOverlay::changed),.32f);
+        m_slider=Slider::create(this,menu_selector(OnionOverlay::changed),.25f);
         if (!m_slider) return false;
-        m_slider->setPosition({-14,0});m_slider->setLiveDragging(true);
+        m_slider->setPosition({-11,0});m_slider->setLiveDragging(true);
         addChild(m_slider,1);
         m_value=CCLabelBMFont::create("100%","bigFont.fnt");
-        m_value->setScale(.23f);m_value->setPosition({47.f,0.f});
+        m_value->setScale(.20f);m_value->setPosition({35.f,0.f});
         addChild(m_value,2);
         setVisible(false);
         schedule(schedule_selector(OnionOverlay::tick),.05f);

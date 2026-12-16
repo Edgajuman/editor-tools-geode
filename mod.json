@@ -3,7 +3,7 @@
   "gd": { "win": "2.2091" },
   "id": "akiomae.editor-tools",
   "name": "Editor Tools",
-  "version": "v3.1.0",
+  "version": "v3.1.1",
   "developer": "Akiomae",
   "description": "A creative Geometry Dash editor toolkit: grid alignment, color picking, optimization, curves, native keyframes, physics, patterns, references and trigger playback.",
   "links": {
@@ -47,6 +47,7 @@
     "quick-trigger-map": { "name": "Pin trigger connections", "type": "bool", "default": false },
     "quick-work-markers": { "name": "Pin work bookmarks", "type": "bool", "default": false },
     "quick-multitrack": { "name": "Pin multitrack timeline", "type": "bool", "default": false },
+    "quick-selection-inspector": { "name": "Pin selection trigger inspector", "type": "bool", "default": false },
     "quick-single-frame": { "name": "Show floating Single Frame on animated objects", "type": "bool", "default": true },
     "transparent-trigger-drag": { "name": "See the canvas while adjusting Color and Alpha", "type": "bool", "default": true }
   }

@@ -3,23 +3,23 @@ using namespace picker::studio;
 using picker::props::Kind;
 namespace audio=picker::audio;
 
-enum class Tool : int { Picker, Optimize, Animation, Physics, Objects, Patterns, Rhythm, Inspector, Templates, ObjectBend, CurveGenerator, Reference, Spacing, BatchInspector, OnionLayers, ReferenceLayers, ArtConverter, Frames, TriggerMap, Bookmarks, Multitrack };
+enum class Tool : int { Picker, Optimize, Animation, Physics, Objects, Patterns, Rhythm, Inspector, Templates, ObjectBend, CurveGenerator, Reference, Spacing, BatchInspector, OnionLayers, ReferenceLayers, ArtConverter, Frames, TriggerMap, Bookmarks, Multitrack, SelectionInspector };
 enum class GuidePage : int { Start, Test, Bend, Animation, Patterns, Studio };
-constexpr std::array<char const*,21> names {"Color Picker","Optimizador","Keyframes","Fisicas","Objetos locales",
+constexpr std::array<char const*,22> names {"Color Picker","Optimizador","Keyframes","Fisicas","Objetos locales",
     "Generador de patrones","Marcadores de ritmo","Inspector de triggers","Plantillas","Curvar objetos",
     "Generador de curvas","Assets Reference","Distribuir objetos","Inspeccion por lotes","Capas onion","Capas de referencia","Convertir arte (BETA)",
-    "Frame por Frame","Mapa de triggers","Marcadores de trabajo","Linea de tiempo multipista"};
+    "Frame por Frame","Mapa de triggers","Marcadores de trabajo","Linea de tiempo multipista","Inspector por seleccion"};
 using G=glyphs::Icon;
 constexpr std::array toolGlyphs{G::Dropper,G::Optimize,G::Keyframe,G::Physics,G::Object,G::Pattern,G::Rhythm,
     G::Inspect,G::Template,G::Bend,G::Ribbon,G::Reference,G::PackX,G::Batch,G::Onion,G::Layers,G::Object,
-    G::Play,G::Inspect,G::Keyframe,G::Layers};
-constexpr std::array<char const*,21> quick {"quick-colors","quick-optimize","quick-keyframes","quick-physics","quick-objects",
+    G::Play,G::Inspect,G::Keyframe,G::Layers,G::Inspect};
+constexpr std::array<char const*,22> quick {"quick-colors","quick-optimize","quick-keyframes","quick-physics","quick-objects",
     "quick-patterns","quick-rhythm","quick-inspector","quick-templates","quick-bend","quick-curve-generator","quick-reference","quick-spacing",
     "quick-batch-inspector","quick-onion-layers","quick-reference-layers","quick-art-converter",
-    "quick-frames","quick-trigger-map","quick-work-markers","quick-multitrack"};
-constexpr std::array<unsigned,21> hues {skin::lavender,0xaabffa,skin::mint,0xf8bd90,0xf2acd6,
+    "quick-frames","quick-trigger-map","quick-work-markers","quick-multitrack","quick-selection-inspector"};
+constexpr std::array<unsigned,22> hues {skin::lavender,0xaabffa,skin::mint,0xf8bd90,0xf2acd6,
     0xd2b4ff,0x7bead0,0xf9bd87,0xaec2ff,0x7fe9c8,0xf6bd75,0xf2acd6,0x95baff,0x7bead0,0x83d9c5,0xeab2de,0xf9af85,
-    0xf8ce98,0xa9f8db,0xcbb4ff,0x98d9fa};
+    0xf8ce98,0xa9f8db,0xcbb4ff,0x98d9fa,0xf7b8ed};
 void open(Tool tool);
 void openGuide(GuidePage page,std::optional<Tool> back={});
 bool toggleHub();
@@ -681,6 +681,73 @@ public:
 #include "AdvancedUi.inl"
 #include "ProductionUi.inl"
 
+class PanelAppearanceSettings final : public WorkspacePopup {
+    using Part=picker::appearance::Part;
+    std::array<Slider*,3> sliders{};
+    std::array<CCLabelTTF*,3> amounts{};
+    CCDrawNode* demo=nullptr;
+    static constexpr std::array parts{Part::Native,Part::Studio,Part::Scrim};
+    void refresh(bool syncSliders) {
+        namespace config=picker::appearance;
+        for (std::size_t i=0;i<parts.size();++i) {
+            auto amount=config::get(parts[i]);
+            amounts[i]->setString(fmt::format("{}%",amount).c_str());
+            if (syncSliders) sliders[i]->setValue(float(amount-(i==2?0:15))/float(i==2?100:85));
+        }
+        refreshAppearance();
+        demo->clear();
+        skin::round(demo,274,76,180,145,8,0x244974,0x545a82);
+        for (int x=285;x<451;x+=12) demo->drawSegment({float(x),79},{float(x),217},.25f,skin::ink(0x426994));
+        for (int y=88;y<220;y+=12) demo->drawSegment({276,float(y)},{452,float(y)},.25f,skin::ink(0x426994));
+        skin::round(demo,293,99,142,100,7,0x925737,0xefd39d,.7f,config::get(Part::Native)/100.f);
+        skin::round(demo,320,112,86,17,4,0x7baa48,0xc0eca2);
+    }
+    void changed(CCObject* sender) {
+        if (!sender) return;
+        auto thumb=static_cast<CCNode*>(sender);
+        auto index=thumb->getTag();
+        if (index<0 || index>=int(parts.size())) return;
+        auto value=sliders[index]->getValue();
+        picker::appearance::set(parts[index],int(std::lround((index==2?0.f:15.f)+value*(index==2?100.f:85.f))));
+        refresh(false);
+    }
+    void restoreDefaults(CCObject*) {
+        for (auto part:parts) picker::appearance::set(part,100);
+        picker::appearance::save();
+        refresh(true);
+    }
+    void onClose(CCObject* sender) override {
+        picker::appearance::save();WorkspacePopup::onClose(sender);
+    }
+    void done(CCObject* sender) {onClose(sender);}
+    bool init() override {
+        if (!surface(480,284,"Ajustes visuales","OPACIDAD DEL EDITOR  /  FUENTES Y CONTROLES NO CAMBIAN",skin::mint)) return false;
+        constexpr std::array labels{"Paneles del juego","Paneles de Editor Tools","Oscurecimiento exterior"};
+        for (int i=0;i<3;++i) {
+            float y=190.f-52.f*i;
+            label(labels[i],25,y+15,10,skin::bright,true);
+            amounts[i]=label("",235,y+15,9,skin::mint);
+            auto s=Slider::create(this,menu_selector(PanelAppearanceSettings::changed),.9f);
+            if (!s) return false;
+            s->setPosition({125,y-2});s->setLiveDragging(true);s->getThumb()->setTag(i);
+            m_mainLayer->addChild(s,2);sliders[i]=s;
+        }
+        demo=CCDrawNode::create();m_mainLayer->addChild(demo,1);
+        label("VISTA PREVIA DEL PANEL NATIVO",364,179,8.5f,skin::bright)->setZOrder(2);
+        label("OK",363,120,9.f,0xffffff)->setZOrder(2);
+        chip("Restablecer",79,51,108,21,menu_selector(PanelAppearanceSettings::restoreDefaults));
+        primary(chip("Listo",410,51,89,21,menu_selector(PanelAppearanceSettings::done)),skin::mint);
+        label("Se guarda al cerrar. Solo cambia el fondo, no los botones ni el nivel.",24,24,8,skin::dim,true);
+        refresh(true);return true;
+    }
+public:
+    static void open() {
+        auto p=new PanelAppearanceSettings;
+        if (!p->init()) {delete p;return;}
+        p->autorelease();p->setID("akiomae.editor-tools/panel-appearance");p->activate();
+    }
+};
+
 class Hub final : public WorkspacePopup {
     struct Row {Chip icon,launch,pin;CCLabelTTF *headline=nullptr,*detail=nullptr;CCDrawNode* backdrop=nullptr;};
     std::array<Row,5> rows{};
@@ -707,7 +774,8 @@ class Hub final : public WorkspacePopup {
             "Captura siluetas por frame y exporta con Toggle o Alpha.",
             "Explora que triggers activan o modifican cada grupo.",
             "Guarda lugares de trabajo con camara y zoom.",
-            "Combina tomas de keyframes y ajusta su inicio."};
+            "Combina tomas de keyframes y ajusta su inicio.",
+            "Sigue triggers y objetos conectados sin hacer playtest."};
         for (std::size_t i=0;i<tabs.size();++i) paint(tabs[i],section==int(i)?0x493268:skin::button,skin::bright,section==int(i));
         std::vector<std::size_t> visibleTools;
         constexpr auto production=static_cast<std::size_t>(Tool::Frames);
@@ -731,6 +799,7 @@ class Hub final : public WorkspacePopup {
         }
     }
     void tab(CCObject* sender) {section=static_cast<CCNode*>(sender)->getTag();refresh();}
+    void appearance(CCObject*) {onClose(nullptr);PanelAppearanceSettings::open();}
     void choose(CCObject* sender) {
         auto index=static_cast<CCNode*>(sender)->getTag();
         onClose(nullptr);
@@ -746,6 +815,7 @@ class Hub final : public WorkspacePopup {
     bool init() override {
         if (!surface(500,327,"Editor Tools","ESTUDIO CREATIVO   /   ATAJOS CONFIGURABLES",skin::lavender)) return false;
         help(GuidePage::Start);
+        chip("Ajustes",394,294,67,22,menu_selector(Hub::appearance));
         constexpr std::array labels {"Edicion y animacion","Patrones y guias","Herramientas extra","Produccion"};
         for (std::size_t i=0;i<tabs.size();++i) {
             tabs[i]=chip(labels[i],83.f+111.f*float(i),254,108,23,menu_selector(Hub::tab));
@@ -806,6 +876,7 @@ void open(Tool tool) {
         case Tool::TriggerMap: TriggerMapPanel::open();break;
         case Tool::Bookmarks: WorkMarkersPanel::open();break;
         case Tool::Multitrack: MultitrackPanel::open();break;
+        case Tool::SelectionInspector: SelectionInspector::open();break;
     }
 }
 bool toggleHub() {return Hub::toggle();}

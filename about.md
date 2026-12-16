@@ -1,4 +1,4 @@
-# Editor Tools 3.1.0
+# Editor Tools 3.1.1
 
 An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or the workspace icon. Pin your most-used tools for quick access and press **?** for in-game guides.
 
@@ -7,6 +7,8 @@ An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or t
 **Production workspace:** Animate native objects with draggable clips, an isolated preview, and Toggle or Alpha export. Combine keyframe takes on a multitrack timeline, trace trigger connections in a visual tree, and bookmark places in a level. Animated objects get a floating Single Frame control, and Color and Alpha reveal the canvas while you adjust them.
 
 **Object palette preview:** Right-click a stock or saved object to zoom in and play supported trigger effects in a separate, read-only viewer.
+
+**Detail, appearance and search:** Inspect saved objects with a richer renderer, adjust panel background opacity from **Ajustes**, or filter **Downloaded Songs** by title, artist or ID.
 
 ### Layout and construction
 

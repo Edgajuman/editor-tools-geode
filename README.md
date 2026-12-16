@@ -1,4 +1,4 @@
-# Editor Tools 3.1.0
+# Editor Tools 3.1.1
 
 ![Editor Tools](logo.png)
 
@@ -98,4 +98,9 @@ The same buttons also recognize the editor's chain links. Bundling two or more s
 - **Trigger connections:** open a group from the selection or enter its ID. Follow the branches for activation, contained triggers, modifications, references and member objects. Click a card to center the editor, or **> G** to follow a connection. The tree shows static relationships; it does not evaluate conditional triggers.
 - **Work bookmarks:** name the current camera and zoom, then return to it from the same level. Bookmarks are stored locally, never as objects in the level.
 - **Native dialogs:** Color and Alpha make the panel translucent while you drag to preview supported visible objects. The temporary visual changes are restored on release or closure. The optional floating **Single Frame** control appears only for native objects with animation frames; **A** returns to automatic playback. Both behaviors can be disabled in mod settings.
+- **Canvas controls:** the small eye above the Editor Tools button toggles the floating **Single Frame** controls without changing object animation settings. The layer opacity slider is narrower and aligned farther right beneath the native layer selector.
 - **Object palette preview:** right-click a stock or saved object to inspect it in a larger, read-only viewer. Pan, zoom, and play, pause or scrub supported effects such as Color, Move, Rotate, Alpha and Toggle without running triggers in your level. Effects that require external groups or unsupported gameplay logic may be omitted.
+- **Detail mode:** while inspecting a saved object, use **Detalle** to render its color layers, HSV, glow, particles and background in an isolated view. Supported shader effects are approximated on the viewer only; some gameplay-dependent effects are omitted. Closing the viewer releases its temporary render resources without writing files.
+- **Selection inspector:** select one trigger or object, then open **Inspector por selección** in **Producción**. Browse targets, triggers that act on the selection, and group or color references without entering playtest. Click a result to inspect its group, layer and position before jumping to it or exploring its own links.
+- **Panel appearance:** open **Ajustes** in Editor Tools to adjust the background of supported native panels, the Studio panel background, and the outer dimmer independently. The settings persist and can be reset.
+- **Downloaded Songs:** filter the native downloads browser by title, song ID or artist. The filter does not download anything and keeps the game's original song buttons.

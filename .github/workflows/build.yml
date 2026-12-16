@@ -38,6 +38,10 @@ jobs:
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/save-play.test.cpp -o "$RUNNER_TEMP/save-play" && "$RUNNER_TEMP/save-play"
       - name: Verify frame durations, multitrack composition and trigger connections
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/workspace.test.cpp -o "$RUNNER_TEMP/workspace" && "$RUNNER_TEMP/workspace"
+      - name: Verify offline song search and field filters
+        run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/song-filter.test.cpp -o "$RUNNER_TEMP/song-filter" && "$RUNNER_TEMP/song-filter"
+      - name: Verify static selection links without playtest
+        run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/selection-links.test.cpp -o "$RUNNER_TEMP/selection-links" && "$RUNNER_TEMP/selection-links"
   windows:
     name: Windows x64 · 2.2091 / Geode 6
     needs: tests

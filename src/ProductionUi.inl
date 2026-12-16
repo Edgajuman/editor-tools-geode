@@ -193,6 +193,8 @@ public:
     }
 };
 
+#include "SelectionInspector.inl"
+
 class WorkMarkersPanel final : public WorkspacePopup {
     struct Bookmark {std::string name;float x=0,y=0,zoom=1;};
     WeakRef<LevelEditorLayer> m_level;

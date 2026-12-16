@@ -13,6 +13,8 @@
 #include <Geode/modify/EditLevelLayer.hpp>
 #include <Geode/modify/EditorPauseLayer.hpp>
 #include <Geode/modify/FLAlertLayer.hpp>
+#include <Geode/modify/GJSongBrowser.hpp>
+#include <Geode/modify/GJDropDownLayer.hpp>
 #include <Geode/modify/EndTriggerGameObject.hpp>
 #include <Geode/modify/EventLinkTrigger.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
@@ -35,11 +37,17 @@
 #include <Geode/utils/Keyboard.hpp>
 #include <Geode/utils/cocos.hpp>
 #include <Geode/cocos/misc_nodes/CCClippingNode.h>
+#include <Geode/cocos/misc_nodes/CCRenderTexture.h>
+#include <Geode/cocos/particle_nodes/CCParticleSystemQuad.h>
+#include <Geode/cocos/shaders/CCGLProgram.h>
 #include <Geode/cocos/touch_dispatcher/CCTouchDispatcher.h>
 #include <Geode/binding/AppDelegate.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/ColorActionSprite.hpp>
 #include <Geode/binding/GJEffectManager.hpp>
+#include <Geode/binding/GJListLayer.hpp>
+#include <Geode/binding/SongInfoObject.hpp>
+#include <Geode/binding/SliderThumb.hpp>
 #include <Geode/binding/CreateMenuItem.hpp>
 #include <Geode/binding/EditButtonBar.hpp>
 #include <Geode/binding/GameLevelManager.hpp>
@@ -66,7 +74,9 @@
 #include "ArtEditor.hpp"
 #include "EditorGroupBundles.hpp"
 #include "Palette.hpp"
+#include "PanelAppearance.hpp"
 #include "SavePlayFlow.hpp"
+#include "SelectionLinks.hpp"
 #include "WorkspaceModel.hpp"
 #include "WindowsPick.hpp"
 #include <chrono>
@@ -171,7 +181,7 @@ ccColor4F ink(unsigned color,float alpha=1.f) {
     auto c=RGB::fromPacked(color);
     return {c.r/255.f,c.g/255.f,c.b/255.f,alpha};
 }
-void round(CCDrawNode* draw,float x,float y,float w,float h,float radius,unsigned fill,unsigned line,float lineWidth=.6f) {
+void round(CCDrawNode* draw,float x,float y,float w,float h,float radius,unsigned fill,unsigned line,float lineWidth=.6f,float opacity=1.f) {
     std::array<CCPoint,20> vertices;
     const std::array<CCPoint,4> centers {{{x+w-radius,y+radius},{x+w-radius,y+h-radius},
         {x+radius,y+h-radius},{x+radius,y+radius}}};
@@ -180,7 +190,7 @@ void round(CCDrawNode* draw,float x,float y,float w,float h,float radius,unsigne
         auto angle=quarter*(float(corner)-1+step/4.f);
         vertices[corner*5+step]=CCPoint{centers[corner].x+radius*std::cos(angle),centers[corner].y+radius*std::sin(angle)};
     }
-    draw->drawPolygon(vertices.data(),static_cast<unsigned>(vertices.size()),ink(fill),lineWidth,ink(line));
+    draw->drawPolygon(vertices.data(),static_cast<unsigned>(vertices.size()),ink(fill,opacity),lineWidth,ink(line));
 }
 void eyedropper(CCDrawNode* draw,float x,float y,float scale,unsigned color) {
     auto point=[&](float dx,float dy) { return CCPoint{x+dx*scale,y+dy*scale}; };
@@ -208,6 +218,17 @@ protected:
         float w=0,h=0;
     };
     CCDrawNode* m_background=nullptr;
+    CCDrawNode* m_backdrop=nullptr;
+    CCSize m_backdropSize{};
+    GLubyte m_scrimBase=105;
+    void refreshAppearance() {
+        if (!m_backdrop) return;
+        namespace appearance=picker::appearance;
+        m_backdrop->clear();
+        skin::round(m_backdrop,0,0,m_backdropSize.width,m_backdropSize.height,14,skin::surface,skin::border,.6f,
+            appearance::get(appearance::Part::Studio)/100.f);
+        setOpacity(appearance::scale(m_scrimBase,appearance::Part::Scrim));
+    }
     bool prepare(float width,float height) {
         if (!Popup::init(width,height)) return false;
         auto view=CCDirector::sharedDirector()->getWinSize();
@@ -216,9 +237,11 @@ protected:
         m_closeBtn->setVisible(false);
         m_buttonMenu->setAnchorPoint({0,0});
         m_buttonMenu->setPosition({0,0});
+        m_backdrop=CCDrawNode::create();
+        m_backdropSize=CCSize{width,height};m_scrimBase=getOpacity();
+        m_mainLayer->addChild(m_backdrop,-4);refreshAppearance();
         m_background=CCDrawNode::create();
         m_mainLayer->addChild(m_background,-3);
-        skin::round(m_background,0,0,width,height,14,skin::surface,skin::border);
         return true;
     }
     static void paint(Chip const& chip,unsigned background,unsigned foreground,bool outline=false) {
@@ -805,6 +828,7 @@ public:
 }
 #include "EditorGestures.hpp"
 #include "NativeEditing.inl"
+#include "DownloadedSongs.inl"
 namespace {
 #include "PalettePreview.inl"
 }
