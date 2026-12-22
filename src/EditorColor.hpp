@@ -10,6 +10,8 @@
 #include <Geode/binding/GameToolbox.hpp>
 #include <Geode/binding/LevelEditorLayer.hpp>
 #include <Geode/binding/LevelSettingsObject.hpp>
+#include <Geode/binding/UndoObject.hpp>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -36,6 +38,7 @@ struct ObjectColor {
 struct Outcome {
     unsigned changed=0,skipped=0,approximate=0;
     int channel=0;
+    bool defaultWhite=false,triggerCreated=false;
     const char* failure=nullptr;
 };
 
@@ -107,6 +110,11 @@ class ColorEdit {
         object->saveActiveColors();
         layer->manualUpdateObjectColors(object);
     }
+    static void rollbackTrigger(LevelEditorLayer* layer,CCArray* created) {
+        for (unsigned i=0;layer && created && i<created->count();++i)
+            layer->removeObject(static_cast<GameObject*>(created->objectAtIndex(i)),true);
+        if (layer) {layer->recreateGroups();layer->dirtifyTriggers();}
+    }
 public:
     void clear() { m_undo.clear(); m_editor=nullptr; }
     bool canUndo(LevelEditorLayer* layer) const { return layer && layer==m_editor && !m_undo.empty(); }
@@ -137,7 +145,9 @@ public:
         changes.reserve(targets.size());
         auto live=layer->m_effectManager;
         auto saved=layer->m_levelSettings->m_effectManager;
-        if (mode==Mode::Channel) {
+        bool const defaultWhite=wanted==RGB{255,255,255};
+        result.defaultWhite=defaultWhite;
+        if (mode==Mode::Channel && !defaultWhite) {
             auto id=newChannel(layer);
             if (!id) { result.failure="No quedan canales libres. Prueba el modo HSV."; return result; }
             auto definition=ColorAction::create(native(wanted),false,-1);
@@ -151,7 +161,10 @@ public:
         for (auto object:targets) {
             auto sprite=spriteFor(object,part);
             auto before=ObjectColor(sprite);
-            if (mode==Mode::Channel) {
+            if (defaultWhite) {
+                sprite->m_colorID=1011;
+                sprite->m_hsv=native(Delta{});
+            } else if (mode==Mode::Channel) {
                 sprite->m_colorID=result.channel;
                 sprite->m_hsv=native(Delta{});
             } else {
@@ -176,6 +189,89 @@ public:
             m_lastPart=part;
             ui->updateEditColorButton();
         }
+        return result;
+    }
+
+    Outcome applyWithTrigger(EditorUI* ui,LevelEditorLayer* layer,Part part,Mode mode,RGB wanted) {
+        Outcome result;
+        if (!ui || !layer || !layer->m_effectManager || !layer->m_levelSettings ||
+            !layer->m_levelSettings->m_effectManager || !layer->m_objects) {
+            result.failure="Abre el editor para crear el trigger.";
+            return result;
+        }
+        auto selected=ui->getSelectedObjects();
+        if (!selected || !selected->count()) {
+            result.failure="Selecciona uno o mas objetos del editor.";
+            return result;
+        }
+        std::vector<GameObject*> targets;
+        targets.reserve(selected->count());
+        float left=std::numeric_limits<float>::max(),right=std::numeric_limits<float>::lowest();
+        float bottom=std::numeric_limits<float>::max(),top=std::numeric_limits<float>::lowest();
+        for (unsigned i=0;i<selected->count();++i) {
+            auto object=static_cast<GameObject*>(selected->objectAtIndex(i));
+            auto sprite=spriteFor(object,part);
+            if (!sprite) {++result.skipped;continue;}
+            targets.push_back(object);
+            auto bounds=object->boundingBox();
+            left=std::min(left,bounds.getMinX());right=std::max(right,bounds.getMaxX());
+            bottom=std::min(bottom,bounds.getMinY());top=std::max(top,bounds.getMaxY());
+        }
+        if (targets.empty()) {result.failure="La seleccion no admite esa parte de color.";return result;}
+        auto channel=newChannel(layer);
+        if (!channel) {result.failure="No quedan canales libres para crear el trigger.";return result;}
+        float const x=right+30.f,y=(bottom+top)*.5f;
+        if (!std::isfinite(x+y) || std::abs(x)>1900000.f || std::abs(y)>1900000.f) {
+            result.failure="No se pudo calcular una posicion segura para el trigger.";return result;
+        }
+        auto const hsv=picker::toHSV(wanted);
+        std::string nativeString=fmt::format("1,899,2,{:.6f},3,{:.6f},10,0,23,{}",x,y,channel);
+        if (mode==Mode::HSV) {
+            nativeString+=fmt::format(",49,{:.6f}a{:.6f}a{:.6f}a1a1",hsv.h,hsv.s,hsv.v);
+        } else {
+            nativeString+=fmt::format(",7,{},8,{},9,{}",wanted.r,wanted.g,wanted.b);
+        }
+        nativeString+=';';
+        using NativeString=decltype(std::declval<GameObject*>()->getSaveString(static_cast<GJBaseGameLayer*>(nullptr)));
+        auto created=layer->createObjectsFromString(NativeString(nativeString.c_str()),true,true);
+        if (!created || created->count()!=1) {
+            rollbackTrigger(layer,created);
+            result.failure="Geometry Dash no pudo crear el trigger de color.";
+            return result;
+        }
+        auto undo=UndoObject::createWithArray(created,UndoCommand::Paste);
+        if (!undo) {
+            rollbackTrigger(layer,created);
+            result.failure="No se pudo preparar Deshacer para el trigger.";
+            return result;
+        }
+
+        auto live=layer->m_effectManager;
+        auto saved=layer->m_levelSettings->m_effectManager;
+        RGB const initial=mode==Mode::HSV?RGB{255,255,255}:wanted;
+        auto base=ColorAction::create(native(initial),false,-1);
+        auto current=live==saved?base:ColorAction::create(native(initial),false,-1);
+        if (!base || !current) {
+            rollbackTrigger(layer,created);
+            result.failure="No se pudo preparar el canal de color.";
+            return result;
+        }
+        installColor(saved,base,channel,initial);
+        if (live!=saved) installColor(live,current,channel,initial);
+        ui->createUndoObject(UndoCommand::Transform,true);
+        for (auto object:targets) {
+            auto sprite=spriteFor(object,part);
+            sprite->m_colorID=channel;
+            sprite->m_hsv=native(Delta{});
+            update(layer,object);
+            ++result.changed;
+        }
+        layer->addToUndoList(undo,false);
+        layer->recreateGroups();layer->dirtifyTriggers();
+        result.channel=channel;
+        result.triggerCreated=true;
+        m_undo.clear();m_editor=layer;m_lastPart=part;
+        ui->updateEditColorButton();
         return result;
     }
     unsigned undo(EditorUI* ui,LevelEditorLayer* layer) {

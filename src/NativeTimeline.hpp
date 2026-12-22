@@ -5,6 +5,7 @@
 #include <Geode/binding/KeyframeAnimTriggerObject.hpp>
 #include <Geode/binding/KeyframeGameObject.hpp>
 #include <Geode/binding/SpawnTriggerGameObject.hpp>
+#include <Geode/binding/GradientTriggerObject.hpp>
 #include <bitset>
 
 namespace picker::studio {
@@ -31,6 +32,10 @@ public:
             auto groups=reinterpret_cast<short const*>(obj->m_groups);
             for (int k=0;groups && k<std::clamp<int>(obj->m_groupCount,0,groupLimit);++k) add(groups[k]);
             if (auto frame=typeinfo_cast<KeyframeGameObject*>(obj)) add(frame->m_keyframeGroup);
+            if (auto gradient=typeinfo_cast<GradientTriggerObject*>(obj)) {
+                add(gradient->m_upBottomLeftID);add(gradient->m_downBottomRightID);
+                add(gradient->m_leftTopLeftID);add(gradient->m_rightTopRightID);
+            }
             if (auto effect=typeinfo_cast<EffectGameObject*>(obj)) {
                 add(effect->m_targetGroupID); add(effect->m_centerGroupID);
                 if (obj->m_objectID==3033) add(effect->m_animationID);
@@ -131,7 +136,7 @@ inline void rollback(LevelEditorLayer* layer,CCArray* created) {
     layer->dirtifyTriggers();
 }
 inline Inserted bake(LevelEditorLayer* layer,std::span<GameObject* const> actors,
-    std::vector<Frame> const& frames,Vec launch,bool loop,int easing,Track const* bodyPath=nullptr) {
+    std::vector<Frame> const& frames,Vec launch,bool loop,int easing,Track const* bodyPath=nullptr,CCArray* companionUndo=nullptr) {
     NativePlan plan;
     if (bodyPath && bodyPath->size()>1 && moving(*bodyPath)) {
         std::vector<std::size_t> members;
@@ -240,7 +245,14 @@ inline Inserted bake(LevelEditorLayer* layer,std::span<GameObject* const> actors
             if (obj->m_objectID==1268 && effect->m_targetGroupID>0) ++seenSpawns;
         }
     }
-    auto undo=UndoObject::createWithArray(created,UndoCommand::Paste);
+    auto undoObjects=CCArray::create();
+    if (!undoObjects) {
+        rollback(layer,created);
+        return {0,0,"No se pudo preparar Deshacer para los triggers."};
+    }
+    if (companionUndo) undoObjects->addObjectsFromArray(companionUndo);
+    undoObjects->addObjectsFromArray(created);
+    auto undo=UndoObject::createWithArray(undoObjects,UndoCommand::Paste);
     if (!undo || seenFrames+seenTriggers+seenRotates+seenPivots+seenAlphas+seenSpawns!=created->count() ||
         seenTriggers!=plan.tracks.size() || seenRotates!=expectedRotates || seenPivots!=expectedPivots ||
         seenAlphas!=expectedAlphas || seenSpawns!=expectedSpawns) {

@@ -1,14 +1,16 @@
-# Editor Tools 3.1.1
+# Editor Tools 4.0.0
 
 An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or the workspace icon. Pin your most-used tools for quick access and press **?** for in-game guides.
 
-**Art optimizer and converter (BETA):** Fit native circles, angled pieces, and other decorative silhouettes where they reduce the object count. Preview before exporting from a transparent selection or a local PNG/JPEG. The result is editable Geometry Dash geometry.
+**Art optimizer, converter and comparator:** Trace a transparent selection or local PNG/JPEG to SVG or use the raster route. Compare the original and native reconstruction with the A/B slider, heatmap and object counts. Export as editable native geometry, with channel or HSV colors and optional layer assignment. The SVG route downloads the pinned OpenVector 0.1.6 engine only when you choose **Instalar SVG**. Images are processed locally and temporary job files are removed. Conversion is approximate and respects native limits. Paimbnails-derived SVG planning and serialization are MIT-licensed; see the bundled notices.
 
-**Production workspace:** Animate native objects with draggable clips, an isolated preview, and Toggle or Alpha export. Combine keyframe takes on a multitrack timeline, trace trigger connections in a visual tree, and bookmark places in a level. Animated objects get a floating Single Frame control, and Color and Alpha reveal the canvas while you adjust them.
+**Production workspace:** Animate native objects with draggable clips, per-clip speed curves, an isolated preview, and Toggle or Alpha export with optional infinite Loop. Combine keyframe takes on a multitrack timeline, trace trigger connections in a visual tree, and bookmark places in a level. Animated objects get a floating Single Frame control, and Color and Alpha reveal the canvas while you adjust them.
+
+**Trigger Rotate 3D:** Generate a projected rotation around a common pivot with Scale triggers, or extrude the selection as a native Gradient prism with customizable materials for the front, back and sides. Use a custom palette or sample colors from the source art.
 
 **Object palette preview:** Right-click a stock or saved object to zoom in and play supported trigger effects in a separate, read-only viewer.
 
-**Detail, appearance and search:** Inspect saved objects with a richer renderer, adjust panel background opacity from **Ajustes**, or filter **Downloaded Songs** by title, artist or ID.
+**Detail, appearance and search:** Inspect saved objects with a richer renderer, or enable the selection quick menu for native transforms and grouped inspection. Use **Ajustes** to change colors, opacity and control visibility with live samples. Filter **Downloaded Songs** by title, artist or ID.
 
 ### Layout and construction
 
@@ -22,7 +24,7 @@ An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or t
 
 - **Eyedroppers:** Sample pixels in the game or in another Windows window. Use the magnifier, read HEX/RGB, and apply an RGB channel or HSV adjustment to the base or detail of your selection. Keep a local history, pinned colors and favorites.
 - **Local objects and Assets Reference:** Import PNG, JPEG, GIF or a video Windows can decode. Choose up to 45 sampled frames for GIF/video. Select placed art to change its opacity, step frames or play and pause. Use editor-only guides for tracing, or local art with native collision or a music pulse. Media remains on your PC.
-- **Native layer opacity:** Temporarily dim the numbered editor layer without modifying saved object opacity or gameplay.
+- **Native layer opacity:** Temporarily dim any numbered editor layer, including 100 and above, without modifying saved object opacity or gameplay.
 
 ### Animation and preview
 
@@ -36,4 +38,4 @@ An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or t
 
 This build targets **Windows x64 / Geometry Dash 2.2091 / Geode 6.1.0**. The Geode 5 build stays on 3.0.0.
 
-Version 3.0 uses **`akiomae.editor-tools`**. Remove the old `akiomae.color-picker` package **without deleting its saved data** before starting 3.0. On first launch, the new ID copies missing settings, palettes, templates, local placements and imported media from the old save folder without modifying that folder.
+The mod uses **`akiomae.editor-tools`**. If upgrading from 2.x, remove the old `akiomae.color-picker` package **without deleting its saved data**. On first launch, Editor Tools copies missing settings, palettes, templates, local placements and imported media without modifying the old save folder.

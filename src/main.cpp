@@ -66,15 +66,21 @@
 #include "EditorTransport.hpp"
 #include "EditorSpectrum.hpp"
 #include "EditorLayers.hpp"
+#include "Trigger3DModel.hpp"
 #include "EditorSpacing.hpp"
 #include "EditorOnion.hpp"
 #include "LassoCompat.hpp"
 #include "LegacyMigration.hpp"
 #include "LocalProps.hpp"
 #include "ArtEditor.hpp"
+#include "ArtVector.hpp"
+#include "ArtComparison.hpp"
+#include "OpenVectorEngine.hpp"
 #include "EditorGroupBundles.hpp"
 #include "Palette.hpp"
 #include "PanelAppearance.hpp"
+#include "PrismSilhouette.hpp"
+#include <Geode/ui/ColorPickPopup.hpp>
 #include "SavePlayFlow.hpp"
 #include "SelectionLinks.hpp"
 #include "WorkspaceModel.hpp"
@@ -181,7 +187,7 @@ ccColor4F ink(unsigned color,float alpha=1.f) {
     auto c=RGB::fromPacked(color);
     return {c.r/255.f,c.g/255.f,c.b/255.f,alpha};
 }
-void round(CCDrawNode* draw,float x,float y,float w,float h,float radius,unsigned fill,unsigned line,float lineWidth=.6f,float opacity=1.f) {
+void round(CCDrawNode* draw,float x,float y,float w,float h,float radius,unsigned fill,unsigned line,float lineWidth=.6f,float opacity=1.f,bool theme=true) {
     std::array<CCPoint,20> vertices;
     const std::array<CCPoint,4> centers {{{x+w-radius,y+radius},{x+w-radius,y+h-radius},
         {x+radius,y+h-radius},{x+radius,y+radius}}};
@@ -190,7 +196,7 @@ void round(CCDrawNode* draw,float x,float y,float w,float h,float radius,unsigne
         auto angle=quarter*(float(corner)-1+step/4.f);
         vertices[corner*5+step]=CCPoint{centers[corner].x+radius*std::cos(angle),centers[corner].y+radius*std::sin(angle)};
     }
-    draw->drawPolygon(vertices.data(),static_cast<unsigned>(vertices.size()),ink(fill,opacity),lineWidth,ink(line));
+    draw->drawPolygon(vertices.data(),static_cast<unsigned>(vertices.size()),ink(theme?picker::appearance::tint(fill):fill,opacity),lineWidth,ink(line));
 }
 void eyedropper(CCDrawNode* draw,float x,float y,float scale,unsigned color) {
     auto point=[&](float dx,float dy) { return CCPoint{x+dx*scale,y+dy*scale}; };
@@ -228,6 +234,7 @@ protected:
         skin::round(m_backdrop,0,0,m_backdropSize.width,m_backdropSize.height,14,skin::surface,skin::border,.6f,
             appearance::get(appearance::Part::Studio)/100.f);
         setOpacity(appearance::scale(m_scrimBase,appearance::Part::Scrim));
+        setColor(picker::editor::native(RGB::fromPacked(appearance::colors()[5])));
     }
     bool prepare(float width,float height) {
         if (!Popup::init(width,height)) return false;
@@ -573,12 +580,12 @@ class PickerPanel final : public StudioPopup {
     picker::preview::Viewport* m_view=nullptr;
     CCLabelTTF *m_hex=nullptr,*m_rgb=nullptr,*m_description=nullptr,*m_summary=nullptr,*m_status=nullptr;
     CCLabelTTF *m_zoom=nullptr,*m_previewHelp=nullptr,*m_previewEmpty=nullptr;
-    Chip m_channel,m_hsv,m_base,m_detail,m_apply,m_undo,m_copy,m_pin,m_favorite,m_optimize;
+    Chip m_channel,m_hsv,m_base,m_detail,m_apply,m_trigger,m_undo,m_copy,m_pin,m_favorite,m_optimize;
 
     static LevelEditorLayer* currentEditor() { return picker::preview::editorLayer(); }
     std::string hex() const { return m_sample?hexColor(*m_sample):"#------"; }
     void status(std::string const& text,unsigned color=skin::dim) {
-        bounded(m_status,text,338);
+        bounded(m_status,text,286);
         m_status->setColor(picker::editor::native(RGB::fromPacked(color)));
     }
     void updatePreview(bool fit=false) {
@@ -602,7 +609,8 @@ class PickerPanel final : public StudioPopup {
         auto selected=ui?ui->getSelectedObjects():nullptr;
         auto count=selected?selected->count():0;
         m_summary->setString(ui ? fmt::format("{} seleccionados",count).c_str() : "Sin editor");
-        bounded(m_description,m_mode==Mode::Channel ? "Canal libre para los objetos elegidos."
+        bounded(m_description,m_sample==RGB{255,255,255} ? "Blanco predeterminado del editor; no consume un canal."
+            : m_mode==Mode::Channel ? "Canal libre para los objetos elegidos."
             : "Ajusta el HSV; mantiene el canal.",214);
         m_hex->setString(hex().c_str());
         m_rgb->setString(m_sample?fmt::format("RGB  {} / {} / {}",m_sample->r,m_sample->g,m_sample->b).c_str()
@@ -611,17 +619,20 @@ class PickerPanel final : public StudioPopup {
         skin::round(m_swatch,23,172,55,49,8,m_sample?m_sample->packed():skin::button,skin::dim,.6f);
         if (!m_sample) skin::eyedropper(m_swatch,50,197,1.62f,skin::lavender);
         bool canApply=m_sample && count;
+        bool canTrigger=canApply && ui && selected;
         bool canUndo=colorEdit().canUndo(editor);
         auto remembered=m_sample?colors().get(*m_sample):nullptr;
         bool pinned=remembered && remembered->has(picker::palette::Flag::Pin);
         bool favorite=remembered && remembered->has(picker::palette::Flag::Favorite);
         m_apply.item->setEnabled(canApply);
+        m_trigger.item->setEnabled(canTrigger);
         m_undo.item->setEnabled(canUndo);
         m_copy.item->setEnabled(m_sample.has_value());
         m_pin.item->setEnabled(m_sample.has_value());
         m_favorite.item->setEnabled(m_sample.has_value());
         m_optimize.item->setEnabled(count>=2);
         paint(m_apply,canApply?skin::lavender:skin::button,canApply?skin::surface:skin::dim);
+        paint(m_trigger,canTrigger?skin::mint:skin::button,canTrigger?skin::surface:skin::dim);
         paint(m_undo,skin::panel,canUndo?skin::bright:skin::dim);
         paint(m_copy,skin::button,m_sample?skin::bright:skin::dim);
         paint(m_pin,pinned?0x493268:skin::button,m_sample?skin::bright:skin::dim,pinned);
@@ -718,13 +729,25 @@ class PickerPanel final : public StudioPopup {
         auto layer=currentEditor();
         auto result=colorEdit().apply(layer?layer->m_editorUI:nullptr,layer,m_part,m_mode,*m_sample);
         if (result.failure) { status(result.failure,skin::warn); return; }
-        auto reply=result.channel ? fmt::format("Canal {}: {} aplicados",result.channel,result.changed)
+        auto reply=result.defaultWhite ? fmt::format("Blanco predeterminado del juego: {} aplicados",result.changed)
+            : result.channel ? fmt::format("Canal {}: {} aplicados",result.channel,result.changed)
             : fmt::format("HSV: {} ajustados",result.changed);
         if (result.approximate) reply+=fmt::format(" / {} aproximados",result.approximate);
         if (result.skipped) reply+=fmt::format(" / {} omitidos",result.skipped);
         status(reply,skin::mint);
         refresh();
         updatePreview();
+    }
+    void onTrigger(CCObject*) {
+        if (!m_sample) return;
+        auto layer=currentEditor();
+        auto result=colorEdit().applyWithTrigger(layer?layer->m_editorUI:nullptr,layer,m_part,m_mode,*m_sample);
+        if (result.failure) {status(result.failure,skin::warn);return;}
+        auto reply=fmt::format("Trigger {} en X + 30 · canal {} · {} objetos",
+            m_mode==Mode::HSV?"HSV":"Color",result.channel,result.changed);
+        if (result.skipped) reply+=fmt::format(" / {} omitidos",result.skipped);
+        status(reply,skin::mint);
+        refresh();updatePreview();
     }
     void onUndo(CCObject*) {
         if (auto layer=currentEditor()) {
@@ -776,14 +799,11 @@ class PickerPanel final : public StudioPopup {
         m_zoom=label("",418,71,7.4f);
         chip("+",446,71,20,17,menu_selector(PickerPanel::onPlus));
         chip("Ajustar",488,71,50,17,menu_selector(PickerPanel::onFit));
-        m_status=label("",22,29,8.6f,skin::dim,true);
+        m_status=label("",22,29,7.5f,skin::dim,true);
+        m_trigger=chip("Trigger",316,29,78,21,menu_selector(PickerPanel::onTrigger));
         m_undo=chip("Revertir",399,29,61,21,menu_selector(PickerPanel::onUndo));
         m_apply=chip("Aplicar",475,29,75,21,menu_selector(PickerPanel::onApply));
-        auto stored=Mod::get()->getSavedValue<int64_t>("last-rgb",-1);
-        if (stored>=0 && stored<=0xFFFFFF) {
-            m_sample=RGB::fromPacked(static_cast<unsigned>(stored));
-            if (!colors().get(*m_sample)) { colors().record(*m_sample,picker::palette::Source::Unknown); saveCatalog(); }
-        }
+        m_sample=RGB{255,255,255};
         status("Clic para tomar el color. Esc cancela el gotero.");
         refresh();
         updatePreview(true);
@@ -1153,10 +1173,12 @@ class $modify(EditorToolsPlayer,PlayerObject) {
 };
 
 class $modify(EditorToolsLayer,LevelEditorLayer) {
+    struct Fields {bool primePreview=false;};
     bool init(GJGameLevel* level,bool noUI) {
         if (!LevelEditorLayer::init(level,noUI)) return false;
         if (!noUI) picker::compat::repairLassoShader(m_editorUI);
         if (!noUI) picker::props::Overlay::sync(this);
+        m_fields->primePreview=!noUI;
         return true;
     }
     void removeObject(GameObject* obj,bool noUndo) {
@@ -1171,6 +1193,10 @@ class $modify(EditorToolsLayer,LevelEditorLayer) {
         if (auto t=picker::studio::Transport::from(this);t && t->locked()) {
             t->visibilityFromCamera([&]{LevelEditorLayer::updateVisibility(dt);});
         } else LevelEditorLayer::updateVisibility(dt);
+        if (m_fields->primePreview && this==LevelEditorLayer::get() && m_background && editorAlive(m_editorUI)) {
+            m_fields->primePreview=false;
+            if (m_playbackMode==PlaybackMode::Not && m_previewMode) updateEditorMode();
+        }
         picker::props::Overlay::afterVisibility(this);
     }
     void updateDebugDraw() {

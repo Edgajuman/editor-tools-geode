@@ -1,5 +1,6 @@
 namespace tools_ui {
 #include "PaletteDetail.inl"
+#include "SelectionQuickMenu.inl"
 
 class PalettePreview final : public WorkspacePopup {
     using Record=picker::editor::ObjectRecord;
@@ -645,12 +646,13 @@ public:
             if (input.button!=Mouse::Button::Right) return false;
             if (input.action==Mouse::Action::Release) return std::exchange(captured,false);
             captured=false;
+            if (SelectionActionsPopup::dismiss()) return captured=true;
             auto l=LevelEditorLayer::get();
             if (!liveEditor(l) || !editorAlive(l->m_editorUI) || hasNativeEditorPopup(l->m_editorUI) ||
                 ChildPopup::isOpen() || PickerPanel::isOpen()) return false;
             auto ui=l->m_editorUI;
             auto item=underCursor(ui,geode::cocos::getMousePos());
-            if (!item) return false;
+            if (!item) return captured=SelectionActionsPopup::open(l);
             bool saved=ui->m_customObjectButtonArray && ui->m_customObjectButtonArray->containsObject(item);
             int id=item->m_objectID;
             if (!saved && id<=0) return false;

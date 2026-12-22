@@ -1,0 +1,10 @@
+The SVG tracing, geometry planning, native-shape serialization, and preview code
+in this directory is derived from the GIF Import feature of Paimbnails.
+
+Upstream: https://github.com/FlozWerDev/Paimbnails/tree/main/src/features/gif-import
+Copyright (c) 2026 FlozWerDev
+License: MIT; see resources/Paimbnails-MIT.txt.
+
+The OpenVector command-line engine is not bundled. The mod can download the
+Windows x64 OpenVector 0.1.6 package on demand from the npm registry, verify its
+published SHA-512 integrity, and install it in the mod's save directory.

@@ -800,47 +800,370 @@ public:
     }
 };
 
+class Trigger3DPanel final : public WorkspacePopup {
+    using Extrusion=picker::studio::trigger3d::Extrusion;
+    std::array<unsigned,3> palette{0x8970bf,0x635693,0xa6abed};
+    static constexpr std::array<float,6> faceLight{1.f,.91f,.67f,.92f,.78f,1.f};
+    WeakRef<LevelEditorLayer> owner;
+    Chip modeButton,loopButton,touchButton;
+    Chip materialMode;
+    std::array<Chip,3> materialButtons{};
+    WeakRef<geode::ColorPickPopup> materialPicker;
+    TextInput *seconds=nullptr,*turns=nullptr,*quality=nullptr,*depth=nullptr;
+    CCLabelTTF* status=nullptr;
+    CCDrawNode* preview=nullptr;
+    Vec size{30,30};
+    Vec offset{};
+    Extrusion silhouette;
+    bool captured=false,originalMaterial=false;
+    unsigned mode=0;
+    bool loop=false,touch=false;
+    float elapsed=0;
+    struct Settings { double seconds, depth; unsigned turns, samples; };
+    Settings read() const {
+        return {number(seconds,2.,.25,30.),number(depth,30.,1.,600.),
+            unsigned(std::lround(number(turns,1.,1.,8.))),unsigned(std::lround(number(quality,16.,8.,48.)))};
+    }
+    unsigned materialColor(picker::studio::trigger3d::Face const& face) const {
+        auto i=face.material;
+        bool original=originalMaterial && face.sourceColor!=picker::studio::trigger3d::noSourceColor;
+        auto rgb=RGB::fromPacked(original?face.sourceColor:palette[std::min(i,2u)]);
+        if (original || i>=2) {
+            auto shade=[&](unsigned v){return static_cast<unsigned char>(std::lround(v*faceLight[i]));};
+            rgb={shade(rgb.r),shade(rgb.g),shade(rgb.b)};
+        }
+        return rgb.packed();
+    }
+    void refreshMaterials() {
+        materialMode.item->setVisible(mode==2);
+        materialMode.text->setString(originalMaterial?"Arte original":"Personalizado");
+        paint(materialMode,originalMaterial?0x493268:skin::button,skin::bright,originalMaterial);
+        for (unsigned i=0;i<materialButtons.size();++i) {
+            auto chip=materialButtons[i];chip.item->setVisible(mode==2 && !originalMaterial);
+            auto rgb=RGB::fromPacked(palette[i]);
+            paint(chip,palette[i],299*rgb.r+587*rgb.g+114*rgb.b>150000?0x181321:0xffffff);
+        }
+    }
+    void pickMaterial(CCObject* sender) {
+        auto i=static_cast<unsigned>(static_cast<CCNode*>(sender)->getTag());
+        if (mode!=2 || originalMaterial || i>=palette.size() || materialPicker.lock()) return;
+        auto popup=geode::ColorPickPopup::create(picker::editor::native(RGB::fromPacked(palette[i])));
+        if (!popup) return;
+        materialPicker=WeakRef<geode::ColorPickPopup>(popup);
+        popup->setCallback([self=WeakRef<Trigger3DPanel>(this),i](ccColor4B const& color) {
+            if (auto p=self.lock()) {
+                p->palette[i]=RGB{color.r,color.g,color.b}.packed();
+                p->refreshMaterials();p->previewTick(0);
+            }
+        });
+        popup->show();
+    }
+    void changeMaterial(CCObject*) {
+        originalMaterial=!originalMaterial;captured=false;silhouette={};
+        refreshMaterials();captureSilhouette();previewTick(0);
+    }
+    void captureSilhouette() {
+        if (captured) return;
+        auto level=owner.lock();
+        std::string error;
+        auto image=picker::art::selection(level.data(),error,192);
+        if (!image) {bounded(status,error,496);return;}
+        offset={image->origin.x+image->size.x*.5,image->origin.y+image->size.y*.5};
+        size=image->size;
+        for (auto resolution:{56u,40u,28u,20u,14u}) {
+            auto mesh=picker::studio::trigger3d::alphaSilhouette(image->rgba,image->w,image->h,resolution,size.x,size.y,originalMaterial);
+            if (mesh.faces.empty() || mesh.faces.size()>150 || mesh.vertices.size()>220) continue;
+            silhouette=std::move(mesh);
+            captured=true;
+            bounded(status,fmt::format("{} caras · {} vértices · huecos conservados según la resolución.",silhouette.faces.size(),silhouette.vertices.size()),496);
+            return;
+        }
+        bounded(status,"No se pudo extruir una silueta dentro del presupuesto. Selecciona una parte.",496);
+    }
+    void previewTick(float dt) {
+        auto s=read();
+        elapsed+=std::clamp(dt,0.f,.1f);
+        auto phase=std::fmod(elapsed/s.seconds,1.);
+        preview->clear();
+        auto zoom=112./std::max({size.x,size.y,mode==2?s.depth:0.,30.});
+        auto point=[&](double x,double y){return CCPoint{float(370+x*zoom),float(144+y*zoom)};};
+        if (mode==2) {
+            auto mesh=picker::studio::trigger3d::project(silhouette,s.depth,phase);
+            for (auto i:picker::studio::trigger3d::visibleFaces(silhouette,mesh)) {
+                auto const& face=silhouette.faces[i];
+                auto const& f=face.ids;
+                CCPoint corners[4];unsigned j=0;
+                for (auto k:{f[0],f[1],f[3],f[2]}) corners[j++]=point(mesh[k].x,mesh[k].y);
+                preview->drawPolygon(corners,4,skin::ink(materialColor(face)),0.f,skin::ink(skin::bright));
+            }
+        } else {
+            auto f=picker::studio::trigger3d::flatScale(phase),x=size.x*.5*(mode==0?f:1.),y=size.y*.5*(mode==1?f:1.);
+            CCPoint p[]{point(-x,-y),point(x,-y),point(x,y),point(-x,y)};
+            preview->drawPolygon(p,4,skin::ink(0x635693),1,skin::ink(skin::lavender));
+        }
+    }
+    void cycle(CCObject*) {
+        mode=(mode+1)%3;elapsed=0;
+        modeButton.text->setString(std::array{"Giro horizontal · Scale","Giro vertical · Scale","Prisma · Gradient"}[mode]);
+        refreshMaterials();
+        if (mode==2) captureSilhouette();
+        else bounded(status,"Scale conserva los objetos y usa un pivote común.",496);
+    }
+    void toggleLoop(CCObject*) {loop=!loop;loopButton.text->setString(loop?"Bucle: infinito":"Bucle: no");}
+    void toggleTouch(CCObject*) {touch=!touch;touchButton.text->setString(touch?"Inicio: al tocar":"Inicio: al pasar");}
+    void generate(CCObject*) {
+        using namespace paimon::gifimport;
+        auto keep=owner.lock();
+        auto layer=keep.data();
+        auto fail=[&](std::string const& msg){bounded(status,msg,496);};
+        auto selected=selection(layer);
+        if (!layer || layer!=LevelEditorLayer::get() || layer->m_playbackMode!=PlaybackMode::Not || selected.empty()) {
+            fail("Selecciona objetos y detén el playtest antes de generar.");return;
+        }
+        auto config=read();
+        auto box=selected.front()->boundingBox();
+        double left=box.getMinX(),right=box.getMaxX(),bottom=box.getMinY(),top=box.getMaxY();
+        for (auto o:selected) {
+            auto b=o->boundingBox();
+            left=std::min(left,double(b.getMinX()));right=std::max(right,double(b.getMaxX()));
+            bottom=std::min(bottom,double(b.getMinY()));top=std::max(top,double(b.getMaxY()));
+            if (mode<2 && o->m_groupCount>=groupLimit) {fail("Un objeto ya alcanzó el máximo de grupos de GD.");return;}
+        }
+        Vec pivot{(left+right)*.5,(bottom+top)*.5};
+        if (mode==2) {
+            captureSilhouette();
+            if (!captured) return;
+        }
+        Vec origin=mode==2?Vec{offset.x+(right-left)+config.depth+50.,offset.y}:pivot;
+        if (!std::isfinite(origin.x+origin.y) || origin.x<0 || origin.x>1890000 || std::abs(origin.y)>1890000 ||
+            right-left>20000 || top-bottom>20000) {fail("Mueve la selección a un área válida del editor.");return;}
+        GroupSlots slots(layer);
+        int root=slots.take(),target=mode<2?slots.take():0,centerId=mode<2?slots.take():0;
+        std::vector<int> vertices(mode==2?silhouette.vertices.size():0);
+        if (mode==2) for (auto& v:vertices) v=slots.take();
+        if (!root || (mode<2 && (!target || !centerId)) || (mode==2 && (vertices.empty() || !vertices.back()))) {fail("No quedan grupos libres.");return;}
+        std::string data;
+        unsigned count=0,columns=0;
+        auto x=std::max(1.,left-24.),y=top+44.;
+        auto row=[&](){return y+7.+double(columns++%25)*7.;};
+        auto append=[&](std::string str){data+=str;++count;};
+        auto spawn=[&](int group,int parent,double delay,bool touchStart=false) {
+            append(fmt::format("1,1268,2,{:.8g},3,{:.8g},51,{},63,{:.8f}{}{};",x,row(),group,delay,
+                parent?fmt::format(",57,{},62,1,87,1",parent):std::string{},touchStart?",11,1":""));
+        };
+        spawn(root,0,0.,touch);
+        auto anchor=[&](int id,double px,double py) {
+            appendSerializedGradientAnchor(data,float(px),float(py),211,1011,id);++count;
+        };
+        auto alpha=[&](int id) {
+            append(fmt::format("1,1007,2,0,3,{:.8g},35,0,51,{};",row(),id));
+        };
+        auto live=layer->m_effectManager;
+        auto saved=layer->m_levelSettings?layer->m_levelSettings->m_effectManager:nullptr;
+        std::vector<int> gradients(mode==2?silhouette.faces.size():0);
+        struct Material {int channel=0;ColorAction* definition=nullptr;ColorAction* active=nullptr;};
+        std::map<unsigned,Material> materials;
+        std::vector<int> faceChannels(silhouette.faces.size());
+        auto meshAt=[&](double phase){return picker::studio::trigger3d::project(silhouette,config.depth,phase);};
+        auto gradient=[&](unsigned slot,int face,int group) {
+            if (face>=0) {
+                auto const& f=silhouette.faces[face];
+                auto channel=faceChannels[face];
+                appendSerializedGradientTrigger(data,float(x),float(row()),gradients[slot],channel,channel,
+                    vertices[f.ids[0]],vertices[f.ids[1]],vertices[f.ids[2]],vertices[f.ids[3]],GradientBlendMode::Normal,kGradLayerB1,group,0.f);
+            } else appendSerializedGradientDisable(data,float(x),float(row()),gradients[slot],group);
+            ++count;
+        };
+        if (mode<2) {anchor(centerId,pivot.x,pivot.y);alpha(centerId);}
+        else {
+            if (!live || !saved) {fail("No se pudo preparar los colores de las caras.");return;}
+            std::bitset<1000> usedIds;
+            for (unsigned i=0;layer->m_objects && i<layer->m_objects->count();++i)
+                if (auto g=typeinfo_cast<GradientTriggerObject*>(layer->m_objects->objectAtIndex(i));g && g->m_gradientID>0 && g->m_gradientID<1000) usedIds.set(g->m_gradientID);
+            auto usedColors=picker::editor::channelUsage(layer);
+            int next=1;
+            for (auto& gradientId:gradients) {
+                while (next<1000 && usedIds.test(next)) ++next;
+                if (next==1000) {fail("No hay suficientes IDs de gradiente libres.");return;}
+                gradientId=next++;
+            }
+            for (unsigned i=0;i<silhouette.faces.size();++i) {
+                auto color=materialColor(silhouette.faces[i]);
+                auto [it, fresh]=materials.try_emplace(color);
+                auto& material=it->second;
+                if (!fresh) {faceChannels[i]=material.channel;continue;}
+                auto id=picker::freeChannel(usedColors,1);
+                if (!id) {fail("No hay suficientes canales de color.");return;}
+                material.channel=faceChannels[i]=id;picker::reserve(usedColors,id);
+                auto rgb=picker::editor::native(RGB::fromPacked(color));
+                material.definition=ColorAction::create(rgb,false,-1);
+                material.active=live==saved?material.definition:ColorAction::create(rgb,false,-1);
+                if (!material.definition || !material.active) {fail("No se pudo preparar la paleta de caras.");return;}
+            }
+            auto initial=meshAt(0);
+            for (unsigned i=0;i<vertices.size();++i) {anchor(vertices[i],origin.x+initial[i].x,origin.y+initial[i].y);alpha(vertices[i]);}
+        }
+        unsigned steps=mode<2?4:std::clamp((config.samples+3)/4*4,8u,48u);
+        unsigned cycles=loop?1:config.turns;
+        if (mode==2 && std::size_t(steps)*cycles*(vertices.size()+gradients.size()+1)>12000) {
+            fail("La silueta produciría demasiados triggers. Reduce muestras o vueltas, o activa bucle.");return;
+        }
+        double stepTime=config.seconds/steps;
+        std::vector<int> displayed(gradients.size(),-1);
+        auto facesAt=[&](std::span<picker::studio::trigger3d::Vertex const> pose,int group,bool force) {
+            auto order=picker::studio::trigger3d::visibleFaces(silhouette,pose);
+            for (unsigned j=0;j<displayed.size();++j) {
+                int face=j<order.size()?int(order[j]):-1;
+                if (face!=displayed[j] || (force && face>=0) || (loop && force && face<0)) gradient(j,face,group);
+                displayed[j]=face;
+            }
+        };
+        for (unsigned i=0;i<steps*cycles;++i) {
+            int group=i==0?root:slots.take();
+            if (!group) {fail("No quedan grupos para la secuencia.");return;}
+            if (i) spawn(group,root,i*stepTime);
+            if (mode<2) {
+                bool divide=i%2==0;
+                double f=1./picker::studio::trigger3d::flatScale(.25);
+                append(fmt::format("1,2067,2,{:.8g},3,{:.8g},10,{:.8f},51,{},71,{},150,{:.8f},151,{:.8f},{},57,{},62,1,87,1;",
+                    x,row(),stepTime,target,centerId,mode==0?f:1.,mode==1?f:1.,divide?(mode==0?"153,1":"154,1"):"153,0",group));
+            } else {
+                auto current=meshAt(double(i%steps)/steps),next=meshAt(double((i+1)%steps)/steps);
+                facesAt(current,group,i==0);
+                for (unsigned j=0;j<vertices.size();++j) {
+                    auto dx=std::lround(next[j].x)-std::lround(current[j].x);
+                    auto dy=std::lround(next[j].y)-std::lround(current[j].y);
+                    if (!dx && !dy) continue;
+                    append(fmt::format("1,901,2,{:.8g},3,{:.8g},10,{:.8f},28,{},29,{},393,1,51,{},57,{},62,1,87,1;",
+                        x,row(),stepTime,dx,dy,vertices[j],group));
+                }
+            }
+        }
+        if (loop) spawn(root,root,steps*stepTime);
+        else if (mode==2) {
+            auto final=slots.take();
+            if (!final) {fail("No queda un grupo para cerrar la secuencia.");return;}
+            spawn(final,root,steps*cycles*stepTime);
+            auto mesh=meshAt(0);
+            facesAt(mesh,final,false);
+        }
+        auto created=layer->createObjectsFromString(NativeString(data.c_str()),true,true);
+        if (!created || created->count()!=count) {rollback(layer,created);fail("GD no creó todos los triggers. Se revirtió el lote.");return;}
+        auto undo=UndoObject::createWithArray(created,UndoCommand::Paste);
+        if (!undo) {rollback(layer,created);fail("No fue posible preparar Deshacer.");return;}
+        if (mode<2) {
+            auto ui=layer->m_editorUI;
+            ui->createUndoObject(UndoCommand::Transform,true);
+            for (auto obj:selected) obj->addToGroup(target);
+            if (std::ranges::any_of(selected,[&](auto obj){return !member(obj,target);})) {
+                for (auto obj:selected) if (member(obj,target)) obj->removeFromGroup(target);
+                rollback(layer,created);layer->recreateGroups();fail("No se pudo asignar el grupo de Scale.");return;
+            }
+        } else for (auto const& [color,material]:materials) {
+            auto rgb=RGB::fromPacked(color);
+            picker::editor::installColor(saved,material.definition,material.channel,rgb);
+            if (live!=saved) picker::editor::installColor(live,material.active,material.channel,rgb);
+        }
+        layer->addToUndoList(undo,false);layer->recreateGroups();layer->dirtifyTriggers();
+        onClose(nullptr);
+        Notification::create(fmt::format("{} objetos nativos; sin keyframes.",count),NotificationIcon::Success)->show();
+    }
+    bool init() override {
+        if (!surface(535,320,"Trigger Rotate 3D","SCALE CON PIVOTE   /   PRISMA CON VÉRTICES",skin::lavender)) return false;
+        help(GuidePage::Studio,Tool::Rotate3D);
+        auto layer=LevelEditorLayer::get();owner=WeakRef<LevelEditorLayer>(layer);
+        auto selected=selection(layer);
+        if (selected.empty()) {label("Selecciona objetos antes de abrir la herramienta.",25,175,11,skin::warn,true);return true;}
+        auto box=selected.front()->boundingBox();
+        auto left=box.getMinX(),right=box.getMaxX(),bottom=box.getMinY(),top=box.getMaxY();
+        for (auto obj:selected) {
+            auto b=obj->boundingBox();
+            left=std::min(left,b.getMinX());right=std::max(right,b.getMaxX());
+            bottom=std::min(bottom,b.getMinY());top=std::max(top,b.getMaxY());
+        }
+        size={right-left,top-bottom};
+        skin::round(m_background,15,58,197,180,9,skin::panel,skin::border);
+        skin::round(m_background,221,58,298,180,9,skin::panel,skin::border);
+        modeButton=chip("Giro horizontal · Scale",113,219,176,22,menu_selector(Trigger3DPanel::cycle));
+        label("Segundos / vuelta",25,187,8,skin::dim,true);seconds=input(165,187,60,"2");
+        label("Vueltas",25,162,8,skin::dim,true);turns=input(165,162,60,"1");
+        label("Muestras del prisma",25,137,8,skin::dim,true);quality=input(165,137,60,"16");
+        label("Profundidad",25,112,8,skin::dim,true);depth=input(165,112,60,"30");
+        loopButton=chip("Bucle: no",66,80,84,20,menu_selector(Trigger3DPanel::toggleLoop));
+        touchButton=chip("Inicio: al pasar",157,80,90,20,menu_selector(Trigger3DPanel::toggleTouch));
+        label("PROYECCIÓN",370,222,8.5f,skin::dim);
+        materialMode=chip("Personalizado",470,72,88,19,menu_selector(Trigger3DPanel::changeMaterial));
+        for (unsigned i=0;i<materialButtons.size();++i) {
+            auto& material=materialButtons[i];
+            material=chip(std::array{"Frente","Reverso","Laterales"}[i],254.f+62.f*i,72,57,19,menu_selector(Trigger3DPanel::pickMaterial));
+            material.item->setTag(int(i));
+        }
+        refreshMaterials();
+        preview=CCDrawNode::create();m_mainLayer->addChild(preview,1);
+        status=label("Scale conserva los objetos. Prisma extruye su silueta y se genera al lado.",25,25,8,skin::dim,true);
+        primary(chip("Generar triggers",404,40,163,22,menu_selector(Trigger3DPanel::generate)),skin::mint);
+        previewTick(0);schedule(schedule_selector(Trigger3DPanel::previewTick),1.f/30.f);return true;
+    }
+public:
+    static void open() {
+        auto node=new Trigger3DPanel;
+        if (!node->init()) {delete node;return;}
+        node->autorelease();node->setID("akiomae.editor-tools/trigger-rotate-3d");node->activate();
+    }
+};
+
 class OnionLayersPanel final : public WorkspacePopup {
-    static constexpr unsigned rowsCount=7,layersCount=100;
+    static constexpr unsigned rowsCount=7;
     LayerOpacity* controller=nullptr;
     std::array<Slider*,rowsCount> sliders{};
     std::array<CCLabelTTF*,rowsCount> labels{},values{};
     Chip active;
     CCLabelTTF *pageText=nullptr,*status=nullptr;
+    TextInput* jumpInput=nullptr;
     unsigned page=0;
+    static constexpr unsigned maxPage=(0x7fffffffu-rowsCount+1)/rowsCount;
     void refresh() {
         auto enabled=controller->enabled();
         active.text->setString(enabled?"Onion preview: activo":"Onion preview: apagado");
         paint(active,enabled?0x493268:skin::button,skin::bright,enabled);
-        auto pages=(layersCount+rowsCount-1)/rowsCount;
-        page=std::min(page,pages-1);
-        pageText->setString(fmt::format("Capas {}–{}   /   pagina {}/{}",page*rowsCount,std::min(layersCount-1,(page+1)*rowsCount-1),page+1,pages).c_str());
+        page=std::min(page,maxPage);
+        auto first=static_cast<unsigned long long>(page)*rowsCount;
+        auto last=std::min<unsigned long long>(0x7fffffffULL,first+rowsCount-1);
+        pageText->setString(fmt::format("Capas {}–{}",first,last).c_str());
+        jumpInput->setString(std::to_string(first).c_str());
         for (unsigned i=0;i<rowsCount;++i) {
-            auto layer=page*rowsCount+i;
-            labels[i]->setString(fmt::format("Capa {}",layer).c_str());
+            auto layer=static_cast<int>(first+i);
+            labels[i]->setString(fmt::format("Capa {}",static_cast<unsigned long long>(first)+i).c_str());
             auto amount=controller->opacity(layer);
             sliders[i]->setValue(amount);sliders[i]->setVisible(enabled);
             values[i]->setString(fmt::format("{}%",int(std::lround(amount*100))).c_str());
         }
-        bounded(status,"Vista previa temporal: no modifica el nivel ni su gameplay; se restaura al salir del editor.",500);
+        bounded(status,"Vista previa del editor: no modifica el gameplay. Sin limite artificial de capa.",500);
     }
     void toggle(CCObject*) {controller->setEnabled(!controller->enabled());refresh();}
     void seek(CCObject* sender) {
         auto row=static_cast<unsigned>(static_cast<CCNode*>(sender)->getTag());
         if (row>=rowsCount || !controller->enabled()) return;
         auto amount=sliders[row]->getValue();
-        controller->setOpacity(page*rowsCount+row,amount);
+        controller->setOpacity(static_cast<int>(static_cast<unsigned long long>(page)*rowsCount+row),amount);
         values[row]->setString(fmt::format("{}%",int(std::lround(amount*100))).c_str());
     }
     void previous(CCObject*) {if(page) --page;refresh();}
-    void next(CCObject*) {if((page+1)*rowsCount<layersCount) ++page;refresh();}
+    void next(CCObject*) {if(page<maxPage) ++page;refresh();}
+    void jump(CCObject*) {
+        auto target=number(jumpInput,static_cast<double>(page)*rowsCount,0.,2147483647.);
+        page=static_cast<unsigned>(target)/rowsCount;
+        refresh();
+    }
     bool init() override {
         controller=LayerOpacity::from(LevelEditorLayer::get());
         if (!controller) return false;
         if (!surface(555,338,"Capas onion","OPACIDAD DE CAPAS NATIVAS   /   VISTA PREVIA NO DESTRUCTIVA",0x7bead0)) return false;
         help(GuidePage::Studio,Tool::OnionLayers);
         active=chip("",152,267,245,22,menu_selector(OnionLayersPanel::toggle));
-        pageText=label("",430,267,9.f,skin::mint);
+        pageText=label("",328,267,9.f,skin::mint);
+        jumpInput=input(426,267,61,"0",true);
+        chip("Ir",510,267,34,19,menu_selector(OnionLayersPanel::jump));
         skin::round(m_background,12,52,531,198,9,skin::panel,skin::border,.4f);
         for (unsigned i=0;i<rowsCount;++i) {
             auto y=222.f-float(i)*24.f;

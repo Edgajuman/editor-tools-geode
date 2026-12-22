@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Timeline.hpp"
+#include <array>
 
 namespace picker::workspace {
 using timeline::Frame;
@@ -13,6 +14,25 @@ inline double duration(double seconds) {
 
 struct Switch {double time=0.;std::size_t frame=0;bool visible=false;};
 struct Clip {double start=0.,length=.2;double end() const {return start+length;}};
+struct SpeedCurve {
+    std::array<double,3> points{1.,1.,1.};
+    double timeFactor() const {
+        auto rate=[](double v){return std::isfinite(v)?std::clamp(v,.25,4.):1.;};
+        auto segment=[](double a,double b){
+            auto delta=b-a;
+            // Integrate seconds per unit of clip progress, with a linear speed ramp.
+            return std::abs(delta)<1.e-8?.5/a:.5*std::log1p(delta/a)/delta;
+        };
+        return segment(rate(points[0]),rate(points[1]))+segment(rate(points[1]),rate(points[2]));
+    }
+};
+inline void retime(std::span<Clip> clips,std::size_t picked,double seconds) {
+    if (picked>=clips.size()) return;
+    auto next=duration(seconds);
+    auto delta=next-clips[picked].length;
+    clips[picked].length=next;
+    for (auto j=picked+1;j<clips.size();++j) clips[j].start+=delta;
+}
 struct Film {
     std::vector<double> starts,ends;
     std::vector<Switch> switches;
@@ -27,7 +47,7 @@ struct Film {
     }
 };
 
-inline Film arrange(std::span<Clip const> clips,bool holdLast,bool showFirst=false) {
+inline Film arrange(std::span<Clip const> clips,bool holdLast,bool showFirst=false,bool loop=false) {
     Film out;out.showFirst=showFirst;
     for (std::size_t i=0;i<clips.size();++i) {
         auto start=std::isfinite(clips[i].start)?std::max(out.end,clips[i].start):out.end;
@@ -35,7 +55,7 @@ inline Film arrange(std::span<Clip const> clips,bool holdLast,bool showFirst=fal
         out.switches.push_back({start,i,true});
         out.end=start+duration(clips[i].length);
         out.ends.push_back(out.end);
-        if (i+1!=clips.size() || !holdLast) out.switches.push_back({out.end,i,false});
+        if (i+1!=clips.size() || (!holdLast && !loop)) out.switches.push_back({out.end,i,false});
     }
     return out;
 }

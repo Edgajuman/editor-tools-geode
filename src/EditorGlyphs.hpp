@@ -9,7 +9,7 @@ namespace picker::glyphs {
 using namespace geode::prelude;
 enum class Icon { Dropper, Optimize, Keyframe, Physics, Object, Pattern, Rhythm, Inspect, Template, Bend,
     Ribbon, Reference, PackX, Batch, Onion, Layers, PackY, Workspace, Lock, Unlock, Play, Pause, Stop,
-    Previous, Next, Gear, ZoomIn, ZoomOut, Record, Preview, Eye, Remove };
+    Previous, Next, Gear, ZoomIn, ZoomOut, Record, Preview, Eye, Remove, Detach, ThreeD };
 
 inline void paint(CCDrawNode* art,Icon icon,CCPoint center,float size,ccColor4F ink,ccColor4F accent) {
     auto p=[&](float x,float y) {return CCPoint{center.x+x*size,center.y+y*size};};
@@ -101,6 +101,14 @@ inline void paint(CCDrawNode* art,Icon icon,CCPoint center,float size,ccColor4F 
         case Icon::Remove:
             trace({{-.28f,.20f},{-.22f,-.36f},{.22f,-.36f},{.28f,.20f}});
             line(-.35f,.26f,.35f,.26f);line(-.12f,.38f,.12f,.38f);line(0,.12f,0,-.22f);break;
+        case Icon::Detach:
+            trace({{-.36f,.18f},{-.19f,.35f},{-.01f,.35f},{.09f,.25f}});
+            trace({{.36f,-.18f},{.19f,-.35f},{.01f,-.35f},{-.09f,-.25f}});
+            line(-.24f,-.24f,.24f,.24f);line(.17f,.24f,.24f,.24f);line(.24f,.17f,.24f,.24f);break;
+        case Icon::ThreeD:
+            trace({{-.34f,-.18f},{0,-.36f},{.34f,-.18f},{0,0},{-.34f,-.18f}});
+            trace({{-.34f,-.18f},{-.34f,.20f},{0,.40f},{0,0}});
+            trace({{0,.40f},{.34f,.20f},{.34f,-.18f}});line(0,0,.34f,.20f);break;
     }
 }
 

@@ -3,15 +3,15 @@
   "gd": { "win": "2.2091" },
   "id": "akiomae.editor-tools",
   "name": "Editor Tools",
-  "version": "v3.1.1",
+  "version": "v4.0.0",
   "developer": "Akiomae",
-  "description": "A creative Geometry Dash editor toolkit: grid alignment, color picking, optimization, curves, native keyframes, physics, patterns, references and trigger playback.",
+  "description": "A creative Geometry Dash editor toolkit with grid alignment, color tools, SVG art-to-object conversion, optimization, curves, native keyframes, physics, references, trigger inspection and projected 2.5D animation tools.",
   "links": {
     "source": "https://github.com/Edgajuman/editor-tools-geode"
   },
   "tags": ["editor", "utility", "interface"],
   "incompatibilities": { "akiomae.color-picker": { "version": ">=1.0.0", "breaking": true } },
-  "resources": { "files": ["resources/Paimbnails-MIT.txt"] },
+  "resources": { "files": ["resources/Paimbnails-MIT.txt", "src/vendor/paim/svg/NOTICE.txt"] },
   "settings": {
     "open-picker": {
       "name": "Open Editor Tools",
@@ -42,12 +42,13 @@
     "quick-batch-inspector": { "name": "Pin batch inspector", "type": "bool", "default": false },
     "quick-onion-layers": { "name": "Pin editor layer opacity", "type": "bool", "default": false },
     "quick-reference-layers": { "name": "Pin reference layers", "type": "bool", "default": false },
-    "quick-art-converter": { "name": "Pin art converter (Beta)", "type": "bool", "default": false },
+    "quick-art-converter": { "name": "Pin art converter", "type": "bool", "default": false },
     "quick-frames": { "name": "Pin Frame by Frame", "type": "bool", "default": false },
     "quick-trigger-map": { "name": "Pin trigger connections", "type": "bool", "default": false },
     "quick-work-markers": { "name": "Pin work bookmarks", "type": "bool", "default": false },
     "quick-multitrack": { "name": "Pin multitrack timeline", "type": "bool", "default": false },
     "quick-selection-inspector": { "name": "Pin selection trigger inspector", "type": "bool", "default": false },
+    "quick-rotate-3d": { "name": "Pin Trigger Rotate 3D", "type": "bool", "default": false },
     "quick-single-frame": { "name": "Show floating Single Frame on animated objects", "type": "bool", "default": true },
     "transparent-trigger-drag": { "name": "See the canvas while adjusting Color and Alpha", "type": "bool", "default": true }
   }

@@ -1,0 +1,189 @@
+class SelectionQuickMenu final : public WorkspacePopup {
+    struct Type {int id;std::vector<WeakRef<GameObject>> objects;};
+    WeakRef<LevelEditorLayer> owner;
+    std::vector<Type> types;
+    static constexpr unsigned perPage=12;
+    std::array<Chip,perPage> cells{};
+    std::array<CCNode*,perPage> icons{};
+    CCLabelTTF *status=nullptr,*breadcrumb=nullptr;
+    int type=-1;
+    unsigned page=0;
+    EditorUI* editor() {
+        auto l=owner.lock();
+        if (!liveEditor(l.data()) || !editorAlive(l->m_editorUI) || l->m_playbackMode!=PlaybackMode::Not) return nullptr;
+        return l->m_editorUI;
+    }
+    std::size_t count() const {return type<0?types.size():types[type].objects.size();}
+    void refresh() {
+        auto pages=std::max<std::size_t>(1,(count()+perPage-1)/perPage);
+        page=std::min<unsigned>(page,unsigned(pages-1));
+        breadcrumb->setString((type<0?fmt::format("Tipos ({})  /  {} de {}",count(),page+1,pages):
+            fmt::format("Objeto #{}  /  {} instancias  /  {} de {}",types[type].id,count(),page+1,pages)).c_str());
+        for (unsigned i=0;i<perPage;++i) {
+            auto index=page*perPage+i;
+            auto& cell=cells[i];bool valid=index<count();
+            cell.item->setVisible(valid);cell.item->setEnabled(valid);
+            if (!valid) continue;
+            auto id=type<0?types[index].id:types[type].id;
+            if (icons[i]->getTag()!=id) {
+                icons[i]->setTag(id);
+                cut_ui::glyph(icons[i],id,24.f);
+            }
+            if (type<0) bounded(cell.text,fmt::format("#{}  ×{}",id,types[index].objects.size()),104);
+            else if (auto obj=types[type].objects[index].lock()) {
+                auto p=obj->getPosition();
+                bounded(cell.text,fmt::format("{} · {:.0f}, {:.0f}",index+1,p.x,p.y),104);
+            } else cell.text->setString("Ya no está en el nivel");
+        }
+    }
+    void pick(CCObject* sender) {
+        auto index=page*perPage+static_cast<CCNode*>(sender)->getTag();
+        if (index>=count()) return;
+        if (type<0) {type=int(index);page=0;refresh();return;}
+        auto ui=editor();
+        auto obj=types[type].objects[index].lock();
+        if (!ui || !obj || !ui->m_editorLayer->m_objects || !ui->m_editorLayer->m_objects->containsObject(obj.data())) {
+            status->setString("El objeto ya no está disponible.");return;
+        }
+        auto only=CCArray::create();only->addObject(obj.data());
+        ui->deselectAll();ui->selectObjects(only,true);
+        ui->centerCameraOnPoint(obj->getPosition());onClose(nullptr);
+    }
+    void navigate(CCObject* sender) {
+        auto action=static_cast<CCNode*>(sender)->getTag();
+        if (!action) {type=-1;page=0;}
+        else if (action>0 && (page+1)*perPage<count()) ++page;
+        else if (action<0 && page) --page;
+        refresh();
+    }
+public:
+    static CCMenuItem* nativeButton(CCNode* node,std::string_view id,int depth=6) {
+        if (!node || depth<0) return nullptr;
+        if (node->getID()==id) return typeinfo_cast<CCMenuItem*>(node);
+        auto children=node->getChildren();
+        for (unsigned i=0;children && i<children->count();++i)
+            if (auto button=nativeButton(static_cast<CCNode*>(children->objectAtIndex(i)),id,depth-1)) return button;
+        return nullptr;
+    }
+    static CCMenuItem* commandButton(EditorUI* ui,int command) {
+        if (command==0) return ui->m_rotateBtn;
+        if (command==1) return ui->m_freeMoveBtn;
+        if (command>=2 && command<=4) {
+            auto id=std::array{"scale-button","scale-xy-button","warp-button"}[command-2];
+            auto item=nativeButton(ui,id);
+            if (!item && ui->m_editButtonDict) item=typeinfo_cast<CCMenuItem*>(ui->m_editButtonDict->objectForKey(43+command));
+            return item;
+        }
+        if (command==5) return ui->m_editGroupBtn;
+        if (command==6) return ui->m_editObjectBtn;
+        if (command==7) return ui->m_copyBtn;
+        return nullptr;
+    }
+private:
+    bool init(LevelEditorLayer* layer) {
+        owner=WeakRef<LevelEditorLayer>(layer);
+        auto selected=layer->m_editorUI->getSelectedObjects();
+        if (!selected || !selected->count()) return false;
+        std::map<int,std::vector<WeakRef<GameObject>>> grouped;
+        for (unsigned i=0;i<selected->count();++i)
+            if (auto obj=typeinfo_cast<GameObject*>(selected->objectAtIndex(i))) grouped[obj->m_objectID].emplace_back(obj);
+        for (auto& [id,items]:grouped) types.push_back({id,std::move(items)});
+        if (types.empty() || !surface(560,344,"Selección del editor","OBJETOS POR TIPO   /   CONTROLES NATIVOS",skin::mint)) return false;
+        std::stable_sort(types.begin(),types.end(),[](auto const& a,auto const& b){return a.objects.size()>b.objects.size();});
+        breadcrumb=label("",25,268,10,skin::bright,true);
+        for (unsigned i=0;i<perPage;++i) {
+            auto x=80.f+(i%4)*133.f,y=231.f-(i/4)*52.f;
+            cells[i]=chip("",x,y,122,46,menu_selector(SelectionQuickMenu::pick));
+            cells[i].item->setTag(i);
+            auto holder=cells[i].text->getParent();
+            cells[i].text->setPositionY(10.f);
+            icons[i]=CCNode::create();icons[i]->setPosition({61,30});icons[i]->setTag(-1);
+            holder->addChild(icons[i],2);
+        }
+        for (int i=-1;i<=1;++i) {
+            auto c=chip(std::array{"<","Tipos",">"}[i+1],280.f+i*62.f,103,57,21,menu_selector(SelectionQuickMenu::navigate));
+            c.item->setTag(i);
+        }
+        status=label("Elige un tipo y luego una instancia para centrarla en el lienzo.",25,26,9,skin::dim,true);
+        refresh();return true;
+    }
+public:
+    static bool open(LevelEditorLayer* l) {
+        auto menu=new SelectionQuickMenu;
+        if (!menu->init(l)) {delete menu;return false;}
+        menu->autorelease();menu->setID("akiomae.editor-tools/selection-inspector");menu->activate();return true;
+    }
+};
+
+class SelectionActionsPopup final : public WorkspacePopup {
+    static inline SelectionActionsPopup* current=nullptr;
+    static constexpr float width=168,height=224;
+    WeakRef<LevelEditorLayer> owner;
+    void choose(CCObject* sender) {
+        auto action=static_cast<CCNode*>(sender)->getTag();
+        auto l=owner.lock();
+        if (!liveEditor(l.data()) || !editorAlive(l->m_editorUI) || l->m_playbackMode!=PlaybackMode::Not) {onClose(nullptr);return;}
+        if (action<0) {
+            Ref<SelectionActionsPopup> self(this);onClose(nullptr);
+            SelectionQuickMenu::open(l.data());return;
+        }
+        auto button=SelectionQuickMenu::commandButton(l->m_editorUI,action);
+        if (!button || !button->isEnabled()) return;
+        Ref<CCMenuItem> keep(button);
+        Ref<SelectionActionsPopup> self(this);
+        onClose(nullptr);keep->activate();
+    }
+    bool init(LevelEditorLayer* l) {
+        if (!prepare(width,height)) return false;
+        owner=WeakRef<LevelEditorLayer>(l);
+        setOpacity(0);
+        label("SELECCIÓN",12,height-13,8,skin::dim,true);
+        chip("×",width-13,height-13,18,17,menu_selector(SelectionActionsPopup::closeTap));
+        static constexpr std::array names{"Inspeccionar objetos","Rotar","Movimiento libre","Escala uniforme",
+            "Escala X / Y","Warp","Editar grupos","Editar objeto","Copiar"};
+        for (std::size_t i=0;i<names.size();++i) {
+            auto row=chip(names[i],width*.5f,height-34.f-float(i)*21.5f,width-15,18,menu_selector(SelectionActionsPopup::choose));
+            row.item->setTag(int(i)-1);
+            if (i==0) paint(row,skin::mint,skin::surface);
+            else {
+                auto button=SelectionQuickMenu::commandButton(l->m_editorUI,int(i)-1);
+                if (!button || !button->isEnabled()) {row.item->setEnabled(false);paint(row,skin::panel,skin::dim);}
+            }
+        }
+        return true;
+    }
+    bool ccTouchBegan(CCTouch* touch,CCEvent* event) override {
+        if (touch && !CCRectMake(0,0,width,height).containsPoint(m_mainLayer->convertToNodeSpace(touch->getLocation()))) {
+            Ref<SelectionActionsPopup> self(this);onClose(nullptr);return true;
+        }
+        return WorkspacePopup::ccTouchBegan(touch,event);
+    }
+    void onExit() override {
+        if (current==this) current=nullptr;
+        WorkspacePopup::onExit();
+    }
+public:
+    static bool dismiss() {
+        if (!current) return false;
+        Ref<SelectionActionsPopup> keep(current);keep->onClose(nullptr);return true;
+    }
+    static bool open(LevelEditorLayer* l) {
+        if (!picker::appearance::contextMenu() || !l || !l->m_editorUI || l->m_editorUI->m_isPaused ||
+            l->m_playbackMode!=PlaybackMode::Not || l->m_editorUI->m_uiHidden) return false;
+        auto selected=l->m_editorUI->getSelectedObjects();
+        if (!selected || !selected->count()) return false;
+        auto p=geode::cocos::getMousePos();auto win=CCDirector::get()->getWinSize();
+        if (p.y<l->m_editorUI->m_toolbarHeight+3 || p.y>win.height-27 || p.x<23 || p.x>win.width-30) return false;
+        auto menu=new SelectionActionsPopup;
+        if (!menu->init(l)) {delete menu;return false;}
+        menu->autorelease();menu->setID("akiomae.editor-tools/selection-actions");current=menu;
+        menu->activate();
+        auto scale=menu->m_mainLayer->getScale();
+        float w=width*scale,h=height*scale;
+        auto desired=CCPoint{std::clamp(p.x+9.f+w<=win.width-5.f?p.x+9.f:p.x-w-9.f,5.f,std::max(5.f,win.width-w-5.f)),
+            std::clamp(p.y-h,5.f,std::max(5.f,win.height-h-5.f))};
+        auto original=menu->m_mainLayer->convertToWorldSpace({0,0});
+        menu->m_mainLayer->setPosition(menu->m_mainLayer->getPosition()+menu->convertToNodeSpace(desired)-menu->convertToNodeSpace(original));
+        return true;
+    }
+};

@@ -4,6 +4,8 @@
 #include <Geode/cocos/platform/CCImage.h>
 #include "ArtRaster.hpp"
 #include <bit>
+#include <map>
+#include <set>
 
 namespace picker::art {
 using namespace geode::prelude;
@@ -12,7 +14,25 @@ struct Image {
     studio::Vec origin,size;
     unsigned originals=0;
     std::vector<unsigned char> rgba;
+    static constexpr int grid=96;
+    std::vector<int> layers;
 };
+struct ExportOptions {bool hsv=false; int layers=0;};
+inline int artLayer(Image const& image,ExportOptions options,unsigned palette,double x,double y) {
+    if (options.layers==1) return int(palette)+1;
+    if (options.layers==2 && image.layers.size()==Image::grid*Image::grid) {
+        auto cell=[](double v){return std::clamp(int(v*Image::grid),0,Image::grid-1);};
+        return std::max(0,image.layers[cell(y)*Image::grid+cell(x)]);
+    }
+    return 0;
+}
+inline void artHSV(GameObject* obj,RGB color) {
+    auto hsv=picker::toHSV(color);
+    if (hsv.h>180.f) hsv.h-=360.f;
+    for (auto sprite:{obj->m_baseColor,obj->m_detailColor})
+        if (sprite) sprite->m_hsv=cchsv(hsv.h,hsv.s,hsv.v,true,false);
+    obj->updateHSVState();obj->m_isDirty=true;
+}
 struct Library {
     std::optional<Mask> fill;
     std::vector<Mask> shapes;
@@ -31,7 +51,10 @@ inline Library buildLibrary() {
     constexpr std::array candidates{3627,3638,916,917,1964,1965,1966,1967,1968,1969,1970,1971,
         1972,1973,1974,1975,1976,1977,1978,1979,1980,1981,1982,1983,1984,1985,
         3621,3637,3628,3622,3623,3624,3625,3626,3629,3630,3631,3632,3633,3634,3635,3636,
-        3355,3399,3400,3092,211};
+        3355,3399,3400,3092,211,
+        50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,
+        85,86,87,236,503,504,505,1009,1010,1011,1012,1013,1019,1020,1021,
+        3620,3639,3640,3641,3642,3643,3644,3645,3646,3647,3648,3649};
     for (auto key:candidates) {
         auto name=toolbox->intKeyToFrame(key);
         if (!name || !*name || !CCSpriteFrameCache::sharedSpriteFrameCache()->spriteFrameByName(name)) continue;
@@ -77,31 +100,51 @@ inline Library buildLibrary() {
     return out;
 }
 
-inline std::optional<Image> selection(LevelEditorLayer* layer,std::string& error) {
+inline std::optional<Image> selection(LevelEditorLayer* layer,std::string& error,unsigned maxPixels=1536) {
     if (!layer || layer->m_playbackMode!=PlaybackMode::Not) {error="Deten el playtest antes de capturar.";return {};}
     auto picked=preview::selected(layer,std::numeric_limits<unsigned>::max());
     if (picked.empty()) {error="Selecciona los objetos visibles que quieras capturar.";return {};}
     std::erase_if(picked,[](auto const& item){return !item.object || item.object->isTrigger() || item.object->m_isHide;});
     if (picked.empty()) {error="No hay arte visible en la seleccion.";return {};}
+    auto ui=layer->m_editorUI;
+    auto selected=CCArray::create();
+    if (!selected) {error="No se pudo guardar la seleccion del editor.";return {};}
+    if (auto current=ui->getSelectedObjects()) selected->addObjectsFromArray(current);
+    struct SelectionRestore {
+        LevelEditorLayer* layer;
+        CCArray* selected;
+        ~SelectionRestore() {
+            if (!layer || !layer->m_editorUI) return;
+            auto editor=layer->m_editorUI;
+            editor->deselectAll();
+            if (selected && selected->count()) editor->selectObjects(selected,true);
+            for (unsigned i=0;selected && i<selected->count();++i)
+                if (auto object=typeinfo_cast<GameObject*>(selected->objectAtIndex(i))) layer->manualUpdateObjectColors(object);
+        }
+    } restore{layer,selected};
+    ui->deselectAll();
+    for (auto const& item:picked) layer->manualUpdateObjectColors(item.object);
     std::stable_sort(picked.begin(),picked.end(),[](auto const& a,auto const& b){return preview::renderOrder(a)<preview::renderOrder(b);});
     double left=1e9,bottom=1e9,right=-1e9,top=-1e9;
     auto root=CCNode::create();
+    std::vector<std::pair<CCRect,int>> layerBoxes;
     unsigned captured=0;
     for (auto const& item:picked) {
         auto b=item.object->boundingBox();
         if (!(b.size.width>0 && b.size.height>0) || !std::isfinite(b.getMinX()+b.getMinY()+b.size.width+b.size.height)) continue;
-        auto node=preview::clone(item,layer->m_effectManager);
+        auto node=preview::clone(item,layer->m_effectManager,true);
         if (!typeinfo_cast<CCSprite*>(node)) continue;
         left=std::min(left,double(b.getMinX()));right=std::max(right,double(b.getMaxX()));
         bottom=std::min(bottom,double(b.getMinY()));top=std::max(top,double(b.getMaxY()));
         root->addChild(node,int(captured++));
+        layerBoxes.emplace_back(b,int(item.object->m_editorLayer));
     }
     if (!captured) {error="Ningun objeto seleccionado se pudo rasterizar.";return {};}
     auto width=std::max(1.,right-left),height=std::max(1.,top-bottom);
     auto pad=std::max(2.,std::max(width,height)*.02);
     left-=pad;bottom-=pad;width+=2*pad;height+=2*pad;
     if (width>100000 || height>100000) {error="La seleccion ocupa un area demasiado grande.";return {};}
-    auto scale=std::min(5.,1536./std::max(width,height));
+    auto scale=std::min(5.,double(std::clamp(maxPixels,64u,1536u))/std::max(width,height));
     auto w=std::max(1,int(std::ceil(width*scale))),h=std::max(1,int(std::ceil(height*scale)));
     auto target=CCRenderTexture::create(w,h,kCCTexture2DPixelFormat_RGBA8888);
     if (!target) {error="No se pudo crear la captura transparente.";return {};}
@@ -120,6 +163,15 @@ inline std::optional<Image> selection(LevelEditorLayer* layer,std::string& error
     image.w=pixels->getWidth();image.h=pixels->getHeight();
     if (!image.w || !image.h || image.w>4096 || image.h>4096) {error="La captura excede el tamano compatible.";return {};}
     image.origin={left,bottom};image.size={w/scale,h/scale};image.originals=captured;
+    // Approximate source ownership from topmost captured bounds; composited pixels
+    // cannot preserve exact layer ownership where sprites overlap or blend.
+    image.layers.assign(Image::grid*Image::grid,-1);
+    auto position=[](double v){return std::clamp(int(v*Image::grid),0,Image::grid-1);};
+    for (auto const& [b,index]:layerBoxes) {
+        for (int y=position((b.getMinY()-bottom)/image.size.y);y<=position((b.getMaxY()-bottom)/image.size.y);++y)
+            std::fill_n(image.layers.begin()+y*Image::grid+position((b.getMinX()-left)/image.size.x),
+                position((b.getMaxX()-left)/image.size.x)-position((b.getMinX()-left)/image.size.x)+1,index);
+    }
     image.rgba.assign(pixels->getData(),pixels->getData()+std::size_t(image.w)*image.h*4);
     error.clear();return image;
 }
@@ -171,7 +223,7 @@ inline double nativeArtScale(Image const& image,Plan const& plan,Library const& 
         .016*library.fill->height*plan.height/image.size.y});
 }
 
-inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,Plan const& plan,Library const& library,bool optimize) {
+inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,Plan const& plan,Library const& library,bool optimize,ExportOptions options={}) {
     if (!layer || layer!=LevelEditorLayer::get() || layer->m_playbackMode!=PlaybackMode::Not ||
         !layer->m_effectManager || !layer->m_levelSettings || !layer->m_levelSettings->m_effectManager)
         return {0,0,"El editor ya no esta disponible."};
@@ -183,7 +235,12 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
     auto live=layer->m_effectManager,saved=layer->m_levelSettings->m_effectManager;
     struct Reservation {int id=0;ColorAction* live=nullptr,*saved=nullptr;Color color;};
     std::vector<Reservation> palette;
+    std::map<int,Reservation> byAlpha;
     for (auto color:plan.colors) {
+        if (options.hsv) {
+            if (auto it=byAlpha.find(color.a);it!=byAlpha.end()) {palette.push_back(it->second);continue;}
+            color.r=color.g=color.b=255;
+        }
         auto id=freeChannel(used,1);
         if (!id) return {0,0,"No quedan suficientes canales de color libres."};
         reserve(used,id);
@@ -191,6 +248,7 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
         auto a=ColorAction::create(rgb,false,-1),b=ColorAction::create(rgb,false,-1);
         if (!a || !b) return {0,0,"No se pudieron reservar los colores."};
         palette.push_back({id,a,b,color});
+        if (options.hsv) byAlpha.emplace(color.a,palette.back());
     }
     auto origin=image.origin;
     if (image.originals) origin.x+=image.size.x+36.;
@@ -199,6 +257,7 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
     auto all=Ref<CCArray>(CCArray::create());
     if (!all) return {0,0,"No se pudo preparar la importación."};
     std::string objectString;
+    std::vector<unsigned> orderedColors;
     unsigned pending=0;
     auto flush=[&]() {
         if (!pending) return true;
@@ -216,8 +275,9 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
         if (sx<.015 || sy<.015 || sx>30 || sy>30 || std::abs(center.x)>1900000 || std::abs(center.y)>1900000)
             return false;
         auto channel=palette[color].id;
-        objectString+=fmt::format("1,{},2,{:.9g},3,{:.9g},6,{:.8g},21,{},22,{},128,{:.9g},129,{:.9g};",
-            shape.key,center.x,center.y,angle,channel,channel,sx,sy);
+        objectString+=fmt::format("1,{},2,{:.9g},3,{:.9g},6,{:.8g},20,{},21,{},22,{},128,{:.9g},129,{:.9g};",
+            shape.key,center.x,center.y,angle,artLayer(image,options,color,x/plan.width,y/plan.height),channel,channel,sx,sy);
+        orderedColors.push_back(color);
         ++pending;return pending<384 || flush();
     };
     for (auto const& t:plan.tiles) {
@@ -235,11 +295,14 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
     if (!undo) return abort("No se pudo preparar Deshacer. No se importó el arte.");
     studio::linkFreshDecoration(layer,all.data());
     layer->addToUndoList(undo,false);layer->recreateGroups();layer->dirtifyTriggers();
+    std::set<int> installed;
     for (auto& entry:palette) {
+        if (!installed.insert(entry.id).second) continue;
         auto install=[&](GJEffectManager* manager,ColorAction* action) {
             auto c=entry.color;
             editor::installColor(manager,action,entry.id,RGB{static_cast<unsigned char>(c.r),
                 static_cast<unsigned char>(c.g),static_cast<unsigned char>(c.b)});
+            action->m_fromColor=action->m_toColor=action->m_color;
             action->m_currentOpacity=action->m_fromOpacity=action->m_toOpacity=c.a/255.f;
             if (action->m_colorSprite) manager->updateColorAction(action);
         };
@@ -249,9 +312,12 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
     if (saved!=live) saved->calculateBaseActiveColors();
     auto ui=layer->m_editorUI;
     ui->deselectAll();
-    if (all->count()<8000) ui->selectObjects(all.data(),true);
-    for (unsigned i=0;i<all->count();++i)
-        layer->manualUpdateObjectColors(static_cast<GameObject*>(all->objectAtIndex(i)));
+    for (unsigned i=0;i<all->count();++i) {
+        auto obj=static_cast<GameObject*>(all->objectAtIndex(i));
+        auto c=plan.colors[orderedColors[i]];
+        if (options.hsv) artHSV(obj,{static_cast<unsigned char>(c.r),static_cast<unsigned char>(c.g),static_cast<unsigned char>(c.b)});
+        layer->manualUpdateObjectColors(obj);
+    }
     return {all->count(),0,{}};
 }
 }

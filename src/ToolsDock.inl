@@ -3,11 +3,11 @@ class EditorToolsDock final : public CCNode {
     using Transport=picker::studio::Transport;
     using Recorder=picker::studio::Recorder;
     struct Button { CCMenuItemSpriteExtra* item=nullptr; CCDrawNode* art=nullptr; CCSprite* native=nullptr; };
-    enum Icon { Logo=int(tools_ui::names.size()), Lock, Unlock, Pause, Play, Capture, ZoomOut, ZoomIn, PreviewPlay, PreviewStop, Bundle, Unbundle, FrameEye };
+    enum Icon { Logo=int(tools_ui::names.size()), Lock, Unlock, Pause, Play, Capture, ZoomOut, ZoomIn, PreviewPlay, PreviewStop, Bundle, Unbundle, Detach };
     EditorUI* m_ui=nullptr;
     CCMenu* m_menu=nullptr;
     Button m_home,m_camera,m_song,m_capture,m_zoomOut,m_zoomIn,m_previewPlay,m_previewStop,m_inspector;
-    Button m_bundle,m_unbundle,m_framesEye;
+    Button m_bundle,m_unbundle,m_detach;
     std::array<Button,tools_ui::names.size()> m_tools{};
     std::array<CCPoint,tools_ui::names.size()> m_slots{};
     std::array<bool,tools_ui::names.size()> m_pin{};
@@ -18,24 +18,22 @@ class EditorToolsDock final : public CCNode {
     float m_refresh=1.f,m_open=0.f;
     bool m_canExpand=false,m_lastCamera=false,m_lastSong=false,m_lastPreview=false,m_lastPreviewPaused=false;
     static constexpr float size=24.f, gap=4.f;
-    static constexpr float eyeSize=16.f;
 
     void draw(Button const& b,int icon,unsigned tint,bool active) {
         auto d=b.art;
         d->clear();
         auto press=skin::ink(tint);
-        const auto edge=d->getParent()->getContentSize().width;
-        glyphs::rounded(d,{edge*.5f,edge*.5f},edge,edge,edge*.25f,
+        glyphs::rounded(d,{size*.5f,size*.5f},size,size,6.f,
             active?ccc4f(.26f,.19f,.40f,.99f):ccc4f(.13f,.11f,.21f,.98f),
             active?press:ccc4f(.43f,.36f,.59f,.92f),.55f);
         using G=glyphs::Icon;
         static constexpr std::array commands {G::Workspace,G::Lock,G::Unlock,G::Pause,G::Play,G::Record,
-            G::ZoomOut,G::ZoomIn,G::Preview,G::Stop,G::Layers,G::PackY,G::Eye};
+            G::ZoomOut,G::ZoomIn,G::Preview,G::Stop,G::Layers,G::PackY,G::Detach};
         auto symbol=icon>=Logo?commands[static_cast<std::size_t>(icon-Logo)]:tools_ui::toolGlyphs[static_cast<std::size_t>(icon)];
-        glyphs::paint(d,symbol,{edge*.5f,edge*.5f},edge*.625f,ccc4f(.92f,.89f,1.f,1.f),press);
+        glyphs::paint(d,symbol,{size*.5f,size*.5f},15.f,ccc4f(.92f,.89f,1.f,1.f),press);
     }
-    Button control(char const* id,int icon,unsigned tint,SEL_MenuHandler click,int index=0,float edge=size) {
-        auto body=CCNode::create();body->setContentSize({edge,edge});
+    Button control(char const* id,int icon,unsigned tint,SEL_MenuHandler click,int index=0) {
+        auto body=CCNode::create();body->setContentSize({size,size});
         auto art=CCDrawNode::create();body->addChild(art);
         auto item=CCMenuItemSpriteExtra::create(body,this,click);
         item->m_animationEnabled=true;
@@ -89,10 +87,9 @@ class EditorToolsDock final : public CCNode {
     static CCRect hit(CCPoint p,float pad=0.f) {
         return {p.x-size/2-pad,p.y-size/2-pad,size+pad*2,size+pad*2};
     }
-    bool free(CCPoint p,float edge=size) const {
-        const auto half=edge*.5f;
-        if (p.x<half+3 || p.x>m_screen.width-half-3 || p.y<half+3 || p.y>m_screen.height-half-3) return false;
-        const CCRect r{p.x-half,p.y-half,edge,edge};
+    bool free(CCPoint p) const {
+        if (p.x<15 || p.x>m_screen.width-15 || p.y<15 || p.y>m_screen.height-15) return false;
+        const auto r=hit(p);
         return std::ranges::none_of(m_occupied,[&](auto const& o) {
             return r.getMinX()<o.getMaxX() && r.getMaxX()>o.getMinX() && r.getMinY()<o.getMaxY() && r.getMaxY()>o.getMinY();
         });
@@ -100,44 +97,29 @@ class EditorToolsDock final : public CCNode {
     static CCPoint trayAt(CCPoint base,int index,int columns) {
         return {base.x-float(1+(index-1)%columns)*(size+gap),base.y-float((index-1)/columns)*(size+gap)};
     }
-    std::optional<CCPoint> frameEyeSlot(CCPoint base) const {
-        for (auto y:{23.f,28.f,34.f}) for (auto x:{0.f,-9.f,9.f,-17.f,17.f}) {
-            auto candidate=base+CCPoint{x,y};
-            if (free(candidate,eyeSize+2.f)) return candidate;
-        }
-        return std::nullopt;
-    }
-    std::optional<CCPoint> findSlot(CCPoint expect,int tray,float rangeX,float rangeY,int columns=1,bool withEye=false) const {
+    std::optional<CCPoint> findSlot(CCPoint expect,int tray,float rangeX,float rangeY,int columns=1) const {
         std::optional<CCPoint> out;
         float score=1.e9f;
         for (float y=expect.y-rangeY;y<=expect.y+rangeY;y+=5.f) {
             for (float x=expect.x-rangeX;x<=expect.x+rangeX;x+=5.f) {
-                const auto distance=(x-expect.x)*(x-expect.x)+(y-expect.y)*(y-expect.y)*1.2f;
-                if (distance>=score) continue;
                 CCPoint p{x,y};
                 if (!free(p)) continue;
-                if (withEye && !frameEyeSlot(p)) continue;
                 bool fits=true;
                 for (int i=1;i<=tray;++i) if (!free(trayAt(p,i,columns))) {fits=false;break;}
                 if (!fits) continue;
-                score=distance;out=p;
+                float d=(x-expect.x)*(x-expect.x)+(y-expect.y)*(y-expect.y)*1.2f;
+                if (d<score) {score=d;out=p;}
             }
         }
         return out;
     }
     void set(Button const& b,std::optional<CCPoint> p) {
+        auto opacity=picker::appearance::controlOpacity(b.item->getID());
+        if (!opacity) p.reset();
+        b.art->setOpacity(static_cast<GLubyte>(opacity*255/100));
+        if (b.native) b.native->setOpacity(static_cast<GLubyte>(opacity*255/100));
         b.item->setVisible(p.has_value());b.item->setEnabled(p.has_value());
-        if (p) {
-            b.item->setPosition(*p);
-            auto edge=b.art->getParent()->getContentSize().width;
-            auto half=edge*.5f+2.f;
-            m_occupied.emplace_back(p->x-half,p->y-half,half*2.f,half*2.f);
-        }
-    }
-    void drawFrameEye() {
-        auto visible=Mod::get()->getSettingValue<bool>("quick-single-frame");
-        draw(m_framesEye,FrameEye,visible?skin::mint:skin::dim,visible);
-        if (!visible) m_framesEye.art->drawSegment({4.f,4.f},{12.f,12.f},.65f,skin::ink(skin::dim));
+        if (p) { b.item->setPosition(*p);m_occupied.push_back(hit(*p,2)); }
     }
     void reflow() {
         m_screen=CCDirector::sharedDirector()->getWinSize();
@@ -182,7 +164,7 @@ class EditorToolsDock final : public CCNode {
             }
         }
         set(m_previewPlay,previewPlay);set(m_previewStop,previewStop);
-        std::optional<CCPoint> bundle,unbundle;
+        std::optional<CCPoint> bundle,unbundle,detach;
         auto linkAnchor=shown(m_ui->m_linkBtn)?m_ui->m_linkBtn:m_ui->m_enableLinkBtn;
         if (!test && shown(linkAnchor)) {
             auto p=center(linkAnchor);
@@ -190,8 +172,13 @@ class EditorToolsDock final : public CCNode {
             if (bundle) m_occupied.push_back(hit(*bundle,2));
             auto q=shown(m_ui->m_unlinkBtn)?center(m_ui->m_unlinkBtn):p;
             unbundle=findSlot({q.x+28,q.y},0,33,36);
+            if (unbundle) m_occupied.push_back(hit(*unbundle,2));
+            if (m_ui->m_linkControlsDisabled && shown(m_ui->m_enableLinkBtn) && hasGroupedSelection()) {
+                auto toggle=center(m_ui->m_enableLinkBtn);
+                detach=findSlot({toggle.x+size+gap,toggle.y},0,35,30);
+            }
         }
-        set(m_bundle,bundle);set(m_unbundle,unbundle);
+        set(m_bundle,bundle);set(m_unbundle,unbundle);set(m_detach,detach);
         if (preview) {
             auto origin=previewStop.value_or(previewPlay.value_or(CCPoint{45.f,m_screen.height*.63f}));
             inspector=findSlot({origin.x+size+gap,origin.y},0,47,45);
@@ -215,11 +202,10 @@ class EditorToolsDock final : public CCNode {
             }
             if (pinned) {
                 for (int columns:{pinned,std::min(5,pinned),std::min(3,pinned)}) {
-                    home=findSlot(anchor,pinned,72,66,columns,true);
+                    home=findSlot(anchor,pinned,72,66,columns);
                     if (home) {m_columns=columns;m_canExpand=true;break;}
                 }
             }
-            if (!home) home=findSlot(anchor,0,85,55,1,true);
             if (!home) home=findSlot(anchor,0,85,55);
         }
         set(m_home,home);
@@ -231,9 +217,7 @@ class EditorToolsDock final : public CCNode {
                 m_slots[i]=p;m_occupied.push_back(hit(p,1));
             }
         }
-        set(m_framesEye,home?frameEyeSlot(*home):std::nullopt);
-        drawFrameEye();
-        if (record && record->active() && !record->physical && showDock && home) capture=findSlot({home->x-24.f,home->y+31.f},0,25,22);
+        if (record && record->active() && !record->physical && showDock && home) capture=findSlot({home->x,home->y+31},0,21,22);
         set(m_capture,capture);
     }
     void step(float dt) {
@@ -273,11 +257,6 @@ class EditorToolsDock final : public CCNode {
         }
     }
     void openHub(CCObject*) {tools_ui::Hub::toggle();}
-    void toggleFrameControls(CCObject*) {
-        auto mod=Mod::get();
-        mod->setSettingValue<bool>("quick-single-frame",!mod->getSettingValue<bool>("quick-single-frame"));
-        drawFrameEye();
-    }
     void inspect(CCObject*) {if (!ChildPopup::isOpen()) tools_ui::InspectorPanel::open();}
     void openQuick(CCObject* sender) {tools_ui::open(static_cast<Tool>(static_cast<CCNode*>(sender)->getTag()));}
     void toggleCamera(CCObject*) {
@@ -307,6 +286,18 @@ class EditorToolsDock final : public CCNode {
     void groupBundle(CCObject* sender) {
         picker::studio::editGroupBundle(m_ui->m_editorLayer,static_cast<CCNode*>(sender)->getTag()!=0);
     }
+    void detachGroups(CCObject*) {
+        if (m_ui->m_linkControlsDisabled) picker::studio::detachSelectedGroups(m_ui->m_editorLayer);
+    }
+    bool hasGroupedSelection() const {
+        if (!m_ui || !m_ui->m_editorLayer || !m_ui->m_editorLayer->m_level) return false;
+        auto bundles=picker::studio::bundleGroups(m_ui->m_editorLayer);
+        auto selected=m_ui?m_ui->getSelectedObjects():nullptr;
+        for (unsigned i=0;selected && i<selected->count();++i)
+            if (auto object=typeinfo_cast<GameObject*>(selected->objectAtIndex(i));object &&
+                (object->m_linkedGroup>0 || std::ranges::any_of(bundles,[&](int id){return picker::studio::member(object,id);}))) return true;
+        return false;
+    }
 public:
     static bool captureHere(LevelEditorLayer* layer) {
         if (auto record=Recorder::from(layer)) {
@@ -326,8 +317,6 @@ public:
         dock->m_menu->setPosition({0,0});
         dock->addChild(dock->m_menu);
         dock->m_home=dock->control("akiomae.editor-tools/open",Logo,skin::lavender,menu_selector(EditorToolsDock::openHub));
-        dock->m_framesEye=dock->control("akiomae.editor-tools/single-frame-visibility",FrameEye,skin::mint,
-            menu_selector(EditorToolsDock::toggleFrameControls),0,eyeSize);
         dock->m_camera=dock->control("camera-lock",Lock,skin::mint,menu_selector(EditorToolsDock::toggleCamera));
         dock->m_zoomOut=dock->control("camera-zoom-out",ZoomOut,skin::mint,menu_selector(EditorToolsDock::zoom),-1);
         dock->m_zoomIn=dock->control("camera-zoom-in",ZoomIn,skin::mint,menu_selector(EditorToolsDock::zoom),1);
@@ -339,15 +328,17 @@ public:
         dock->m_capture=dock->control("capture-pose",Capture,0xf8bd90,menu_selector(EditorToolsDock::record));
         dock->m_bundle=dock->control("group-bundle",Bundle,0x78e4aa,menu_selector(EditorToolsDock::groupBundle));
         dock->m_unbundle=dock->control("ungroup-bundle",Unbundle,0xf9af81,menu_selector(EditorToolsDock::groupBundle),1);
+        dock->m_detach=dock->control("detach-selected-groups",Detach,0xf4c274,menu_selector(EditorToolsDock::detachGroups));
         dock->original(dock->m_bundle,"gj_linkBtn_001.png",Bundle,0x78e4aa);
         dock->original(dock->m_unbundle,"gj_linkDisableBtn_001.png",Unbundle,0xf9af81);
+        dock->original(dock->m_detach,"gj_linkDisableBtn_001.png",Detach,0xf4c274);
         if (dock->m_bundle.native) dock->m_bundle.native->setColor(ccc3(135,244,173));
         if (dock->m_unbundle.native) dock->m_unbundle.native->setColor(ccc3(255,169,127));
+        if (dock->m_detach.native) dock->m_detach.native->setColor(ccc3(249,213,119));
         for (std::size_t i=0;i<dock->m_tools.size();++i)
             if (tools_ui::Hub::shown(i))
                 dock->m_tools[i]=dock->control(tools_ui::quick[i],int(i),tools_ui::hues[i],menu_selector(EditorToolsDock::openQuick),int(i));
         dock->m_home.item->setZOrder(3);
-        dock->m_framesEye.item->setZOrder(4);
         ui->addChild(dock,15);
         dock->step(0.f);
         dock->schedule(schedule_selector(EditorToolsDock::step),0.f);

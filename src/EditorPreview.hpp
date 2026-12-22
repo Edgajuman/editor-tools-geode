@@ -44,7 +44,13 @@ inline CCSprite* cloneSprite(CCSprite* source) {
     sprite->setBlendFunc(source->getBlendFunc());
     return sprite;
 }
-inline void cloneChildren(CCNode* target,CCNode* source,GameObject* root,ccColor3B main,ccColor3B detail,int depth,int& left) {
+inline void placeArtAttachment(CCSprite* clone,CCSprite* native,GameObject* object) {
+    auto transform=CCAffineTransformConcat(native->nodeToWorldTransform(),object->worldToNodeTransform());
+    clone->setAnchorPoint({0,0});clone->setPosition({0,0});
+    clone->setRotation(0);clone->setScale(1);clone->setSkewX(0);clone->setSkewY(0);
+    clone->setAdditionalTransform(transform);
+}
+inline void cloneChildren(CCNode* target,CCNode* source,GameObject* root,ccColor3B main,ccColor3B detail,int depth,int& left,bool rendered=false) {
     auto children=source->getChildren();
     if (!children || !depth) return;
     for (unsigned i=0;i<children->count() && left>0;++i) {
@@ -54,17 +60,17 @@ inline void cloneChildren(CCNode* target,CCNode* source,GameObject* root,ccColor
         auto duplicate=cloneSprite(original);
         if (duplicate) {
             --left;
-            if (original==root->m_colorSprite) duplicate->setColor(detail);
-            if (original==root->m_glowSprite) duplicate->setColor(main);
+            if (!rendered && original==root->m_colorSprite) duplicate->setColor(detail);
+            if (!rendered && original==root->m_glowSprite) duplicate->setColor(main);
             target->addChild(duplicate,native->getZOrder());
-            cloneChildren(duplicate,original,root,main,detail,depth-1,left);
+            cloneChildren(duplicate,original,root,main,detail,depth-1,left,rendered);
         } else if (native->getChildrenCount()) {
             --left;
             auto group=CCNode::create();
             group->setContentSize(native->getContentSize());
             copyLocalTransform(group,native);
             target->addChild(group,native->getZOrder());
-            cloneChildren(group,native,root,main,detail,depth-1,left);
+            cloneChildren(group,native,root,main,detail,depth-1,left,rendered);
         }
     }
 }
@@ -73,7 +79,7 @@ struct Item {
     std::optional<opt::Rect> overrideBounds;
     std::optional<opt::Transform> transform {};
 };
-inline CCNode* clone(Item const& item,GJEffectManager* effects) {
+inline CCNode* clone(Item const& item,GJEffectManager* effects,bool renderedColors=false) {
     auto object=item.object;
     if (!object) return nullptr;
     auto sprite=cloneSprite(object);
@@ -97,22 +103,24 @@ inline CCNode* clone(Item const& item,GJEffectManager* effects) {
         node->drawPolygon(corners,4,ccc4f(.52f,.41f,.67f,.3f),.6f,ccc4f(.75f,.64f,.92f,.8f));
         return node;
     }
-    auto main=tint(object,effects,editor::Part::Base,object->isTrigger()?object->getColor():ccc3(255,255,255));
-    auto detail=tint(object,effects,editor::Part::Detail,main);
+    auto main=renderedColors?object->getColor():tint(object,effects,editor::Part::Base,object->isTrigger()?object->getColor():ccc3(255,255,255));
+    auto detail=renderedColors && object->m_colorSprite?object->m_colorSprite->getColor():
+        (renderedColors?main:tint(object,effects,editor::Part::Detail,main));
     sprite->setColor(main);
-    if (auto base=object->m_baseColor; effects && base && base->m_defaultColorID) {
+    if (auto base=object->m_baseColor; !renderedColors && effects && base && base->m_defaultColorID) {
         if (auto action=effects->getColorSprite(base->getColorMode())) {
             sprite->setOpacity(static_cast<GLubyte>(std::clamp(float(action->m_opacity),0.f,255.f)));
         }
     }
     int budget=18;
-    cloneChildren(sprite,object,object,main,detail,3,budget);
+    cloneChildren(sprite,object,object,main,detail,3,budget,renderedColors);
     if (object->m_colorSprite && object->m_colorSprite->getParent()!=object && object->m_colorSprite->isVisible()) {
         if (auto accent=cloneSprite(object->m_colorSprite)) {
             accent->setPosition({sprite->getContentSize().width/2,sprite->getContentSize().height/2});
             accent->setRotation(0);
             accent->setScale(1);
             accent->setColor(detail);
+            if (renderedColors && object->m_colorSprite->getParent()) placeArtAttachment(accent,object->m_colorSprite,object);
             sprite->addChild(accent);
         }
     }
@@ -123,7 +131,8 @@ inline CCNode* clone(Item const& item,GJEffectManager* effects) {
             glow->setPosition({s.width/2,s.height/2});
             glow->setRotation(0);
             glow->setScale(1);
-            glow->setColor(main);
+            if (!renderedColors) glow->setColor(main);
+            else placeArtAttachment(glow,object->m_glowSprite,object);
             sprite->addChild(glow,-1);
         }
     }

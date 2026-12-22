@@ -3,6 +3,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/binding/Slider.hpp>
 #include "EditorLayers.hpp"
+#include "PanelAppearance.hpp"
 
 namespace picker::studio {
 // One opacity bar, anchored right under the editor's native layer selector.
@@ -12,27 +13,47 @@ class OnionOverlay final : public CCNode {
     LayerOpacity* m_controller=nullptr;
     Slider* m_slider=nullptr;
     CCLabelBMFont* m_value=nullptr;
+    CCDrawNode* m_plate=nullptr;
+    int m_alpha=-1;
+    unsigned m_color=0;
     bool m_on=false;
     int m_layer=-2;
-    static constexpr float halfWidth=47.f;
 
     void changed(CCObject*) {
-        if (!m_controller || m_layer<0 || m_layer>=100) return;
+        if (!m_controller || m_layer<0) return;
         auto value=std::clamp(m_slider->getValue(),0.f,1.f);
-        m_controller->setOpacity(static_cast<unsigned>(m_layer),value);
+        m_controller->setOpacity(m_layer,value);
         if (!m_controller->enabled()) m_controller->setEnabled(true);
         m_value->setString(fmt::format("{}%",int(std::lround(value*100))).c_str());
     }
     void sync() {
         if (!m_controller || !m_slider) return;
-        auto supported=m_layer>=0 && m_layer<100;
-        auto value=supported?m_controller->opacity(static_cast<unsigned>(m_layer)):1.f;
+        auto supported=m_layer>=0;
+        auto value=supported?m_controller->opacity(m_layer):1.f;
         m_slider->setValue(value);
-        m_slider->setVisible(supported);
+        m_slider->setVisible(supported && m_alpha!=0);
         m_value->setString(supported?fmt::format("{}%",int(std::lround(value*100))).c_str():"ELIGE CAPA");
-        m_value->setPosition({supported?35.f:0.f,0.f});
+        m_value->setPosition({supported?47.f:0.f,0.f});
     }
     void tick(float) {
+        auto alpha=picker::appearance::controlOpacity("layer-opacity-bar");
+        auto c=picker::appearance::colors()[4];
+        if (m_alpha!=alpha || m_color!=c) {
+            m_alpha=alpha;m_color=c;
+            auto strength=alpha/100.f;
+            CCPoint shape[]={{-61,-7},{61,-7},{61,7},{-61,7}};
+            m_plate->clear();
+            m_plate->drawPolygon(shape,4,ccc4f(((c>>16)&255)/255.f,((c>>8)&255)/255.f,(c&255)/255.f,.94f*strength),
+                .55f,ccc4f(.51f,.60f,.76f,.90f*strength));
+            m_value->setOpacity(static_cast<GLubyte>(strength*255));
+            auto fade=[&](auto&& visit,CCNode* node)->void {
+                if (auto sprite=typeinfo_cast<CCSprite*>(node)) sprite->setOpacity(static_cast<GLubyte>(strength*255));
+                auto children=node->getChildren();
+                for (unsigned i=0;children && i<children->count();++i) visit(visit,static_cast<CCNode*>(children->objectAtIndex(i)));
+            };
+            fade(fade,m_slider);sync();
+        }
+        if (!alpha) {m_slider->setVisible(false);setVisible(false);return;}
         if (!m_controller) m_controller=LayerOpacity::from(m_ui?m_ui->m_editorLayer:nullptr);
         if (!m_controller || !m_ui->m_editorLayer) {setVisible(false);return;}
         auto left=m_ui->m_layerPrevBtn;
@@ -48,27 +69,22 @@ class OnionOverlay final : public CCNode {
         };
         auto a=bottom(left),b=bottom(right);
         auto width=CCDirector::sharedDirector()->getWinSize().width;
-        const auto scale=std::clamp((width-12.f)/(halfWidth*2.f),.6f,1.f);
-        const auto margin=halfWidth*scale+5.f;
-        setScale(scale);
-        setPosition({std::clamp((a.x+b.x)*.5f+15.f,margin,std::max(margin,width-margin)),
-            std::max(7.f,std::min(a.y,b.y)-8.f)});
+        setPosition({std::clamp((a.x+b.x)*.5f,62.f,std::max(62.f,width-62.f)),
+            std::max(9.f,std::min(a.y,b.y)-10.f)});
         setVisible(true);
     }
     bool init(EditorUI* ui) {
         if (!CCNode::init()) return false;
         m_ui=ui;
         setID("akiomae.editor-tools/onion-overlay");
-        auto plate=CCDrawNode::create();
-        CCPoint shape[]={{-halfWidth,-5.5f},{halfWidth,-5.5f},{halfWidth,5.5f},{-halfWidth,5.5f}};
-        plate->drawPolygon(shape,4,ccc4f(.08f,.09f,.15f,.94f),.45f,ccc4f(.51f,.60f,.76f,.90f));
-        addChild(plate);
-        m_slider=Slider::create(this,menu_selector(OnionOverlay::changed),.25f);
+        m_plate=CCDrawNode::create();
+        addChild(m_plate);
+        m_slider=Slider::create(this,menu_selector(OnionOverlay::changed),.32f);
         if (!m_slider) return false;
-        m_slider->setPosition({-11,0});m_slider->setLiveDragging(true);
+        m_slider->setPosition({-14,0});m_slider->setLiveDragging(true);
         addChild(m_slider,1);
         m_value=CCLabelBMFont::create("100%","bigFont.fnt");
-        m_value->setScale(.20f);m_value->setPosition({35.f,0.f});
+        m_value->setScale(.23f);m_value->setPosition({47.f,0.f});
         addChild(m_value,2);
         setVisible(false);
         schedule(schedule_selector(OnionOverlay::tick),.05f);

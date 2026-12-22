@@ -9,10 +9,14 @@ class FrameStrip final : public CCNode {
         CCRect bounds{};
         Clip clip;
         int icon=0;
+        picker::workspace::SpeedCurve speed;
+        double baseLength=.2;
     };
     struct Gesture {
-        bool active=false,scrub=false,moved=false;
+        bool active=false,scrub=false,moved=false,speed=false;
         std::size_t index=0;
+        unsigned point=0;
+        picker::workspace::SpeedCurve priorSpeed;
         float x=0;
         Edit kind=Edit::Move;
         std::vector<picker::workspace::Placement> draft;
@@ -25,7 +29,7 @@ class FrameStrip final : public CCNode {
     CCDrawNode *timeline=nullptr,*head=nullptr;
     CCLabelTTF *message=nullptr,*clock=nullptr,*monitorInfo=nullptr,*canvasInfo=nullptr,*selectionInfo=nullptr;
     TextInput* exact=nullptr;
-    Button play,alpha,layers,first,last,second,snap;
+    Button play,alpha,layers,first,last,second,snap,loop,curve;
     std::vector<Snapshot> m_frames;
     picker::workspace::Film m_film;
     picker::workspace::View view;
@@ -34,7 +38,7 @@ class FrameStrip final : public CCNode {
     CCRect m_bounds{};
     std::size_t m_selected=0,m_showing=std::size_t(-1);
     bool m_armed=false,m_open=false,m_alpha=false,m_split=false,m_keep=false,m_first=false,m_snap=true,m_isolated=false;
-    bool m_playing=false,m_inspect=false;
+    bool m_playing=false,m_inspect=false,m_loop=false,m_curves=false;
     double m_time=0.;
     float canvasZoom=1.f;
     LevelEditorLayer* layer() const {return m_ui?m_ui->m_editorLayer:nullptr;}
@@ -69,7 +73,7 @@ class FrameStrip final : public CCNode {
     }
     void status(std::string const& info) {
         message->setString(info.c_str());message->setScale(1.f);
-        auto w=message->getContentSize().width;if (w>width-306) message->setScale((width-306)/w);
+        auto w=message->getContentSize().width;if (w>width-406) message->setScale((width-406)/w);
     }
     std::vector<Clip> layout() const {
         std::vector<Clip> out;out.reserve(m_frames.size());for (auto const& f:m_frames) out.push_back(f.clip);return out;
@@ -78,9 +82,30 @@ class FrameStrip final : public CCNode {
         cut_ui::playhead(head,view,m_time,left,laneWidth,bottom,top-2.f);
         clock->setString(fmt::format("{}  /  {}",cut_ui::timecode(m_time),cut_ui::timecode(m_film.end)).c_str());
     }
+    static float speedY(double speed) {return 100.f+float((std::log2(std::clamp(speed,.25,4.))+2.)*5.);}
+    void drawCurve(std::size_t at,Clip const& clip) {
+        auto const& points=m_frames[at].speed.points;
+        for (unsigned i=0;i<points.size();++i) {
+            float x=cut_ui::pixel(view,clip.start+clip.length*i*.5,left,laneWidth);
+            if (i>0) {
+                float p=cut_ui::pixel(view,clip.start+clip.length*(i-1)*.5,left,laneWidth);
+                float a=std::max(left,p),b=std::min(left+laneWidth,x);
+                if (b>a && x>p) {
+                    float from=speedY(points[i-1]),to=speedY(points[i]);
+                    timeline->drawSegment({a,std::lerp(from,to,(a-p)/(x-p))},{b,std::lerp(from,to,(b-p)/(x-p))},
+                        .65f,skin::ink(at==m_selected?0x80e9db:0x77729f));
+                }
+            }
+            if (x>=left && x<=left+laneWidth) timeline->drawDot({x,speedY(points[i])},at==m_selected?2.25f:1.25f,skin::ink(skin::mint));
+        }
+    }
     void draw() {
         timeline->clear();labels->removeAllChildren();
-        cut_ui::ruler(timeline,labels,view,left,laneWidth,bottom,100,top);
+        if (!m_curves) cut_ui::ruler(timeline,labels,view,left,laneWidth,bottom,100,top);
+        else {
+            cut_ui::rect(timeline,left,99,laneWidth,22,0x1e293e);
+            timeline->drawSegment({left,110},{left+laneWidth,110},.25f,skin::ink(0x52657f));
+        }
         cut_ui::rect(timeline,left,bottom+8,laneWidth,13,0x1d263c);
         cut_ui::text(labels,"V1   ANIMACION",left+5,bottom+7,laneWidth-12,6.2f,0x92cbd3);
         auto drawClip=[&](std::size_t at,Clip const& span) {
@@ -88,6 +113,7 @@ class FrameStrip final : public CCNode {
             cut_ui::clip(timeline,labels,view,span.start,span.end(),left,laneWidth,70,27,at==m_selected,
                 at==m_selected?0x6655b2:(at%2?0x444078:0x494185),
                 fmt::format("F{:02}  {:.3f}s",at+1,span.length),frame.icon);
+            if (m_curves) drawCurve(at,span);
         };
         if (!drag.draft.empty()) for (auto const& item:drag.draft) drawClip(item.index,item.clip);
         else for (std::size_t i=0;i<m_frames.size();++i) drawClip(i,m_frames[i].clip);
@@ -101,10 +127,14 @@ class FrameStrip final : public CCNode {
         layers.text->setString(m_split?"Capas: si":"Capas: no");paint(layers,m_split);
         second.text->setString(m_isolated?"Cerrar lienzo":"Lienzo aislado");paint(second,m_isolated);
         snap.text->setString(m_snap?"Snap ON":"Snap OFF");paint(snap,m_snap);
+        loop.text->setString(m_loop?"Loop: sí":"Loop: no");paint(loop,m_loop);
+        paint(curve,m_curves);
+        last.item->setEnabled(!m_loop);
+        if (m_loop) last.text->setString("Final: reinicia");
         play.text->setString(m_playing?"Pausa":"Play");paint(play,m_playing);
     }
     void syncClip(bool fit=false) {
-        m_film=picker::workspace::arrange(layout(),m_keep,m_first);
+        m_film=picker::workspace::arrange(layout(),m_keep,m_first,m_loop);
         if (fit) view.fit(m_film.end);
         m_time=std::clamp(m_time,0.,m_film.end);
         if (!m_frames.empty()) {
@@ -152,6 +182,26 @@ class FrameStrip final : public CCNode {
         if (!m_open || !editable() || !hasSelection()) return false;
         m_playing=false;updateOptions();
         drag={};drag.active=true;drag.scrub=true;drag.x=p.x;
+        if (m_curves && p.y>=51.f) {
+            double best=9.0;
+            for (std::size_t i=0;i<m_frames.size();++i) for (unsigned j=0;j<3;++j) {
+                auto const& frame=m_frames[i];
+                auto x=cut_ui::pixel(view,frame.clip.start+frame.clip.length*j*.5,0,laneWidth);
+                if (x<0 || x>laneWidth) continue;
+                auto d=std::hypot(double(p.x-x),double(p.y-(speedY(frame.speed.points[j])-bottom)));
+                if (i==m_selected) d*=.87;
+                if (d<best) {best=d;drag.index=i;drag.point=j;drag.speed=true;}
+            }
+            if (drag.speed) {
+                drag.scrub=false;m_selected=drag.index;drag.priorSpeed=m_frames[m_selected].speed;
+                if (GetKeyState(VK_CONTROL)&0x8000) {
+                    auto& frame=m_frames[m_selected];
+                    frame.speed={};applySpeed(m_selected,frame.baseLength);
+                    status("Curva restablecida a 1×.");return true;
+                }
+                moveEdit(p,false,false);return true;
+            }
+        }
         if (p.y>=23.f && p.y<=49.f) for (std::size_t i=0;i<m_frames.size();++i) {
             auto c=m_frames[i].clip;
             auto a=cut_ui::pixel(view,c.start,0,laneWidth),b=cut_ui::pixel(view,c.end(),0,laneWidth);
@@ -163,8 +213,25 @@ class FrameStrip final : public CCNode {
         }
         m_inspect=true;seek(cut_ui::seconds(view,p.x,0,laneWidth));return true;
     }
+    void applySpeed(std::size_t at,double length) {
+        auto clips=layout();picker::workspace::retime(clips,at,length);
+        for (unsigned i=0;i<clips.size();++i) m_frames[i].clip=clips[i];
+        auto start=m_frames[at].clip.start;drag={};syncClip();seek(start);
+    }
     void moveEdit(CCPoint p,bool end,bool cancel) {
         if (!drag.active) return;
+        if (drag.speed) {
+            if (drag.index>=m_frames.size()) {drag={};return;}
+            auto& target=m_frames[drag.index];
+            if (cancel || !m_open || !editable() || !hasSelection()) {target.speed=drag.priorSpeed;drag={};draw();return;}
+            auto amount=std::exp2((double(p.y)+bottom-100.)/5.-2.);
+            target.speed.points[drag.point]=std::clamp(amount,.25,4.);
+            auto length=picker::workspace::duration(target.baseLength*target.speed.timeFactor());
+            status(fmt::format("Velocidad {:.2f}× · duración resultante {:.3f} s",target.speed.points[drag.point],length));
+            if (end) applySpeed(drag.index,length);
+            else draw();
+            return;
+        }
         if (cancel || !m_open || !editable() || !hasSelection()) {drag={};draw();return;}
         if (drag.scrub) {
             seek(cut_ui::seconds(view,p.x,0,laneWidth));
@@ -180,7 +247,9 @@ class FrameStrip final : public CCNode {
                 std::vector<Snapshot> ordered;ordered.reserve(m_frames.size());
                 for (auto const& d:drag.draft) {
                     if (d.index==drag.index) m_selected=ordered.size();
-                    auto& snapshot=m_frames[d.index];snapshot.clip=d.clip;ordered.push_back(std::move(snapshot));
+                    auto& snapshot=m_frames[d.index];
+                    if (snapshot.clip.length!=d.clip.length) snapshot.baseLength=d.clip.length/snapshot.speed.timeFactor();
+                    snapshot.clip=d.clip;ordered.push_back(std::move(snapshot));
                 }
                 m_frames=std::move(ordered);drag={};clearPreview();syncClip();seek(m_frames[m_selected].clip.start);
             } else draw();
@@ -211,6 +280,7 @@ class FrameStrip final : public CCNode {
         setVisible(valid);launcher->setVisible(valid && !m_open);launcher->setTouchEnabled(valid && !m_open);
         body->setVisible(expanded);menus->setTouchEnabled(expanded);
         if (!expanded) {
+            if (drag.active && drag.speed && drag.index<m_frames.size()) m_frames[drag.index].speed=drag.priorSpeed;
             m_playing=false;m_inspect=false;drag={};clearPreview();
         } else if (m_showing==std::size_t(-1)) showFrame(visibleFrame());
         if (!valid) return;
@@ -224,7 +294,10 @@ class FrameStrip final : public CCNode {
         syncVisibility();
         if (!isVisible() || !m_open) return;
         if (m_playing) {
-            auto t=std::min(m_film.end,m_time+std::clamp<double>(dt,0.,.12));
+            auto until=m_time+std::clamp<double>(dt,0.,.12);
+            bool wrapped=m_loop && m_film.end>0. && until>=m_film.end;
+            auto t=wrapped?std::fmod(until,m_film.end):std::min(m_film.end,until);
+            if (wrapped && view.start>t) {view.start=0.;draw();}
             if (t>=view.start+view.span && t<m_film.end) {view.pan(view.span*.78,m_film.end);draw();}
             seek(t);if (t>=m_film.end) {m_playing=false;updateOptions();}
         }
@@ -246,6 +319,7 @@ class FrameStrip final : public CCNode {
         }
         Snapshot frame;frame.monitor=CCNode::create();frame.isolated=CCNode::create();
         frame.clip=replace?m_frames[m_selected].clip:Clip{m_film.end,.2};
+        if (replace) {frame.speed=m_frames[m_selected].speed;frame.baseLength=m_frames[m_selected].baseLength;}
         std::vector<picker::preview::Item> viewItems;
         unsigned skipped=0;
         for (unsigned i=0;i<sel->count();++i) {
@@ -329,7 +403,14 @@ class FrameStrip final : public CCNode {
         for (std::size_t i=showAtStart?1u:0u;i<group.size();++i)
             appendSwitch(group[i],false,root,launch+4.,rail+75.+double(i%17)*7.);
         const auto restartResets=group.size()-(showAtStart?1u:0u);
-        data+=fmt::format("1,1268,2,{:.8g},3,{:.8g},51,{},63,0,87,1;",launch,rail,root);++count;
+        auto firstAtZero=!m_film.starts.empty() && m_film.starts.front()<=1.e-9;
+        const bool restartFirst=m_loop && m_first && !firstAtZero;
+        if (restartFirst) appendSwitch(group.front(),true,root,launch+4.,rail+63.);
+        data+=fmt::format("1,1268,2,{:.8g},3,{:.8g},51,{},63,0;",launch,rail,root);++count;
+        if (m_loop) {
+            data+=fmt::format("1,1268,2,{:.8g},3,{:.8g},51,{},57,{},62,1,63,{:.8g},87,1;",
+                launch+4.,rail+34.,root,root,m_film.end);++count;
+        }
         int dispatch=root;double time=0;std::size_t column=0;
         for (auto const& event:m_film.switches) {
             if (event.time>time) {
@@ -356,7 +437,8 @@ class FrameStrip final : public CCNode {
             } else if (std::ranges::any_of(group,[&](int g){return member(obj,g);})) ++copies;
         }
         auto undo=UndoObject::createWithArray(created,UndoCommand::Paste);
-        if (!undo || copies!=expected.size() || spawns!=column+1 || marks!=resets+restartResets+m_film.switches.size()) {
+        if (!undo || copies!=expected.size() || spawns!=column+1+std::size_t(m_loop) ||
+            marks!=resets+restartResets+m_film.switches.size()+std::size_t(restartFirst)) {
             rollback(l,created);status("GD no conservo los grupos del render. Cambio cancelado.");return;
         }
         l->addToUndoList(undo,false);l->recreateGroups();l->dirtifyTriggers();
@@ -380,7 +462,7 @@ class FrameStrip final : public CCNode {
         } else if (id==7) {m_playing=false;seek(0.);}
         else if (id==8) {m_alpha=!m_alpha;status(m_alpha?"Alpha cambia solo la opacidad. Usa Toggle para colisiones.":"Toggle activa y desactiva tambien la colision.");}
         else if (id==9) m_split=!m_split;
-        else if (id==10) {m_keep=!m_keep;syncClip();seek(m_time);}
+        else if (id==10 && !m_loop) {m_keep=!m_keep;syncClip();seek(m_time);}
         else if (id==11) {m_first=!m_first;syncClip();seek(m_time);}
         else if (id==12) {view.zoom(.6,m_time,m_film.end);draw();}
         else if (id==13) {view.zoom(1.65,m_time,m_film.end);draw();}
@@ -393,11 +475,19 @@ class FrameStrip final : public CCNode {
             if (v.ec!=std::errc{} || v.ptr!=s.data()+s.size() || !std::isfinite(n) || n<=0) {status("Escribe la duracion en segundos.");return;}
             auto clips=layout();auto& active=clips[m_selected];
             auto order=picker::workspace::dragClips(clips,m_selected,Edit::TrimOut,n-active.length,0.);
-            for (auto const& entry:order) m_frames[entry.index].clip=entry.clip;
+            for (auto const& entry:order) {
+                auto& frame=m_frames[entry.index];
+                if (frame.clip.length!=entry.clip.length) frame.baseLength=entry.clip.length/frame.speed.timeFactor();
+                frame.clip=entry.clip;
+            }
             syncClip();seek(m_time);
         } else if (id==21 || id==22 || id==23) {
             canvasZoom=id==23?1.f:std::clamp(canvasZoom*(id==21?.8f:1.25f),.3f,2.6f);
             if (canvasStage.data()) fitStage(canvasStage.data(),210,63,canvasZoom);
+        } else if (id==24) {m_loop=!m_loop;syncClip();seek(m_time);}
+        else if (id==25) {
+            m_curves=!m_curves;draw();
+            status(m_curves?"Arrastra los puntos encima del clip. Ctrl + clic: restablecer.":"Curvas ocultas; los tiempos editados se conservan.");
         }
         updateOptions();
     }
@@ -438,7 +528,9 @@ class FrameStrip final : public CCNode {
         first=makeButton(menus,"Inicio: al lanzar",102,13,82,15,11);
         last=makeButton(menus,"Final: ocultar",188,13,82,15,10);
         layers=makeButton(menus,"Capas: no",261,13,59,15,9);
-        message=skin::label(body,"",296,13,7,skin::dim,true);
+        loop=makeButton(menus,"Loop: no",320,13,54,15,24);
+        curve=makeButton(menus,"Curva",374,13,48,15,25);
+        message=skin::label(body,"",405,13,7,skin::dim,true);
         canvas=CCNode::create();body->addChild(canvas,5);
         auto sheet=CCDrawNode::create();canvas->addChild(sheet);
         skin::round(sheet,-122,0,244,96,7,0x171a2e,0x8a75b3);

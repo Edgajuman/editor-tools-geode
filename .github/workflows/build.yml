@@ -42,6 +42,14 @@ jobs:
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/song-filter.test.cpp -o "$RUNNER_TEMP/song-filter" && "$RUNNER_TEMP/song-filter"
       - name: Verify static selection links without playtest
         run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/selection-links.test.cpp -o "$RUNNER_TEMP/selection-links" && "$RUNNER_TEMP/selection-links"
+      - name: Verify art comparison, layer opacity, frame speed and prism geometry
+        shell: bash
+        run: |
+          for name in art-comparison frame-speed layer-opacity prism-silhouette trigger3d; do
+            c++ -std=c++23 -O2 -Wall -Wextra -Werror "tests/$name.test.cpp" -o "$RUNNER_TEMP/$name"
+            "$RUNNER_TEMP/$name"
+          done
+
   windows:
     name: Windows x64 · 2.2091 / Geode 6
     needs: tests

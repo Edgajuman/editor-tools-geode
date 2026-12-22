@@ -40,6 +40,7 @@ bool raiseEditorAlert(FLAlertLayer* alert) {
 class NativePanelOpacity final : public CCNode {
     WeakRef<CCNode> lastBackground;
     GLubyte baseScrim=0,basePanel=0;
+    ccColor3B baseScrimColor{},basePanelColor{};
 public:
     static constexpr auto id="akiomae.editor-tools/native-backdrop-applied";
     template<class T> static void apply(CCLayerColor* root,T* background) {
@@ -48,16 +49,20 @@ public:
         if (!binding) {
             binding=new NativePanelOpacity;
             if (!binding->init()) {delete binding;return;}
-            binding->setID(id);binding->baseScrim=root->getOpacity();
+            binding->setID(id);binding->baseScrim=root->getOpacity();binding->baseScrimColor=root->getColor();
             root->addChild(binding);binding->release();
         }
         root->setOpacity(app::scale(binding->baseScrim,app::Part::Scrim));
+        root->setColor(app::colors()[5]!=app::defaultColors[5]?picker::editor::native(RGB::fromPacked(app::colors()[5])):binding->baseScrimColor);
         if (!background) return;
         if (binding->lastBackground.lock().data()!=background) {
             binding->lastBackground=WeakRef<CCNode>(background);
             binding->basePanel=background->getOpacity();
+            binding->basePanelColor=background->getColor();
         }
         background->setOpacity(app::scale(binding->basePanel,app::Part::Native));
+        auto tint=RGB::fromPacked(app::colors()[6]);auto base=binding->basePanelColor;
+        background->setColor(ccc3(base.r*tint.r/255,base.g*tint.g/255,base.b*tint.b/255));
     }
 };
 
@@ -66,9 +71,10 @@ void applyNativeBackdrop(FLAlertLayer* panel) {
     if (!panel || !panel->m_mainLayer || !level || !editorAlive(level->m_editorUI)) return;
     namespace app=picker::appearance;
     auto previous=panel->getChildByID(NativePanelOpacity::id);
-    if (!previous && app::get(app::Part::Scrim)==100 && app::get(app::Part::Native)==100) return;
+    if (!previous && app::get(app::Part::Scrim)==100 && app::get(app::Part::Native)==100 &&
+        app::colors()[5]==app::defaultColors[5] && app::colors()[6]==app::defaultColors[6]) return;
     cocos2d::extension::CCScale9Sprite* chosen=nullptr;
-    if (previous || app::get(app::Part::Native)!=100) {
+    if (previous || app::get(app::Part::Native)!=100 || app::colors()[6]!=app::defaultColors[6]) {
         auto size=CCDirector::get()->getWinSize();
         auto kids=panel->m_mainLayer->getChildren();
         float area=0;
@@ -136,7 +142,7 @@ class QuickSingleFrame final : public CCNode {
         if (!isVisible()) {setVisible(true);m_menu->setTouchEnabled(true);}
     }
     void change(CCObject* sender) {
-        if (!isVisible() || !Mod::get()->getSettingValue<bool>("quick-single-frame") || hasNativeEditorPopup(m_ui)) return;
+        if (!isVisible() || hasNativeEditorPopup(m_ui)) return;
         auto items=selection();if (items.objects.empty()) return;
         auto delta=static_cast<CCNode*>(sender)->getTag();
         auto next=delta==0?0:std::clamp(std::max(0,items.current)+delta,0,items.count);

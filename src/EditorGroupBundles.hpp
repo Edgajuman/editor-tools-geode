@@ -159,4 +159,61 @@ inline void editGroupBundle(LevelEditorLayer* layer,bool dissolve) {
     notice(fmt::format("{} #{}: {} objetos. Sus grupos originales se conservan.",
         dissolve?"Contenedor retirado":"Contenedor nativo",parent,members.size()),NotificationIcon::Success);
 }
+
+inline std::vector<int> bundleGroups(LevelEditorLayer* layer) {
+    return Mod::get()->getSavedValue<std::vector<int>>("group-bundles-"+picker::props::levelName(layer),{});
+}
+
+inline void detachSelectedGroups(LevelEditorLayer* layer) {
+    auto notice=[](std::string const& text,NotificationIcon icon=NotificationIcon::Info) {
+        Notification::create(text,icon,3.f)->show();
+    };
+    if (!layer || !layer->m_objects || !layer->m_editorUI || layer->m_playbackMode!=PlaybackMode::Not) return;
+    auto selected=layer->m_editorUI->getSelectedObjects();
+    if (!selected || !selected->count()) {notice("Selecciona los objetos que quieras sacar de sus grupos.");return;}
+    auto mod=Mod::get();
+    auto levelName=picker::props::levelName(layer);
+    auto bundles=bundleGroups(layer);
+    std::unordered_map<int,std::vector<int>> savedLinks;
+    struct Snapshot { GameObject* object; std::vector<int> groups; int linked; };
+    std::vector<Snapshot> snapshots;
+    for (unsigned i=0;i<selected->count();++i) {
+        auto object=typeinfo_cast<GameObject*>(selected->objectAtIndex(i));
+        if (!object || !layer->m_objects->containsObject(object)) continue;
+        Snapshot snapshot{object,{},object->m_linkedGroup};
+        for (auto id:bundles) if (member(object,id)) snapshot.groups.push_back(id);
+        if (snapshot.linked>0) {
+            auto [it,fresh]=savedLinks.try_emplace(snapshot.linked);
+            if (fresh) it->second=mod->getSavedValue<std::vector<int>>(fmt::format("selection-bundle/{}/{}",levelName,snapshot.linked),{});
+            auto const& pairs=it->second;
+            for (std::size_t p=0;p+1<pairs.size();p+=2)
+                if (member(object,pairs[p]) && std::ranges::find(snapshot.groups,pairs[p])==snapshot.groups.end())
+                    snapshot.groups.push_back(pairs[p]);
+        }
+        if (!snapshot.groups.empty() || snapshot.linked>0) snapshots.push_back(std::move(snapshot));
+    }
+    if (snapshots.empty()) {notice("Los objetos seleccionados no pertenecen a grupos editables.");return;}
+    layer->m_editorUI->createUndoObject(UndoCommand::Transform,true);
+    bool ok=true;
+    for (auto const& snapshot:snapshots) {
+        for (auto id:snapshot.groups) {
+            snapshot.object->removeFromGroup(id);
+            if (member(snapshot.object,id)) {ok=false;break;}
+        }
+        if (ok && snapshot.linked>0) ok=relink(layer,snapshot.object,0);
+        if (!ok) break;
+        snapshot.object->m_isDirty=true;
+    }
+    if (!ok) {
+        for (auto const& snapshot:snapshots) {
+            relink(layer,snapshot.object,snapshot.linked);
+            for (auto id:snapshot.groups) if (!member(snapshot.object,id)) snapshot.object->addToGroup(id);
+        }
+        layer->recreateGroups();layer->dirtifyTriggers();
+        notice("No se pudieron retirar todos los grupos; se restauró el estado anterior.",NotificationIcon::Warning);
+        return;
+    }
+    layer->recreateGroups();layer->dirtifyTriggers();
+    notice(fmt::format("{} objetos retirados de sus grupos. El resto del grupo se conserva; Ctrl+Z para deshacer.",snapshots.size()),NotificationIcon::Success);
+}
 }
