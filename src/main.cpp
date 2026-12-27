@@ -45,6 +45,7 @@
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/ColorActionSprite.hpp>
 #include <Geode/binding/GJEffectManager.hpp>
+#include <Geode/binding/GJKeybindManager.hpp>
 #include <Geode/binding/GJListLayer.hpp>
 #include <Geode/binding/SongInfoObject.hpp>
 #include <Geode/binding/SliderThumb.hpp>
@@ -66,6 +67,8 @@
 #include "EditorTransport.hpp"
 #include "EditorSpectrum.hpp"
 #include "EditorLayers.hpp"
+#include "EditorLayerMemory.hpp"
+#include "ObjectExchange.hpp"
 #include "Trigger3DModel.hpp"
 #include "EditorSpacing.hpp"
 #include "EditorOnion.hpp"
@@ -80,12 +83,16 @@
 #include "Palette.hpp"
 #include "PanelAppearance.hpp"
 #include "PrismSilhouette.hpp"
+#include "PrismRig.hpp"
+#include "MeshFiles.hpp"
+#include "MeshSimplify.hpp"
 #include <Geode/ui/ColorPickPopup.hpp>
 #include "SavePlayFlow.hpp"
 #include "SelectionLinks.hpp"
 #include "WorkspaceModel.hpp"
 #include "WindowsPick.hpp"
 #include <chrono>
+#include <atomic>
 #include <cstdio>
 #include <functional>
 #include <limits>
@@ -94,6 +101,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <thread>
 
 using namespace geode::prelude;
 
@@ -187,7 +195,7 @@ ccColor4F ink(unsigned color,float alpha=1.f) {
     auto c=RGB::fromPacked(color);
     return {c.r/255.f,c.g/255.f,c.b/255.f,alpha};
 }
-void round(CCDrawNode* draw,float x,float y,float w,float h,float radius,unsigned fill,unsigned line,float lineWidth=.6f,float opacity=1.f,bool theme=true) {
+void round(CCDrawNode* draw,float x,float y,float w,float h,float radius,unsigned fill,unsigned line,float lineWidth=.6f,float opacity=1.f,bool theme=true,float lineAlpha=1.f) {
     std::array<CCPoint,20> vertices;
     const std::array<CCPoint,4> centers {{{x+w-radius,y+radius},{x+w-radius,y+h-radius},
         {x+radius,y+h-radius},{x+radius,y+radius}}};
@@ -196,7 +204,15 @@ void round(CCDrawNode* draw,float x,float y,float w,float h,float radius,unsigne
         auto angle=quarter*(float(corner)-1+step/4.f);
         vertices[corner*5+step]=CCPoint{centers[corner].x+radius*std::cos(angle),centers[corner].y+radius*std::sin(angle)};
     }
-    draw->drawPolygon(vertices.data(),static_cast<unsigned>(vertices.size()),ink(theme?picker::appearance::tint(fill):fill,opacity),lineWidth,ink(line));
+    if (theme) {
+        namespace a=picker::appearance;
+        auto section=fill==mint? a::Stroke::Success:fill==button || line==lavender?a::Stroke::Button:a::Stroke::Panel;
+        auto style=a::outlines()[unsigned(section)];
+        if (style.color!=a::defaultOutline(section).color) line=style.color;
+        lineAlpha*=style.opacity/100.f;
+    }
+    draw->drawPolygon(vertices.data(),static_cast<unsigned>(vertices.size()),ink(theme?picker::appearance::tint(fill):fill,opacity),
+        lineAlpha>0.f?lineWidth:0.f,ink(line,lineAlpha));
 }
 void eyedropper(CCDrawNode* draw,float x,float y,float scale,unsigned color) {
     auto point=[&](float dx,float dy) { return CCPoint{x+dx*scale,y+dy*scale}; };
@@ -893,6 +909,7 @@ class $modify(PickerRenderHook,CCEGLView) {
 };
 
 class $modify(PickerEditorHook,EditorUI) {
+    struct Fields {int placingCustom=0;};
     bool init(LevelEditorLayer* layer) {
         if (!EditorUI::init(layer)) return false;
         colorEdit().clear();
@@ -924,6 +941,28 @@ class $modify(PickerEditorHook,EditorUI) {
     void onPlayback(CCObject* sender) {
         if (auto t=picker::studio::Transport::from(m_editorLayer)) t->resetMusic(true);
         EditorUI::onPlayback(sender);
+    }
+    void updateGroupIDLabel() {
+        EditorUI::updateGroupIDLabel();
+        if (auto memory=picker::studio::LayerMemory::from(this)) memory->notice(m_editorLayer);
+    }
+    GameObject* onCreateObject(int id) {
+        auto& placing=m_fields->placingCustom;
+        auto previous=placing;placing=id<0?id:0;
+        auto obj=EditorUI::onCreateObject(id);
+        placing=previous;return obj;
+    }
+    CCArray* pasteObjects(std::string objects,bool withColor,bool noUndo) {
+        namespace exchange=picker::studio::exchange;
+        if (m_fields->placingCustom && !withColor && !objects.empty()) {
+            bool missing=false;
+            if (auto data=exchange::expanded(m_fields->placingCustom,objects,missing))
+                return EditorUI::pasteObjects(std::move(*data),true,noUndo);
+            if (missing) {exchange::notice("No se encontró el archivo de este objeto personalizado.");return nullptr;}
+            auto suffix=Mod::get()->getSavedValue<std::string>(exchange::paletteKey(m_fields->placingCustom,objects));
+            if (!suffix.empty() && exchange::palette(suffix)) {objects+=suffix;withColor=true;}
+        }
+        return EditorUI::pasteObjects(std::move(objects),withColor,noUndo);
     }
     void onPlaytest(CCObject* sender) {
         if (auto t=picker::studio::Transport::from(m_editorLayer)) {
@@ -1173,12 +1212,14 @@ class $modify(EditorToolsPlayer,PlayerObject) {
 };
 
 class $modify(EditorToolsLayer,LevelEditorLayer) {
-    struct Fields {bool primePreview=false;};
+    struct Fields {bool primePreview=false,primeLayer=false;};
     bool init(GJGameLevel* level,bool noUI) {
         if (!LevelEditorLayer::init(level,noUI)) return false;
         if (!noUI) picker::compat::repairLassoShader(m_editorUI);
         if (!noUI) picker::props::Overlay::sync(this);
+        if (!noUI) picker::studio::LayerMemory::install(m_editorUI,level);
         m_fields->primePreview=!noUI;
+        m_fields->primeLayer=!noUI;
         return true;
     }
     void removeObject(GameObject* obj,bool noUndo) {
@@ -1190,6 +1231,10 @@ class $modify(EditorToolsLayer,LevelEditorLayer) {
         LevelEditorLayer::removeSpecial(obj);
     }
     void updateVisibility(float dt) {
+        if (m_fields->primeLayer && this==LevelEditorLayer::get() && editorAlive(m_editorUI)) {
+            m_fields->primeLayer=false;
+            if (auto memory=picker::studio::LayerMemory::from(m_editorUI)) memory->restore(this);
+        }
         if (auto t=picker::studio::Transport::from(this);t && t->locked()) {
             t->visibilityFromCamera([&]{LevelEditorLayer::updateVisibility(dt);});
         } else LevelEditorLayer::updateVisibility(dt);
@@ -1212,8 +1257,12 @@ class $modify(EditorToolsLayer,LevelEditorLayer) {
     void onStopPlaytest() {
         auto t=picker::studio::Transport::from(this);
         if (t) t->beforeStop();
+        if (auto memory=picker::studio::LayerMemory::from(m_editorUI)) memory->restoringPlaytest=true;
         LevelEditorLayer::onStopPlaytest();
         if (t) t->afterStop();
+        if (auto memory=picker::studio::LayerMemory::from(m_editorUI)) {
+            memory->restore(this);memory->restoringPlaytest=false;
+        }
         if (auto r=picker::studio::Recorder::from(this)) r->setTesting(false);
         if (auto bend=picker::studio::ObjectCurveDraft::from(this)) bend->testing(false);
         if (auto stamp=picker::studio::CurveStampDraft::from(this)) stamp->testing(false);
@@ -1313,6 +1362,7 @@ class $modify(EditorToolsSavePlay,EditorPauseLayer) {
 $on_mod(Loaded) {
     picker::migrateEditorToolsData();
     installEditorInputGuards();
+    tools_ui::shortcuts::Capture::install();
     tools_ui::PalettePreview::install();
     listenForKeybindSettingPresses("open-picker",[](Keybind const&,bool down,bool repeat,double) {
         if (!down || repeat) return false;

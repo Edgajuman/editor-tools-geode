@@ -651,6 +651,7 @@ public:
             if (!liveEditor(l) || !editorAlive(l->m_editorUI) || hasNativeEditorPopup(l->m_editorUI) ||
                 ChildPopup::isOpen() || PickerPanel::isOpen()) return false;
             auto ui=l->m_editorUI;
+            if (tools_ui::shortcuts::Capture::rightClick(ui,geode::cocos::getMousePos())) return captured=true;
             auto item=underCursor(ui,geode::cocos::getMousePos());
             if (!item) return captured=SelectionActionsPopup::open(l);
             bool saved=ui->m_customObjectButtonArray && ui->m_customObjectButtonArray->containsObject(item);

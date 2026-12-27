@@ -800,6 +800,42 @@ public:
     }
 };
 
+#include "PrismPoseUi.inl"
+#include "PrismCanvas.inl"
+
+struct MeshOpenJob {
+    std::atomic_bool done=false;
+    std::shared_ptr<trigger3d::Extrusion const> original,light;
+    Vec size{};
+    std::string error;
+    static std::shared_ptr<MeshOpenJob> start(std::filesystem::path path) {
+        static std::weak_ptr<MeshOpenJob> previous;
+        static std::jthread worker;
+        if (auto active=previous.lock();active && !active->done.load(std::memory_order_acquire)) return {};
+        auto job=std::make_shared<MeshOpenJob>();
+        previous=job;
+        worker=std::jthread([job,path=std::move(path)] {
+            try {
+                if (auto model=meshimport::load(path,job->error)) {
+                    job->size={model->width,model->height};
+                    auto mesh=std::make_shared<trigger3d::Extrusion>(std::move(model->mesh));
+                    job->original=mesh;job->light=mesh;
+                    if (mesh->faces.size()>750 || mesh->vertices.size()>1800) {
+                        auto light=meshimport::simplify(*mesh,750,1800);
+                        if (!light.faces.empty()) job->light=std::make_shared<trigger3d::Extrusion>(std::move(light));
+                    }
+                }
+            } catch (std::bad_alloc const&) {
+                job->error="No hay memoria disponible para abrir y triangular esta malla.";job->original={};job->light={};
+            } catch (std::exception const&) {
+                job->error="No se pudo abrir el archivo 3D.";job->original={};job->light={};
+            }
+            job->done.store(true,std::memory_order_release);
+        });
+        return job;
+    }
+};
+
 class Trigger3DPanel final : public WorkspacePopup {
     using Extrusion=picker::studio::trigger3d::Extrusion;
     std::array<unsigned,3> palette{0x8970bf,0x635693,0xa6abed};
@@ -815,7 +851,17 @@ class Trigger3DPanel final : public WorkspacePopup {
     Vec size{30,30};
     Vec offset{};
     Extrusion silhouette;
-    bool captured=false,originalMaterial=false;
+    std::shared_ptr<MeshOpenJob> meshJob;
+    std::shared_ptr<Extrusion const> originalMesh,lightMesh;
+    std::shared_ptr<PrismDraftState> rig=std::make_shared<PrismDraftState>();
+    Ref<CCDrawNode> canvasPreview;
+    Chip poseButton,rigPlay;
+    bool rigPlaying=false;
+    CCPoint rigDrag{};
+    trigger3d::RigPose rigDragPose;
+    unsigned rigDragMode=0;
+    double rigDragScale=1.;
+    bool captured=false,originalMaterial=false,imported=false,choosingMesh=false,closed=false,baked=false;
     unsigned mode=0;
     bool loop=false,touch=false;
     float elapsed=0;
@@ -862,6 +908,60 @@ class Trigger3DPanel final : public WorkspacePopup {
         originalMaterial=!originalMaterial;captured=false;silhouette={};
         refreshMaterials();captureSilhouette();previewTick(0);
     }
+    bool isRig() const {return mode==3;}
+    bool isPrism() const {return mode>=2;}
+    Vec prismOrigin(double d) const {return imported?offset:Vec{offset.x+size.x+d+50.,offset.y};}
+    Extrusion rigMesh(double depth) const {
+        auto mesh=silhouette;
+        for (auto const& [i,v]:rig->editedVertices) if (i<mesh.vertices.size()) {
+            mesh.vertices[i].x+=v.x;mesh.vertices[i].y+=v.y;mesh.vertices[i].z+=v.z/std::max(1.,depth);
+        }
+        return mesh;
+    }
+    void editPoses(CCObject*) {
+        captureSilhouette();
+        if (!isRig() || !captured) return;
+        openCanvas();
+    }
+    void openCanvas() {
+        auto level=owner.lock();if (!liveEditor(level.data())) return;
+        auto config=read();
+        auto original=originalMesh?originalMesh:std::make_shared<Extrusion>(silhouette);
+        auto light=lightMesh?lightMesh:original;
+        PrismCanvas::Source source{original,light,rig,prismOrigin(config.depth),config.depth,originalMaterial,loop,touch,palette,
+            [self=Ref(this)](std::shared_ptr<Extrusion const> mesh,bool repeat,bool onTouch) {
+                if (mesh->vertices.size()>9999) {
+                    Notification::create("No hay tantos grupos de vértices en GD. Usa Ajustada, Ligera o Mínima.",NotificationIcon::Warning)->show();return false;
+                }
+                self->silhouette=*mesh;self->loop=repeat;self->touch=onTouch;
+                self->generate(nullptr);return self->baked;
+            }};
+        if (!PrismCanvas::open(level.data(),std::move(source))) return;
+        rigPlaying=false;onClose(nullptr);
+    }
+    void toggleRigPreview(CCObject*) {rigPlaying=!rigPlaying;elapsed=0.;rigPlay.text->setString(rigPlaying?"Pausa":"Play");}
+    void releaseCanvas() {
+        if (canvasPreview) canvasPreview->removeFromParent();
+        canvasPreview={};
+    }
+    void onExit() override {closed=true;releaseCanvas();WorkspacePopup::onExit();}
+    void chooseMesh(CCObject*) {
+        if (choosingMesh || meshJob) return;
+        using namespace geode::utils::file;
+        FilePickOptions options;
+        options.filters.push_back({"Malla 3D · OBJ, GLB, STL",{"*.obj","*.glb","*.stl","*.3d"}});
+        choosingMesh=true;
+        async::spawn(pick(PickMode::OpenFile,std::move(options)),[self=Ref(this)](PickResult result) {
+            self->choosingMesh=false;
+            auto level=self->owner.lock();
+            if (self->closed || !liveEditor(level.data()) || result.isErr()) return;
+            auto path=std::move(result).unwrap();
+            if (!path) return;
+            self->meshJob=MeshOpenJob::start(std::filesystem::path(path->native()));
+            bounded(self->status,self->meshJob?"Leyendo, triangulando y preparando la vista de la malla…":
+                "Ya se está procesando otra malla. Inténtalo cuando termine.",496);
+        });
+    }
     void captureSilhouette() {
         if (captured) return;
         auto level=owner.lock();
@@ -874,6 +974,7 @@ class Trigger3DPanel final : public WorkspacePopup {
             auto mesh=picker::studio::trigger3d::alphaSilhouette(image->rgba,image->w,image->h,resolution,size.x,size.y,originalMaterial);
             if (mesh.faces.empty() || mesh.faces.size()>150 || mesh.vertices.size()>220) continue;
             silhouette=std::move(mesh);
+            rig->vertexCount=unsigned(silhouette.vertices.size());rig->faceCount=unsigned(silhouette.faces.size());
             captured=true;
             bounded(status,fmt::format("{} caras · {} vértices · huecos conservados según la resolución.",silhouette.faces.size(),silhouette.vertices.size()),496);
             return;
@@ -881,20 +982,73 @@ class Trigger3DPanel final : public WorkspacePopup {
         bounded(status,"No se pudo extruir una silueta dentro del presupuesto. Selecciona una parte.",496);
     }
     void previewTick(float dt) {
+        if (meshJob && meshJob->done.load(std::memory_order_acquire)) {
+            auto job=std::exchange(meshJob,{});
+            if (!job->original) {bounded(status,job->error,496);return;}
+            auto level=owner.lock();
+            if (!liveEditor(level.data()) || !level->m_objectLayer) return;
+            auto view=CCDirector::get()->getWinSize();
+            auto center=level->m_objectLayer->convertToNodeSpace({view.width*.5f,view.height*.57f});
+            if (!std::isfinite(center.x+center.y)) return;
+            offset={std::max(80.f,center.x),center.y};size=job->size;depth->setString("150");
+            originalMesh=std::move(job->original);lightMesh=std::move(job->light);
+            rig=std::make_shared<PrismDraftState>();
+            rig->vertexCount=unsigned(originalMesh->vertices.size());rig->faceCount=unsigned(originalMesh->faces.size());
+            imported=captured=originalMaterial=true;mode=3;
+            openCanvas();return;
+        }
         auto s=read();
-        elapsed+=std::clamp(dt,0.f,.1f);
+        if (!isRig() || rigPlaying) elapsed+=std::clamp(dt,0.f,.1f);
         auto phase=std::fmod(elapsed/s.seconds,1.);
         preview->clear();
-        auto zoom=112./std::max({size.x,size.y,mode==2?s.depth:0.,30.});
+        auto zoom=112./std::max({size.x,size.y,isPrism()?s.depth:0.,30.});
         auto point=[&](double x,double y){return CCPoint{float(370+x*zoom),float(144+y*zoom)};};
-        if (mode==2) {
-            auto mesh=picker::studio::trigger3d::project(silhouette,s.depth,phase);
-            for (auto i:picker::studio::trigger3d::visibleFaces(silhouette,mesh)) {
+        if (isPrism()) {
+            auto edited=isRig()?rigMesh(s.depth):Extrusion{};
+            auto const& shape=isRig()?edited:silhouette;
+            auto start=rig->keys.front().time;
+            auto total=rig->keys.back().time+(loop && rig->keys.size()>1?.25:0.);
+            auto t=trigger3d::playhead(start+double(elapsed),start,total,loop);
+            auto mesh=isRig()?trigger3d::project(shape,s.depth,rigPlaying?rig->at(t,loop):rig->current):
+                trigger3d::project(shape,s.depth,phase);
+            auto node=owner.lock();
+            if (isRig() && liveEditor(node.data()) && node->m_editorUI && node->m_objectLayer && !canvasPreview) {
+                canvasPreview=Ref<CCDrawNode>(CCDrawNode::create());node->m_editorUI->addChild(canvasPreview.data(),7);
+            }
+            if (canvasPreview) canvasPreview->clear();
+            auto ink=[&](unsigned i) {
+                auto it=rig->materials.find(i);
+                if (!isRig() || it==rig->materials.end()) return materialColor(silhouette.faces[i]);
+                if (node && it->second.channel>0 && node->m_effectManager) if (auto c=node->m_effectManager->getColorSprite(it->second.channel))
+                    return RGB{c->m_copyColor.r,c->m_copyColor.g,c->m_copyColor.b}.packed();
+                return it->second.rgb.value_or(materialColor(silhouette.faces[i]));
+            };
+            auto faces=trigger3d::visibleFaces(shape,mesh);
+            auto origin=prismOrigin(s.depth);
+            for (auto i:faces) {
                 auto const& face=silhouette.faces[i];
                 auto const& f=face.ids;
                 CCPoint corners[4];unsigned j=0;
-                for (auto k:{f[0],f[1],f[3],f[2]}) corners[j++]=point(mesh[k].x,mesh[k].y);
-                preview->drawPolygon(corners,4,skin::ink(materialColor(face)),0.f,skin::ink(skin::bright));
+                auto c=f[2]==f[3]?3u:4u;
+                for (auto k:{f[0],f[1],f[3],f[2]}) {if (j==c) break;corners[j++]=point(mesh[k].x,mesh[k].y);}
+                preview->drawPolygon(corners,c,skin::ink(ink(i)),0.f,skin::ink(skin::bright));
+                if (canvasPreview && node && node->m_objectLayer) {
+                    j=0;
+                    for (auto k:{f[0],f[1],f[3],f[2]}) {
+                        if (j==c) break;
+                        auto wp=node->m_objectLayer->convertToWorldSpace({float(origin.x+mesh[k].x),float(origin.y+mesh[k].y)});
+                        corners[j++]=canvasPreview->convertToNodeSpace(wp);
+                    }
+                    canvasPreview->drawPolygon(corners,c,skin::ink(ink(i),.72f),.4f,skin::ink(skin::lavender,.65f));
+                }
+            }
+            if (isRig() && rig->vertex<mesh.size() && !rigPlaying) {
+                auto v=mesh[rig->vertex];
+                preview->drawDot(point(v.x,v.y),2.4f,skin::ink(skin::mint));
+                if (canvasPreview && node && node->m_objectLayer) {
+                    auto wp=node->m_objectLayer->convertToWorldSpace({float(origin.x+v.x),float(origin.y+v.y)});
+                    canvasPreview->drawDot(canvasPreview->convertToNodeSpace(wp),2.f,skin::ink(skin::mint));
+                }
             }
         } else {
             auto f=picker::studio::trigger3d::flatScale(phase),x=size.x*.5*(mode==0?f:1.),y=size.y*.5*(mode==1?f:1.);
@@ -903,10 +1057,18 @@ class Trigger3DPanel final : public WorkspacePopup {
         }
     }
     void cycle(CCObject*) {
-        mode=(mode+1)%3;elapsed=0;
-        modeButton.text->setString(std::array{"Giro horizontal · Scale","Giro vertical · Scale","Prisma · Gradient"}[mode]);
+        if (imported && mode==3) return;
+        mode=(mode+1)%4;elapsed=0;rigPlaying=false;
+        rigPlay.text->setString("Play");
+        if (!isRig()) releaseCanvas();
+        setOpacity(isRig()?0:picker::appearance::scale(m_scrimBase,picker::appearance::Part::Scrim));
+        modeButton.text->setString(imported?"Malla importada · Poses 3D":
+            std::array{"Giro horizontal · Scale","Giro vertical · Scale","Prisma · Gradient","Prisma · Poses 3D"}[mode]);
+        modeButton.item->setEnabled(!imported);
         refreshMaterials();
-        if (mode==2) captureSilhouette();
+        poseButton.item->setVisible(isRig());poseButton.item->setEnabled(isRig());
+        rigPlay.item->setVisible(isRig());rigPlay.item->setEnabled(isRig());
+        if (isPrism()) captureSilhouette();
         else bounded(status,"Scale conserva los objetos y usa un pivote común.",496);
     }
     void toggleLoop(CCObject*) {loop=!loop;loopButton.text->setString(loop?"Bucle: infinito":"Bucle: no");}
@@ -915,59 +1077,98 @@ class Trigger3DPanel final : public WorkspacePopup {
         using namespace paimon::gifimport;
         auto keep=owner.lock();
         auto layer=keep.data();
-        auto fail=[&](std::string const& msg){bounded(status,msg,496);};
+        baked=false;
+        auto fail=[&](std::string const& msg){
+            if (closed) Notification::create(msg,NotificationIcon::Warning,5)->show();
+            else bounded(status,msg,496);
+        };
         auto selected=selection(layer);
-        if (!layer || layer!=LevelEditorLayer::get() || layer->m_playbackMode!=PlaybackMode::Not || selected.empty()) {
+        if (!layer || layer!=LevelEditorLayer::get() || layer->m_playbackMode!=PlaybackMode::Not ||
+            (!imported && selected.empty() && !(isPrism() && captured))) {
             fail("Selecciona objetos y detén el playtest antes de generar.");return;
         }
         auto config=read();
-        auto box=selected.front()->boundingBox();
+        auto box=(imported || (isRig() && captured))?CCRect(float(offset.x-size.x*.5),float(offset.y-size.y*.5),float(size.x),float(size.y)):
+            selected.front()->boundingBox();
         double left=box.getMinX(),right=box.getMaxX(),bottom=box.getMinY(),top=box.getMaxY();
-        for (auto o:selected) {
+        if (!imported && !(isRig() && captured)) for (auto o:selected) {
             auto b=o->boundingBox();
             left=std::min(left,double(b.getMinX()));right=std::max(right,double(b.getMaxX()));
             bottom=std::min(bottom,double(b.getMinY()));top=std::max(top,double(b.getMaxY()));
             if (mode<2 && o->m_groupCount>=groupLimit) {fail("Un objeto ya alcanzó el máximo de grupos de GD.");return;}
         }
         Vec pivot{(left+right)*.5,(bottom+top)*.5};
-        if (mode==2) {
+        if (isPrism()) {
             captureSilhouette();
             if (!captured) return;
         }
-        Vec origin=mode==2?Vec{offset.x+(right-left)+config.depth+50.,offset.y}:pivot;
+        auto shape=isRig()?rigMesh(config.depth):silhouette;
+        Vec origin=isPrism()?prismOrigin(config.depth):pivot;
         if (!std::isfinite(origin.x+origin.y) || origin.x<0 || origin.x>1890000 || std::abs(origin.y)>1890000 ||
             right-left>20000 || top-bottom>20000) {fail("Mueve la selección a un área válida del editor.");return;}
         GroupSlots slots(layer);
+        int assembly=0;
+        if (isRig()) {
+            assembly=rig->assemblyGroup;
+            if (assembly) {
+                if (slots.taken(assembly)) {fail("El grupo elegido para la malla ya está en uso.");return;}
+                slots.reserve(assembly);
+            } else assembly=slots.take();
+            if (!assembly) {fail("No queda un grupo para la malla.");return;}
+        }
         int root=slots.take(),target=mode<2?slots.take():0,centerId=mode<2?slots.take():0;
-        std::vector<int> vertices(mode==2?silhouette.vertices.size():0);
-        if (mode==2) for (auto& v:vertices) v=slots.take();
-        if (!root || (mode<2 && (!target || !centerId)) || (mode==2 && (vertices.empty() || !vertices.back()))) {fail("No quedan grupos libres.");return;}
+        std::vector<int> vertices(isPrism()?shape.vertices.size():0);
+        if (isPrism()) for (auto& v:vertices) v=slots.take();
+        if (!root || (mode<2 && (!target || !centerId)) || (isPrism() && (vertices.empty() || !vertices.back()))) {fail("No quedan grupos libres.");return;}
         std::string data;
         unsigned count=0,columns=0;
         auto x=std::max(1.,left-24.),y=top+44.;
+        auto rootPoint=CCPoint(float(x),float(y+7.));
+        if (isRig()) {
+            auto t=Transport::from(layer);
+            auto mark=rig->keys.front().time;
+            rootPoint=t?t->chartPosition(mark):layer->posForTime(float(mark));
+            if (!std::isfinite(rootPoint.x+rootPoint.y)) {fail("No hay una posición válida para la primera pose.");return;}
+        }
         auto row=[&](){return y+7.+double(columns++%25)*7.;};
         auto append=[&](std::string str){data+=str;++count;};
         auto spawn=[&](int group,int parent,double delay,bool touchStart=false) {
-            append(fmt::format("1,1268,2,{:.8g},3,{:.8g},51,{},63,{:.8f}{}{};",x,row(),group,delay,
+            auto px=parent?x:std::max(.1,double(rootPoint.x));
+            auto py=parent?row():double(rootPoint.y);
+            append(fmt::format("1,1268,2,{:.8g},3,{:.8g},51,{},63,{:.8f}{}{};",px,py,group,delay,
                 parent?fmt::format(",57,{},62,1,87,1",parent):std::string{},touchStart?",11,1":""));
         };
         spawn(root,0,0.,touch);
         auto anchor=[&](int id,double px,double py) {
-            appendSerializedGradientAnchor(data,float(px),float(py),211,1011,id);++count;
+            appendSerializedGradientAnchor(data,float(px),float(py),211,1011,id,assembly);++count;
         };
         auto alpha=[&](int id) {
             append(fmt::format("1,1007,2,0,3,{:.8g},35,0,51,{};",row(),id));
         };
         auto live=layer->m_effectManager;
         auto saved=layer->m_levelSettings?layer->m_levelSettings->m_effectManager:nullptr;
-        std::vector<int> gradients(mode==2?silhouette.faces.size():0);
         struct Material {int channel=0;ColorAction* definition=nullptr;ColorAction* active=nullptr;};
         std::map<unsigned,Material> materials;
-        std::vector<int> faceChannels(silhouette.faces.size());
-        auto meshAt=[&](double phase){return picker::studio::trigger3d::project(silhouette,config.depth,phase);};
+        std::vector<int> faceChannels(shape.faces.size());
+        auto meshAt=[&](double phase){return isRig()?trigger3d::project(shape,config.depth,rig->keys.size()==1?rig->current:rig->at(phase,loop)):
+            trigger3d::project(shape,config.depth,phase);};
+        unsigned steps=mode<2?4:std::clamp((config.samples+3)/4*4,8u,48u);
+        unsigned cycles=loop?1:config.turns;
+        auto times=isRig()?trigger3d::bakeTimes(rig->keys,steps,loop,.25):std::vector<double>{};
+        auto intervals=isRig()?unsigned(times.size()-1):steps*cycles;
+        std::vector<int> gradients;
+        if (isPrism()) {
+            std::size_t required=0;
+            for (unsigned i=0;i<=intervals;++i) {
+                auto pose=meshAt(isRig()?times[i]:double(i%steps)/steps);
+                required=std::max(required,trigger3d::visibleFaces(shape,pose).size());
+            }
+            if (!required || required>=1000) {fail("Esta proyección supera los gradientes de GD o no muestra caras. Gírala o simplifícala.");return;}
+            gradients.resize(required);
+        }
         auto gradient=[&](unsigned slot,int face,int group) {
             if (face>=0) {
-                auto const& f=silhouette.faces[face];
+                auto const& f=shape.faces[face];
                 auto channel=faceChannels[face];
                 appendSerializedGradientTrigger(data,float(x),float(row()),gradients[slot],channel,channel,
                     vertices[f.ids[0]],vertices[f.ids[1]],vertices[f.ids[2]],vertices[f.ids[3]],GradientBlendMode::Normal,kGradLayerB1,group,0.f);
@@ -981,14 +1182,20 @@ class Trigger3DPanel final : public WorkspacePopup {
             for (unsigned i=0;layer->m_objects && i<layer->m_objects->count();++i)
                 if (auto g=typeinfo_cast<GradientTriggerObject*>(layer->m_objects->objectAtIndex(i));g && g->m_gradientID>0 && g->m_gradientID<1000) usedIds.set(g->m_gradientID);
             auto usedColors=picker::editor::channelUsage(layer);
+            if (isRig()) for (auto const& [i,mat]:rig->materials)
+                if (i<faceChannels.size() && mat.channel) picker::reserve(usedColors,mat.channel);
             int next=1;
             for (auto& gradientId:gradients) {
                 while (next<1000 && usedIds.test(next)) ++next;
-                if (next==1000) {fail("No hay suficientes IDs de gradiente libres.");return;}
+                if (next==1000) {fail("El nivel no tiene suficientes IDs de gradiente libres. Reduce el detalle de la malla.");return;}
                 gradientId=next++;
             }
-            for (unsigned i=0;i<silhouette.faces.size();++i) {
-                auto color=materialColor(silhouette.faces[i]);
+            for (unsigned i=0;i<shape.faces.size();++i) {
+                auto color=materialColor(shape.faces[i]);
+                if (isRig()) if (auto it=rig->materials.find(i);it!=rig->materials.end()) {
+                    if (it->second.channel>0) {faceChannels[i]=it->second.channel;continue;}
+                    color=it->second.rgb.value_or(color);
+                }
                 auto [it, fresh]=materials.try_emplace(color);
                 auto& material=it->second;
                 if (!fresh) {faceChannels[i]=material.channel;continue;}
@@ -1000,51 +1207,49 @@ class Trigger3DPanel final : public WorkspacePopup {
                 material.active=live==saved?material.definition:ColorAction::create(rgb,false,-1);
                 if (!material.definition || !material.active) {fail("No se pudo preparar la paleta de caras.");return;}
             }
-            auto initial=meshAt(0);
+            auto initial=meshAt(isRig()?times.front():0.);
             for (unsigned i=0;i<vertices.size();++i) {anchor(vertices[i],origin.x+initial[i].x,origin.y+initial[i].y);alpha(vertices[i]);}
-        }
-        unsigned steps=mode<2?4:std::clamp((config.samples+3)/4*4,8u,48u);
-        unsigned cycles=loop?1:config.turns;
-        if (mode==2 && std::size_t(steps)*cycles*(vertices.size()+gradients.size()+1)>12000) {
-            fail("La silueta produciría demasiados triggers. Reduce muestras o vueltas, o activa bucle.");return;
         }
         double stepTime=config.seconds/steps;
         std::vector<int> displayed(gradients.size(),-1);
         auto facesAt=[&](std::span<picker::studio::trigger3d::Vertex const> pose,int group,bool force) {
-            auto order=picker::studio::trigger3d::visibleFaces(silhouette,pose);
+            auto order=trigger3d::visibleFaces(shape,pose);
             for (unsigned j=0;j<displayed.size();++j) {
                 int face=j<order.size()?int(order[j]):-1;
                 if (face!=displayed[j] || (force && face>=0) || (loop && force && face<0)) gradient(j,face,group);
                 displayed[j]=face;
             }
         };
-        for (unsigned i=0;i<steps*cycles;++i) {
+        if (isRig() && !intervals) facesAt(meshAt(times.front()),root,true);
+        for (unsigned i=0;i<intervals;++i) {
             int group=i==0?root:slots.take();
             if (!group) {fail("No quedan grupos para la secuencia.");return;}
-            if (i) spawn(group,root,i*stepTime);
+            if (i) spawn(group,root,isRig()?times[i]-times.front():i*stepTime);
             if (mode<2) {
                 bool divide=i%2==0;
                 double f=1./picker::studio::trigger3d::flatScale(.25);
                 append(fmt::format("1,2067,2,{:.8g},3,{:.8g},10,{:.8f},51,{},71,{},150,{:.8f},151,{:.8f},{},57,{},62,1,87,1;",
                     x,row(),stepTime,target,centerId,mode==0?f:1.,mode==1?f:1.,divide?(mode==0?"153,1":"154,1"):"153,0",group));
             } else {
-                auto current=meshAt(double(i%steps)/steps),next=meshAt(double((i+1)%steps)/steps);
+                auto current=meshAt(isRig()?times[i]:double(i%steps)/steps);
+                auto next=meshAt(isRig()?times[i+1]:double((i+1)%steps)/steps);
+                auto duration=isRig()?times[i+1]-times[i]:stepTime;
                 facesAt(current,group,i==0);
                 for (unsigned j=0;j<vertices.size();++j) {
                     auto dx=std::lround(next[j].x)-std::lround(current[j].x);
                     auto dy=std::lround(next[j].y)-std::lround(current[j].y);
                     if (!dx && !dy) continue;
                     append(fmt::format("1,901,2,{:.8g},3,{:.8g},10,{:.8f},28,{},29,{},393,1,51,{},57,{},62,1,87,1;",
-                        x,row(),stepTime,dx,dy,vertices[j],group));
+                        x,row(),duration,dx,dy,vertices[j],group));
                 }
             }
         }
-        if (loop) spawn(root,root,steps*stepTime);
-        else if (mode==2) {
+        if (loop && intervals) spawn(root,root,isRig()?times.back()-times.front():steps*stepTime);
+        else if (isPrism() && intervals) {
             auto final=slots.take();
             if (!final) {fail("No queda un grupo para cerrar la secuencia.");return;}
-            spawn(final,root,steps*cycles*stepTime);
-            auto mesh=meshAt(0);
+            spawn(final,root,isRig()?times.back()-times.front():steps*cycles*stepTime);
+            auto mesh=meshAt(isRig()?times.back():0.);
             facesAt(mesh,final,false);
         }
         auto created=layer->createObjectsFromString(NativeString(data.c_str()),true,true);
@@ -1065,16 +1270,18 @@ class Trigger3DPanel final : public WorkspacePopup {
             if (live!=saved) picker::editor::installColor(live,material.active,material.channel,rgb);
         }
         layer->addToUndoList(undo,false);layer->recreateGroups();layer->dirtifyTriggers();
-        onClose(nullptr);
-        Notification::create(fmt::format("{} objetos nativos; sin keyframes.",count),NotificationIcon::Success)->show();
+        baked=true;
+        Ref<Trigger3DPanel> keepPanel(this);
+        if (!closed) onClose(nullptr);
+        Notification::create(assembly?fmt::format("{} objetos nativos · malla en grupo {}.",count,assembly):
+            fmt::format("{} objetos nativos.",count),NotificationIcon::Success)->show();
     }
     bool init() override {
         if (!surface(535,320,"Trigger Rotate 3D","SCALE CON PIVOTE   /   PRISMA CON VÉRTICES",skin::lavender)) return false;
         help(GuidePage::Studio,Tool::Rotate3D);
         auto layer=LevelEditorLayer::get();owner=WeakRef<LevelEditorLayer>(layer);
         auto selected=selection(layer);
-        if (selected.empty()) {label("Selecciona objetos antes de abrir la herramienta.",25,175,11,skin::warn,true);return true;}
-        auto box=selected.front()->boundingBox();
+        auto box=selected.empty()?CCRect(0,0,30,30):selected.front()->boundingBox();
         auto left=box.getMinX(),right=box.getMaxX(),bottom=box.getMinY(),top=box.getMaxY();
         for (auto obj:selected) {
             auto b=obj->boundingBox();
@@ -1091,16 +1298,53 @@ class Trigger3DPanel final : public WorkspacePopup {
         label("Profundidad",25,112,8,skin::dim,true);depth=input(165,112,60,"30");
         loopButton=chip("Bucle: no",66,80,84,20,menu_selector(Trigger3DPanel::toggleLoop));
         touchButton=chip("Inicio: al pasar",157,80,90,20,menu_selector(Trigger3DPanel::toggleTouch));
-        label("PROYECCIÓN",370,222,8.5f,skin::dim);
+        label("PROYECCIÓN  ·  Shift: giro  ·  Ctrl: profundidad",370,222,8.5f,skin::dim);
         materialMode=chip("Personalizado",470,72,88,19,menu_selector(Trigger3DPanel::changeMaterial));
+        poseButton=chip("Editar en lienzo",326,72,109,19,menu_selector(Trigger3DPanel::editPoses));
+        rigPlay=chip("Play",416,72,60,19,menu_selector(Trigger3DPanel::toggleRigPreview));
+        poseButton.item->setVisible(false);poseButton.item->setEnabled(false);
+        rigPlay.item->setVisible(false);rigPlay.item->setEnabled(false);
         for (unsigned i=0;i<materialButtons.size();++i) {
             auto& material=materialButtons[i];
             material=chip(std::array{"Frente","Reverso","Laterales"}[i],254.f+62.f*i,72,57,19,menu_selector(Trigger3DPanel::pickMaterial));
             material.item->setTag(int(i));
         }
         refreshMaterials();
-        preview=CCDrawNode::create();m_mainLayer->addChild(preview,1);
-        status=label("Scale conserva los objetos. Prisma extruye su silueta y se genera al lado.",25,25,8,skin::dim,true);
+        auto clip=picker::preview::ScissorFrame::create({292,132});
+        if (!clip) return false;
+        clip->setPosition({224,83});m_mainLayer->addChild(clip,1);
+        preview=CCDrawNode::create();preview->setPosition({-224,-83});clip->addChild(preview);
+        cut_ui::TimelineTouch::attach(m_mainLayer,{224,88},{292,125},[this](CCPoint pos) {
+            if (!isRig() || !captured) return false;
+            if (rigPlaying) {
+                auto start=rig->keys.front().time;
+                auto total=rig->keys.back().time+(loop && rig->keys.size()>1?.25:0.);
+                rig->current=rig->at(trigger3d::playhead(start+double(elapsed),start,total,loop),loop);
+                rigPlaying=false;rigPlay.text->setString("Play");
+            }
+            rigDrag=pos;rigDragPose=rig->current;
+            rigDragScale=std::max({size.x,size.y,read().depth,30.})/112.;
+            rigDragMode=(GetKeyState(VK_CONTROL)&0x8000)?2:(GetKeyState(VK_SHIFT)&0x8000)?1:0;
+            return true;
+        },[this](CCPoint pos,bool,bool cancelled) {
+            auto delta=pos-rigDrag;
+            auto pose=rigDragPose;
+            if (!cancelled) {
+                if (rigDragMode==1) {
+                    pose.rotation.x=std::clamp(pose.rotation.x-delta.y*2.,-2880.,2880.);
+                    pose.rotation.y=std::clamp(pose.rotation.y+delta.x*2.,-2880.,2880.);
+                } else if (rigDragMode==2) {
+                    pose.position.z=std::clamp(pose.position.z+delta.y*rigDragScale,-1800.,1800.);
+                } else {
+                    pose.position.x=std::clamp(pose.position.x+delta.x*rigDragScale,-1800.,1800.);
+                    pose.position.y=std::clamp(pose.position.y+delta.y*rigDragScale,-1800.,1800.);
+                }
+            }
+            rig->current=pose;
+        });
+        status=label(selected.empty()?"Importa una malla o abre la herramienta con objetos seleccionados.":
+            "Scale conserva los objetos. Prisma extruye su silueta y se genera al lado.",25,25,8,skin::dim,true);
+        chip("Importar malla · BETA",229,40,158,22,menu_selector(Trigger3DPanel::chooseMesh));
         primary(chip("Generar triggers",404,40,163,22,menu_selector(Trigger3DPanel::generate)),skin::mint);
         previewTick(0);schedule(schedule_selector(Trigger3DPanel::previewTick),1.f/30.f);return true;
     }

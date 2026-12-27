@@ -1,4 +1,3 @@
-#include "TimelineUi.inl"
 #include "FrameWorkspace.inl"
 
 inline bool liveEditor(LevelEditorLayer* level) {

@@ -48,6 +48,7 @@ public:
         return next++;
     }
     void reserve(int id) {if(id>0 && id<10000) used.set(static_cast<std::size_t>(id));}
+    bool taken(int id) const {return id<=0 || id>=10000 || used.test(static_cast<std::size_t>(id));}
     int takeHigh() {
         while (high>0 && used.test(static_cast<std::size_t>(high))) --high;
         return high?high--:0;

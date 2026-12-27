@@ -62,8 +62,10 @@ class ArtPanel final : public WorkspacePopup {
             splitLine->drawSegment({boundary,B+(H-height)*.5f},{boundary,B+(H+height)*.5f},.65f,skin::ink(skin::mint));
         }
         mask(sourceMask,L,split?boundary:L+W);mask(resultMask,split?boundary:L,L+W);
-        bounded(comparisonStatus,split?"Izquierda: original  /  Derecha: reconstrucción":
-            heat?fmt::format("Diferencia: {:.1f}% de píxeles visibles · error medio {:.1f}% · tonos cálidos: mayor diferencia",changedPixels,meanDelta):"",492);
+        bounded(comparisonStatus,split?(image && !image->preservedLights.empty()?
+            "Original / reconstrucción · los brillos nativos se incorporan al exportar":"Izquierda: original  /  Derecha: reconstrucción"):
+            heat?fmt::format("Diferencia: {:.1f}% · error medio {:.1f}% · tonos cálidos: mayor diferencia",changedPixels,meanDelta):
+            image && !image->preservedLights.empty()?fmt::format("{} brillos nativos se copian al exportar.",image->preservedLights.size()):"",492);
     }
     CCSprite* newPreview(std::vector<unsigned char> const& pixels,unsigned w,unsigned h,bool topDown=false,CCNode* target=nullptr) {
         if (!w || !h || pixels.empty() || !image) return nullptr;
@@ -130,7 +132,7 @@ class ArtPanel final : public WorkspacePopup {
                 try {
                     auto const& input=*job->image;
                     if (vectorMode) {
-                        auto svg=picker::openvector::Engine::get().vectorize(input.rgba,input.w,input.h,
+                        auto svg=picker::openvector::Engine::get().vectorize(input.tracePixels(),input.w,input.h,
                             std::min(2u,static_cast<unsigned>(std::lround((1.-detail)*2.))),colors,
                             job->cancelled,job->error);
                         if (!svg.empty() && !stop.stop_requested() && !job->cancelled.load()) {
@@ -145,6 +147,7 @@ class ArtPanel final : public WorkspacePopup {
                             options.minTriangleArea=float(1.5+(1.-detail)*16.);
                             options.minRegionArea=float(2.+(1.-detail)*23.);
                             options.minVisibleArea=float(.5+(1.-detail)*7.);
+                            options.useCanvasBackdrop=!optimize;
                             options.pruneMicroObjects=detail<.97f;
                             auto built=paimon::gifimport::buildSvgPlan(svg,options);
                             if (!built) job->error=built.error;
@@ -158,7 +161,7 @@ class ArtPanel final : public WorkspacePopup {
                             }
                         }
                     } else {
-                        auto out=picker::art::tile(input.rgba,input.w,input.h,job->detail,job->palette,stop);
+                        auto out=picker::art::tile(input.tracePixels(),input.w,input.h,job->detail,job->palette,stop);
                         if (out.width && out.height && !stop.stop_requested()) {
                             auto aspect=(input.size.x/out.width)/(input.size.y/out.height);
                             picker::art::fitMasks(out,library.shapes,.060-.056*detail,aspect,stop);
@@ -176,7 +179,7 @@ class ArtPanel final : public WorkspacePopup {
                     }
                     if (job->pixels.w && !stop.stop_requested() && !job->cancelled.load()) {
                         bool topDown=job->vectorPlan.has_value();
-                        job->difference=picker::art::comparison::compare({input.rgba,input.w,input.h,false,false},
+                        job->difference=picker::art::comparison::compare({input.tracePixels(),input.w,input.h,false,false},
                             {job->pixels.rgba,job->pixels.w,job->pixels.h,topDown,topDown},stop);
                     }
                 } catch (std::exception const&) {}
@@ -187,6 +190,7 @@ class ArtPanel final : public WorkspacePopup {
             counts->setString("Calculando…");redraw();return;
         }
         auto pieces=vectorMode?(vectorResult?vectorResult->staticObjects.size():0u):result.pieces();
+        if (pieces && image) pieces+=image->preservedLights.size();
         bool const haveFill=vectorMode || result.tiles.empty() || (nativeShapes && nativeShapes->fill.has_value());
         auto valid=image && pieces && haveFill && (!optimize || pieces<image->originals);
         save.item->setEnabled(valid);
@@ -224,7 +228,7 @@ class ArtPanel final : public WorkspacePopup {
     void capture(CCObject*) {
         auto active=level.lock();if (!active || active.data()!=LevelEditorLayer::get()) return;
         sourceFile.reset();
-        imageReady(picker::art::selection(active.data(),error));
+        imageReady(picker::art::selection(active.data(),error,1536,optimize));
     }
     void choose(CCObject*) {
         if (optimize || choosing) return;
@@ -283,6 +287,8 @@ class ArtPanel final : public WorkspacePopup {
         updatePlan(0);
         auto pieces=vectorMode?(vectorResult?vectorResult->staticObjects.size():0):result.pieces();
         if (!pieces) return;
+        pieces+=image->preservedLights.size();
+        if (optimize && pieces>=image->originals) return;
         if (pieces>10000 && !largeConfirmed) {
             largeConfirmed=true;
             bounded(status,fmt::format("{} piezas; puede tardar. Pulsa Generar otra vez para confirmar.",pieces),497);

@@ -117,12 +117,44 @@ public:
 
 class SelectionActionsPopup final : public WorkspacePopup {
     static inline SelectionActionsPopup* current=nullptr;
-    static constexpr float width=168,height=224;
+    static constexpr float width=168,height=248;
     WeakRef<LevelEditorLayer> owner;
+    CCPoint anchor{};
+    CCSize lastView{};
+    void place() {
+        auto win=CCDirector::get()->getWinSize();
+        if (win.width<=12 || win.height<=12) return;
+        lastView=win;
+        auto requested=std::clamp(Mod::get()->getSavedValue<int>("context-menu-size",100),65,140)/100.f;
+        m_mainLayer->setScale(std::min({requested,(win.width-12.f)/width,(win.height-12.f)/height}));
+        auto a=m_mainLayer->convertToWorldSpace({0,0});
+        auto b=m_mainLayer->convertToWorldSpace({width,height});
+        auto w=std::abs(b.x-a.x),h=std::abs(b.y-a.y);
+        constexpr float margin=6.f,gap=8.f;
+        float x=anchor.x+gap+w<=win.width-margin?anchor.x+gap:anchor.x-gap-w;
+        float y=anchor.y-h;
+        if (y<margin && anchor.y+gap+h<=win.height-margin) y=anchor.y+gap;
+        CCPoint desired{std::clamp(x,margin,std::max(margin,win.width-w-margin)),
+            std::clamp(y,margin,std::max(margin,win.height-h-margin))};
+        m_mainLayer->setPosition(m_mainLayer->getPosition()+convertToNodeSpace(desired)-convertToNodeSpace(a));
+    }
+    void resize(CCObject* sender) {
+        auto mod=Mod::get();
+        auto amount=mod->getSavedValue<int>("context-menu-size",100)+10*static_cast<CCNode*>(sender)->getTag();
+        mod->setSavedValue("context-menu-size",std::clamp(amount,65,140));place();
+    }
+    void checkSize(float) {
+        auto win=CCDirector::get()->getWinSize();
+        if (win.width!=lastView.width || win.height!=lastView.height) place();
+    }
     void choose(CCObject* sender) {
         auto action=static_cast<CCNode*>(sender)->getTag();
         auto l=owner.lock();
         if (!liveEditor(l.data()) || !editorAlive(l->m_editorUI) || l->m_playbackMode!=PlaybackMode::Not) {onClose(nullptr);return;}
+        if (action==8) {
+            Ref<SelectionActionsPopup> self(this);onClose(nullptr);
+            picker::studio::exchange::exportSelection(l.data());return;
+        }
         if (action<0) {
             Ref<SelectionActionsPopup> self(this);onClose(nullptr);
             SelectionQuickMenu::open(l.data());return;
@@ -138,14 +170,16 @@ class SelectionActionsPopup final : public WorkspacePopup {
         owner=WeakRef<LevelEditorLayer>(l);
         setOpacity(0);
         label("SELECCIÓN",12,height-13,8,skin::dim,true);
+        chip("−",112,height-13,17,17,menu_selector(SelectionActionsPopup::resize)).item->setTag(-1);
+        chip("+",132,height-13,17,17,menu_selector(SelectionActionsPopup::resize)).item->setTag(1);
         chip("×",width-13,height-13,18,17,menu_selector(SelectionActionsPopup::closeTap));
         static constexpr std::array names{"Inspeccionar objetos","Rotar","Movimiento libre","Escala uniforme",
-            "Escala X / Y","Warp","Editar grupos","Editar objeto","Copiar"};
+            "Escala X / Y","Warp","Editar grupos","Editar objeto","Copiar","Exportar .gdobj"};
         for (std::size_t i=0;i<names.size();++i) {
             auto row=chip(names[i],width*.5f,height-34.f-float(i)*21.5f,width-15,18,menu_selector(SelectionActionsPopup::choose));
             row.item->setTag(int(i)-1);
             if (i==0) paint(row,skin::mint,skin::surface);
-            else {
+            else if (i+1<names.size()) {
                 auto button=SelectionQuickMenu::commandButton(l->m_editorUI,int(i)-1);
                 if (!button || !button->isEnabled()) {row.item->setEnabled(false);paint(row,skin::panel,skin::dim);}
             }
@@ -173,17 +207,12 @@ public:
         auto selected=l->m_editorUI->getSelectedObjects();
         if (!selected || !selected->count()) return false;
         auto p=geode::cocos::getMousePos();auto win=CCDirector::get()->getWinSize();
-        if (p.y<l->m_editorUI->m_toolbarHeight+3 || p.y>win.height-27 || p.x<23 || p.x>win.width-30) return false;
+        if (p.y<l->m_editorUI->m_toolbarHeight || p.y>win.height || p.x<0 || p.x>win.width) return false;
         auto menu=new SelectionActionsPopup;
         if (!menu->init(l)) {delete menu;return false;}
         menu->autorelease();menu->setID("akiomae.editor-tools/selection-actions");current=menu;
-        menu->activate();
-        auto scale=menu->m_mainLayer->getScale();
-        float w=width*scale,h=height*scale;
-        auto desired=CCPoint{std::clamp(p.x+9.f+w<=win.width-5.f?p.x+9.f:p.x-w-9.f,5.f,std::max(5.f,win.width-w-5.f)),
-            std::clamp(p.y-h,5.f,std::max(5.f,win.height-h-5.f))};
-        auto original=menu->m_mainLayer->convertToWorldSpace({0,0});
-        menu->m_mainLayer->setPosition(menu->m_mainLayer->getPosition()+menu->convertToNodeSpace(desired)-menu->convertToNodeSpace(original));
+        menu->anchor=p;menu->m_noElasticity=true;menu->activate();menu->place();
+        menu->schedule(schedule_selector(SelectionActionsPopup::checkSize),.15f);
         return true;
     }
 };

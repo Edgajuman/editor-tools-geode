@@ -45,7 +45,7 @@ jobs:
       - name: Verify art comparison, layer opacity, frame speed and prism geometry
         shell: bash
         run: |
-          for name in art-comparison frame-speed layer-opacity prism-silhouette trigger3d; do
+          for name in art-comparison frame-speed layer-opacity prism-silhouette trigger3d prism-rig mesh-import object-exchange; do
             c++ -std=c++23 -O2 -Wall -Wextra -Werror "tests/$name.test.cpp" -o "$RUNNER_TEMP/$name"
             "$RUNNER_TEMP/$name"
           done

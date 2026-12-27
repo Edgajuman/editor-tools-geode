@@ -8,6 +8,9 @@ class EditorToolsDock final : public CCNode {
     CCMenu* m_menu=nullptr;
     Button m_home,m_camera,m_song,m_capture,m_zoomOut,m_zoomIn,m_previewPlay,m_previewStop,m_inspector;
     Button m_bundle,m_unbundle,m_detach;
+    struct StartButton {Button button;WeakRef<StartPosObject> marker;};
+    std::vector<StartButton> m_starts;
+    std::vector<WeakRef<StartPosObject>> m_markers;
     std::array<Button,tools_ui::names.size()> m_tools{};
     std::array<CCPoint,tools_ui::names.size()> m_slots{};
     std::array<bool,tools_ui::names.size()> m_pin{};
@@ -16,21 +19,28 @@ class EditorToolsDock final : public CCNode {
     CCPoint m_homePoint{};
     CCSize m_screen{};
     float m_refresh=1.f,m_open=0.f;
+    unsigned m_styleRevision=0;
     bool m_canExpand=false,m_lastCamera=false,m_lastSong=false,m_lastPreview=false,m_lastPreviewPaused=false;
     static constexpr float size=24.f, gap=4.f;
 
     void draw(Button const& b,int icon,unsigned tint,bool active) {
         auto d=b.art;
         d->clear();
+        auto id=b.item->getID();
+        bool dock=icon==Logo || std::string_view(id).starts_with("quick-");
+        auto style=dock?picker::appearance::dockStyle(id):picker::appearance::DockStyle{};
+        auto stroke=picker::appearance::outlines()[unsigned(picker::appearance::Stroke::Control)];
+        auto alpha=style.opacity/100.f;
         auto press=skin::ink(tint);
         glyphs::rounded(d,{size*.5f,size*.5f},size,size,6.f,
-            active?ccc4f(.26f,.19f,.40f,.99f):ccc4f(.13f,.11f,.21f,.98f),
-            active?press:ccc4f(.43f,.36f,.59f,.92f),.55f);
+            dock?skin::ink(style.background,alpha):active?ccc4f(.26f,.19f,.40f,.99f):ccc4f(.13f,.11f,.21f,.98f),
+            dock?skin::ink(style.border,style.borderOpacity/100.f):skin::ink(stroke.color,stroke.opacity/100.f),.55f);
         using G=glyphs::Icon;
         static constexpr std::array commands {G::Workspace,G::Lock,G::Unlock,G::Pause,G::Play,G::Record,
             G::ZoomOut,G::ZoomIn,G::Preview,G::Stop,G::Layers,G::PackY,G::Detach};
         auto symbol=icon>=Logo?commands[static_cast<std::size_t>(icon-Logo)]:tools_ui::toolGlyphs[static_cast<std::size_t>(icon)];
-        glyphs::paint(d,symbol,{size*.5f,size*.5f},15.f,ccc4f(.92f,.89f,1.f,1.f),press);
+        glyphs::paint(d,symbol,{size*.5f,size*.5f},15.f,
+            dock?skin::ink(style.ink,alpha):ccc4f(.92f,.89f,1.f,1.f),dock?skin::ink(style.ink,alpha):press);
     }
     Button control(char const* id,int icon,unsigned tint,SEL_MenuHandler click,int index=0) {
         auto body=CCNode::create();body->setContentSize({size,size});
@@ -221,6 +231,12 @@ class EditorToolsDock final : public CCNode {
         set(m_capture,capture);
     }
     void step(float dt) {
+        if (m_styleRevision!=picker::appearance::dockRevision) {
+            m_styleRevision=picker::appearance::dockRevision;
+            draw(m_home,Logo,skin::lavender,false);
+            for (std::size_t i=0;i<m_tools.size();++i)
+                if (m_tools[i].item) draw(m_tools[i],int(i),tools_ui::hues[i],false);
+        }
         auto transport=Transport::from(m_ui->m_editorLayer);
         if (transport) transport->stepPreview(dt);
         if (transport && transport->locked()) transport->pointer(dt);
@@ -237,6 +253,7 @@ class EditorToolsDock final : public CCNode {
             original(m_previewPlay,preview && !paused?"GJ_pauseEditorBtn_001.png":"GJ_playEditorBtn_001.png",
                 preview && !paused?Pause:PreviewPlay,0xf8bd90,true);
         }
+        startButtons(transport);
         auto p=convertToNodeSpace(geode::cocos::getMousePos());
         bool hovering=m_canExpand && m_home.item->isVisible() && hit(m_homePoint,4).containsPoint(p);
         if (!hovering && m_canExpand && m_open>.08f) {
@@ -255,6 +272,58 @@ class EditorToolsDock final : public CCNode {
                     m_homePoint.y+(m_slots[i].y-m_homePoint.y)*t});
             }
         }
+    }
+    void startButtons(Transport* transport) {
+        std::size_t visible=0;
+        auto layer=m_ui->m_editorLayer;
+        if (transport && !transport->testing() && !m_ui->m_uiHidden && !m_ui->m_isPaused &&
+            layer->m_objectLayer && picker::appearance::controlOpacity("level-preview-play")) {
+            m_markers.clear();
+            auto list=layer->m_startPosObjects && layer->m_startPosObjects->count()?layer->m_startPosObjects:m_ui->getSelectedObjects();
+            auto collect=[&](GameObject* obj) {
+                if (!obj || obj->m_objectID!=31 || (!obj->m_isSelected && obj!=m_ui->m_selectedObject)) return;
+                if (auto p=typeinfo_cast<StartPosObject*>(obj)) m_markers.emplace_back(p);
+            };
+            if (list && list->count()) for (unsigned i=0;i<list->count();++i) collect(static_cast<GameObject*>(list->objectAtIndex(i)));
+            else collect(m_ui->m_selectedObject);
+            for (auto const& weak:m_markers) {
+                if (visible>=48) break;
+                auto marker=weak.lock();auto pos=marker.data();
+                if (!pos || !pos->m_startSettings || pos->m_isHide) continue;
+                auto p=convertToNodeSpace(layer->m_objectLayer->convertToWorldSpace(pos->getPosition()));
+                p=p+CCPoint{43.f,25.f};
+                if (p.x<12 || p.x>m_screen.width-12 || p.y<m_ui->m_toolbarHeight+11 || p.y>m_screen.height-11) continue;
+                auto occupied=std::ranges::any_of(m_occupied,[&](CCRect const& r){return r.containsPoint(p);});
+                if (occupied) continue;
+                bool overlaps=false;
+                for (std::size_t j=0;j<visible;++j)
+                    if (hit(m_starts[j].button.item->getPosition(),-3.f).containsPoint(p)) {overlaps=true;break;}
+                if (overlaps) continue;
+                if (visible==m_starts.size()) {
+                    auto button=control("start-pos-preview",PreviewPlay,0xf8bd90,menu_selector(EditorToolsDock::previewStart),int(visible));
+                    original(button,"GJ_playEditorBtn_001.png",PreviewPlay,0xf8bd90,true);
+                    button.item->setScale(.63f);
+                    button.item->m_baseScale=.63f;
+                    m_starts.push_back({button,{}});
+                }
+                auto& entry=m_starts[visible++];
+                if (entry.marker.lock().data()!=pos) entry.marker=WeakRef<StartPosObject>(pos);
+                entry.button.item->setPosition(p);entry.button.item->setVisible(true);entry.button.item->setEnabled(true);
+            }
+        }
+        for (;visible<m_starts.size();++visible) {
+            auto& entry=m_starts[visible];
+            entry.marker={};entry.button.item->setVisible(false);entry.button.item->setEnabled(false);
+        }
+    }
+    void previewStart(CCObject* sender) {
+        auto i=static_cast<unsigned>(static_cast<CCNode*>(sender)->getTag());
+        if (i>=m_starts.size() || !editorAlive(m_ui) || hasNativeEditorPopup(m_ui)) return;
+        auto marker=m_starts[i].marker.lock();
+        if (marker && (marker->m_isSelected || m_ui->m_selectedObject==marker.data()))
+            if (auto transport=Transport::from(m_ui->m_editorLayer);transport && !transport->testing())
+            if (!transport->togglePreview(marker.data()))
+                Notification::create("No se pudo iniciar desde ese Start Pos.",NotificationIcon::Warning)->show();
     }
     void openHub(CCObject*) {tools_ui::Hub::toggle();}
     void inspect(CCObject*) {if (!ChildPopup::isOpen()) tools_ui::InspectorPanel::open();}

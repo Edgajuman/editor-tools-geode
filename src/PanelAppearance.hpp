@@ -2,9 +2,53 @@
 #include <Geode/Geode.hpp>
 #include <algorithm>
 #include <array>
+#include <map>
 #include <string_view>
 
 namespace picker::appearance {
+inline constexpr auto dockHome="akiomae.editor-tools/open";
+struct Outline {unsigned color=0xbf9aff;int opacity=100;};
+enum class Stroke { Panel, Button, Success, Control };
+inline Outline defaultOutline(Stroke scope) {return {scope==Stroke::Panel?0x37304bu:0xbf9affu,100};}
+inline auto& outlines() {
+    static auto data=[] {
+        std::array<Outline,4> out{};
+        for (unsigned i=0;i<out.size();++i) {
+            auto key=fmt::format("theme-outline/{}",i);auto mod=geode::Mod::get();
+            out[i]={mod->getSavedValue<unsigned>(key+"/color",defaultOutline(Stroke(i)).color)&0xffffff,
+                std::clamp(mod->getSavedValue<int>(key+"/opacity",100),0,100)};
+        } return out;
+    }();return data;
+}
+inline void setOutline(Stroke scope,Outline value) {
+    auto i=unsigned(scope);outlines()[i]=value;
+    auto key=fmt::format("theme-outline/{}",i);auto mod=geode::Mod::get();
+    mod->setSavedValue(key+"/color",value.color);mod->setSavedValue(key+"/opacity",value.opacity);
+}
+struct DockStyle {unsigned background=0x211c36,ink=0xeae3ff;int opacity=100;unsigned border=0xbf9aff;int borderOpacity=100;};
+inline auto& dockStyles() {static std::map<std::string,DockStyle,std::less<>> values;return values;}
+inline DockStyle dockStyle(std::string_view id) {
+    auto& styles=dockStyles();
+    if (auto it=styles.find(id);it!=styles.end()) return it->second;
+    auto key=std::string("dock-style/")+std::string(id);
+    auto mod=geode::Mod::get();
+    auto style=DockStyle{mod->getSavedValue<unsigned>(key+"/background",0x211c36)&0xffffff,
+        mod->getSavedValue<unsigned>(key+"/ink",0xeae3ff)&0xffffff,
+        std::clamp(mod->getSavedValue<int>(key+"/opacity",100),10,100),
+        mod->getSavedValue<unsigned>(key+"/border",0xbf9aff)&0xffffff,
+        std::clamp(mod->getSavedValue<int>(key+"/border-opacity",100),0,100)};
+    styles.emplace(std::string(id),style);return style;
+}
+inline unsigned dockRevision=0;
+inline void setDockStyle(std::string_view id,DockStyle style) {
+    dockStyles().insert_or_assign(std::string(id),style);++dockRevision;
+    auto key=std::string("dock-style/")+std::string(id);
+    geode::Mod::get()->setSavedValue(key+"/background",style.background);
+    geode::Mod::get()->setSavedValue(key+"/ink",style.ink);
+    geode::Mod::get()->setSavedValue(key+"/opacity",style.opacity);
+    geode::Mod::get()->setSavedValue(key+"/border",style.border);
+    geode::Mod::get()->setSavedValue(key+"/border-opacity",style.borderOpacity);
+}
 inline constexpr std::array<unsigned,7> defaultColors{0x151221,0x302640,0x95EBDD,0x201A30,0x141726,0x000000,0xffffff};
 inline constexpr std::array controls{"level-preview-play","level-preview-stop","camera-lock","camera-zoom-out",
     "camera-zoom-in","music-pause","group-bundle","ungroup-bundle","detach-selected-groups","trigger-inspector","capture-pose","layer-opacity-bar"};

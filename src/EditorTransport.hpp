@@ -56,7 +56,9 @@ private:
     CCNode* m_probeHud=nullptr;
     CCLabelBMFont *m_probeTime=nullptr,*m_probePause=nullptr;
     bool m_probeWasPlaying=false;
-    std::optional<float> m_previewY;
+    WeakRef<StartPosObject> m_startMarker;
+    CCPoint m_routeOffset{},m_routePoint{};
+    bool m_hasRoutePoint=false;
     float m_previewEnd=0.f,m_previewTail=0.f;
     double m_clockStart=0.,m_songStart=0.,m_duration=0.;
     PreviewClock m_clock;
@@ -187,11 +189,11 @@ private:
         editor->m_gameState.m_rotateChannel=channel;
         return point;
     }
-    double timeAt(CCPoint p) const {
+    double timeAt(CCPoint p,int channel=0,int order=0) const {
         auto editor=layer();
-        auto channel=editor->m_gameState.m_rotateChannel;
-        auto t=editor->timeForPos(p,0,0,false,0);
-        editor->m_gameState.m_rotateChannel=channel;
+        auto prior=editor->m_gameState.m_rotateChannel;
+        auto t=editor->timeForPos(p,order,channel,false,0);
+        editor->m_gameState.m_rotateChannel=prior;
         return std::isfinite(t)?std::clamp(t,0.f,86400.f):0.f;
     }
     static CCMenuItemSpriteExtra* probeButton(CCNode* owner,char const* title,float width,SEL_MenuHandler action,
@@ -532,18 +534,21 @@ public:
     void constrainPreview(PlayerObject* player) {
         if (!previewPlayer(player)) return;
         if (m_probe) player->setPosition(m_probe->position);
-        else if (m_previewY) player->setPositionY(*m_previewY);
-        player->m_yVelocity=0;
+        else if (!layer()->m_isPlatformer && m_hasRoutePoint) player->setPosition(m_routePoint);
+        if (m_probe || !layer()->m_isPlatformer) player->m_yVelocity=0;
         player->m_isOutOfBounds=false;
         hidePreviewPlayers();
     }
     void stepActor() {
         auto editor=layer();
         if (m_probe && editor && editor->m_player1) {constrainPreview(editor->m_player1);return;}
-        if (!m_preview || !m_previewY || !editor || editor->m_isPlatformer || !editor->m_player1) return;
-        auto point=coordinate(m_songStart+elapsed());
-        if (std::isfinite(point.x) && std::abs(point.x)<2000000.f && std::isfinite(point.y))
-            editor->m_player1->setPosition({point.x,*m_previewY});
+        if (!m_preview || !editor || editor->m_isPlatformer || !editor->m_player1 || !editor->m_started ||
+            editor->m_playbackMode!=PlaybackMode::Playing) return;
+        auto point=coordinate(m_songStart+elapsed())+m_routeOffset;
+        if (std::isfinite(point.x+point.y) && std::abs(point.x)<2000000.f && std::abs(point.y)<2000000.f) {
+            m_routePoint=point;m_hasRoutePoint=true;
+            constrainPreview(editor->m_player1);
+        }
     }
     template<class Update>
     void advance(float dt,Update update) {
@@ -582,7 +587,7 @@ public:
         }
         update(m_clock.tick(dt,elapsed(),sample));
     }
-    bool togglePreview() {
+    bool togglePreview(StartPosObject* start=nullptr) {
         auto editor=layer();
         if (!editor || !editor->m_objectLayer) return false;
         if (m_preview) {
@@ -593,25 +598,29 @@ public:
             return true;
         }
         if (testing() || !captureCameraTransform()) return false;
+        if (start && (!editor->m_objects || !editor->m_objects->containsObject(start) || !start->m_startSettings)) return false;
         auto node=editor->m_objectLayer;
         m_previewState=PreviewState{viewOf(node),editor->m_previewMode,editor->m_previewShaders,editor->m_previewParticles,
             editor->m_previewAnimations,editor->m_hideGridOnPlay,
             editor->m_background?std::optional(viewOf(editor->m_background)):std::nullopt};
         resetMusic(true);
-        m_preview=true;m_previewY.reset();m_previewTail=0.f;m_clock.reset();m_clockSound=nullptr;
+        m_preview=true;m_hasRoutePoint=false;m_previewTail=0.f;m_clock.reset();m_clockSound=nullptr;
+        m_startMarker=start?WeakRef<StartPosObject>(start):WeakRef<StartPosObject>{};
         m_trace.clear();
         m_previewEnd=225.f;
         struct StartFlags {
-            std::vector<LevelSettingsObject*> items;
-            ~StartFlags(){for(auto settings:items) settings->m_disableStartPos=false;}
+            std::vector<std::pair<Ref<LevelSettingsObject>,bool>> items;
+            ~StartFlags(){for(auto& [settings,old]:items) settings->m_disableStartPos=old;}
         } starts;
         for (unsigned i=0;editor->m_objects && i<editor->m_objects->count();++i) {
             auto obj=static_cast<GameObject*>(editor->m_objects->objectAtIndex(i));
             if (!obj) continue;
             if (obj->m_objectID==31) {
-                if (auto marker=typeinfo_cast<StartPosObject*>(obj);marker && marker->m_startSettings && !marker->m_startSettings->m_disableStartPos) {
-                    starts.items.push_back(marker->m_startSettings);
-                    marker->m_startSettings->m_disableStartPos=true;
+                auto marker=typeinfo_cast<StartPosObject*>(obj);
+                auto settings=marker?marker->m_startSettings:nullptr;
+                if (settings && settings->m_disableStartPos!=(marker!=start)) {
+                    starts.items.emplace_back(Ref<LevelSettingsObject>(settings),settings->m_disableStartPos);
+                    settings->m_disableStartPos=marker!=start;
                 }
                 continue;
             }
@@ -622,9 +631,13 @@ public:
         editor->m_hideGridOnPlay=false;
         m_ui->onPlaytest(nullptr);
         if (!testing() || !editor->m_player1) {beforeStop();afterStop();return false;}
-        m_previewY=editor->m_player1->getPositionY();
+        if (start && editor->m_startPosObject!=start) {
+            stopPreview();return false;
+        }
         m_clockStart=editor->m_gameState.m_levelTime;
-        m_songStart=timeAt(editor->m_player1->getPosition());
+        auto initial=editor->m_player1->getPosition();
+        m_songStart=timeAt(initial,start?start->m_startSettings->m_targetChannel:0,start?start->m_startSettings->m_targetOrder:0);
+        m_routeOffset=start?initial-coordinate(m_songStart):CCPoint{};
         m_duration=std::clamp(timeAt({m_previewEnd,0.f})-m_songStart,0.,3600.);
         if (editor->m_isPlatformer && !m_probe) editor->m_player1->pushButton(PlayerButton::Right);
         if (editor->m_background && m_previewState->background) applyView(editor->m_background,*m_previewState->background);
@@ -641,9 +654,12 @@ public:
         auto zoom=m_zoom;
         auto target=std::clamp(at,0.,m_duration);
         if (std::abs(elapsed()-target)<.025 && !m_seek) return;
+        auto start=m_startMarker.lock();
+        bool keepCamera=m_locked;
         stopPreview();
-        if (!togglePreview()) return;
-        m_position=view;m_zoom=zoom;paintCamera();
+        if (!togglePreview(start.data())) return;
+        if (keepCamera) {m_position=view;m_zoom=zoom;paintCamera();}
+        else unlock();
         m_seek=target;m_seekPaused=pause;m_stalled=0;m_lastSeekTime=0.;
         muteSeek(true);
     }
@@ -698,7 +714,7 @@ public:
         if (m_previewLine) {
             m_previewLine->clear();
             auto size=CCDirector::sharedDirector()->getWinSize();
-            auto xy=editor->m_isPlatformer?player->getPosition():coordinate(m_songStart+time);
+            auto xy=m_hasRoutePoint?m_routePoint:player->getPosition();
             auto pos=convertToNodeSpace(editor->m_objectLayer->convertToWorldSpace(xy));
             if (pos.x>=0 && pos.x<=size.width) {
                 auto y=size.height*.26f;
@@ -708,7 +724,7 @@ public:
         }
         if (m_seek) return;
         if (editor->m_playbackMode==PlaybackMode::Playing &&
-            (editor->m_isPlatformer?player->getPositionX()>=m_previewEnd:(m_duration>0. && time>=m_duration))) {
+            (player->getPositionX()>=m_previewEnd || time>=3600.)) {
             m_previewTail+=std::clamp(dt,0.f,.10f);
             if (m_previewTail>1.5f) stopPreview();
         } else if (player->getPositionX()<m_previewEnd) m_previewTail=0.f;
@@ -731,7 +747,7 @@ public:
                 editor->m_previewParticles=m_previewState->particles;editor->m_previewAnimations=m_previewState->animations;
                 editor->m_hideGridOnPlay=m_previewState->hideGrid;
             }
-            m_preview=false;m_previewY.reset();
+            m_preview=false;m_hasRoutePoint=false;m_startMarker={};
         }
         unlock();
     }
@@ -744,6 +760,7 @@ public:
             node->setPosition(view.position);node->setScaleX(view.sx);node->setScaleY(view.sy);
             node->setRotationX(view.rx);node->setRotationY(view.ry);
             editor->updateVisibility(0.f);
+            if (editor->m_background && m_previewState->background) applyView(editor->m_background,*m_previewState->background);
         }
         m_previewState.reset();
     }
@@ -812,7 +829,6 @@ public:
         unbindWheel();forgetOffsets();m_locked=false;m_dragging=false;m_leftDrag=false;
     }
     bool toggleCamera() {
-        if (m_preview) return true;
         if (m_locked) {unlock();refreshPausedView();return false;}
         if (!testing() || !captureCameraTransform()) return false;
         m_locked=true;showSlider();bindWheel();paintCamera();refreshPausedView();

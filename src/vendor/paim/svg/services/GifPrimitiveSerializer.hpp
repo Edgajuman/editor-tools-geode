@@ -118,6 +118,7 @@ inline void appendSerializedPrimitive(std::string& output, Primitive const& obje
     serialization::field(output, 2, x);
     serialization::field(output, 3, y);
     serialization::field(output, 21, style.channel);
+    serialization::field(output, 22, style.channel);
     output += ",64,1,67,1,96,1,121,1,134,1";
     serialization::field(output, 128, scaleX);
     serialization::field(output, 129, scaleY);
@@ -144,14 +145,18 @@ inline void appendSerializedGradientAnchor(
     float wy,
     int blockId,
     int colorChannel,
-    int groupId
+    int groupId,
+    int assemblyGroup=0
 ) {
     output += "1," + std::to_string(blockId);
     serialization::field(output, 2, wx);
     serialization::field(output, 3, wy);
     serialization::field(output, 21, colorChannel);
     output += ",64,1,67,1,96,1,121,1,128,0.050000,129,0.050000,134,1,135,1";
-    if (groupId > 0) serialization::field(output, 57, groupId);
+    if (groupId > 0) {
+        serialization::field(output, 57, groupId);
+        if (assemblyGroup>0) output+='.'+std::to_string(assemblyGroup);
+    }
     output += ';';
 }
 

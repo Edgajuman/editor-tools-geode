@@ -1,4 +1,4 @@
-# Editor Tools 4.0.0
+# Editor Tools 4.1.0
 
 An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or the workspace icon. Pin your most-used tools for quick access and press **?** for in-game guides.
 
@@ -8,9 +8,13 @@ An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or t
 
 **Trigger Rotate 3D:** Generate a projected rotation around a common pivot with Scale triggers, or extrude the selection as a native Gradient prism with customizable materials for the front, back and sides. Use a custom palette or sample colors from the source art.
 
+**On-canvas 3D poses:** Import a static OBJ, GLB or STL or start from a prism. Edit the mesh on the canvas and place poses anywhere along the level with **+ Pose** or **Ctrl+click**. Bake the result into native triggers.
+
+**Share structures:** Export a selection as .gdobj and import it into the native Custom Objects tab. Editor Tools also remembers the last editor layer in each level.
+
 **Object palette preview:** Right-click a stock or saved object to zoom in and play supported trigger effects in a separate, read-only viewer.
 
-**Detail, appearance and search:** Inspect saved objects with a richer renderer, or enable the selection quick menu for native transforms and grouped inspection. Use **Ajustes** to change colors, opacity and control visibility with live samples. Filter **Downloaded Songs** by title, artist or ID.
+**Detail, appearance and search:** Inspect saved objects with a richer renderer, or enable the selection quick menu for native transforms and grouped inspection. Configure native transform shortcuts and personalize colors, border opacity and visibility. Filter **Downloaded Songs** by title, artist or ID.
 
 ### Layout and construction
 

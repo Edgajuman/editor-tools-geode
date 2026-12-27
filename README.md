@@ -1,10 +1,12 @@
-# Editor Tools 4.0.0
+# Editor Tools 4.1.0
 
 ![Editor Tools](logo.png)
 
 An in-editor toolkit for Geometry Dash. Arrange objects on the grid, draw curves, animate and inspect triggers, optimize decorative builds, and keep image references beside the work. Press **F7** or click the workspace icon to open it.
 
 ## Download
+
+Get the stable package from [Editor Tools 4.1.0](https://github.com/Edgajuman/editor-tools-geode/releases/tag/v4.1.0).
 
 From **3.0.1** onward, new Windows x64 packages target **Geometry Dash 2.2091 / Geode 6.1.0** only. Geode 5 users can still find the previous 3.0.0 package in [Releases](https://github.com/Edgajuman/editor-tools-geode/releases).
 
@@ -102,6 +104,9 @@ The same buttons also recognize the editor's chain links. Bundling two or more s
 - **Native frame export:** Toggle disables objects and collision; Alpha changes only opacity. Choose whether the first frame is visible before the launcher and whether the last one holds or hides. **Capas** and **Loop** are off by default. Enable **Capas** to place frames on separate editor layers or **Loop** to repeat the whole sequence indefinitely in the preview and the export. Export creates an undoable copy with a Spawn launcher and native delays. Original objects remain untouched.
 - **Trigger Rotate 3D:** use horizontal or vertical Scale around a common pivot, or **Prisma · Gradient** to extrude a selected silhouette into projected native faces. Customize the front, back and sides, or use colors sampled from the art. The prism renders next to the selection; fine details depend on the silhouette resolution and native trigger budget.
 - **Selection quick menu:** enable the right-click menu in **Ajustes** for shortcuts to native transforms and a grouped object inspector. Select an object type to see its instances, then jump to one in the editor.
+- **3D poses on the level:** in **Prisma · Poses 3D → Editar en lienzo**, or after **Importar malla** (OBJ, GLB or STL), use **+ Pose** or **Ctrl+click** to put a time marker on the level. Click a marker to recall its pose, or drag it to retime it. Move, rotate and scale the mesh separately. Native Gradient, Move and Spawn triggers start the sequence at the first pose.
+- **Object exchange:** use **Compartir objetos** or the selection context menu to export .gdobj. Imports appear in the native Custom Objects tab. Include relevant triggers and gradient anchors, and check that group IDs don't collide in the destination level.
+- **Shortcuts and last layer:** assign tool shortcuts from their gear buttons and bind native transformations in **Atajos nativos** or by right-clicking their buttons. Editor Tools remembers the active layer for each level.
 - **Multitrack timeline:** capture keyframe takes with F6 and add them as separate tracks from **Producción**. Drag clips or resize their edges to adjust timing. Tracks support mute and edit lock, with a separate song waveform when local audio is available in a classic level. **Editar poses** opens the existing pose editor; use **Actualizar pista** to import an updated take. Preview the tracks together or export native triggers. Drafts belong to the current editor session; two active tracks cannot control the same object.
 - **Trigger connections:** open a group from the selection or enter its ID. Follow the branches for activation, contained triggers, modifications, references and member objects. Click a card to center the editor, or **> G** to follow a connection. The tree shows static relationships; it does not evaluate conditional triggers.
 - **Work bookmarks:** name the current camera and zoom, then return to it from the same level. Bookmarks are stored locally, never as objects in the level.
@@ -110,5 +115,5 @@ The same buttons also recognize the editor's chain links. Bundling two or more s
 - **Object palette preview:** right-click a stock or saved object to inspect it in a larger, read-only viewer. Pan, zoom, and play, pause or scrub supported effects such as Color, Move, Rotate, Alpha and Toggle without running triggers in your level. Effects that require external groups or unsupported gameplay logic may be omitted.
 - **Detail mode:** while inspecting a saved object, use **Detalle** to render its color layers, HSV, glow, particles and background in an isolated view. Supported shader effects are approximated on the viewer only; some gameplay-dependent effects are omitted. Closing the viewer releases its temporary render resources without writing files.
 - **Selection inspector:** select one trigger or object, then open **Inspector por selección** in **Producción**. Browse targets, triggers that act on the selection, and group or color references without entering playtest. Click a result to inspect its group, layer and position before jumping to it or exploring its own links.
-- **Panel appearance:** open **Ajustes** for live samples, color pickers, opacity, visibility and individual resets. Customize supported panel backgrounds, the outer dimmer, Studio colors and canvas controls such as playtest, group buttons and the layer-opacity bar.
+- **Panel appearance:** open **Ajustes** for live samples, color pickers, opacity, visibility and individual resets. **Bordes** adjusts outline color and transparency. In **Botones rápidos**, customize each background, icon, border and its opacity independently.
 - **Downloaded Songs:** filter the native downloads browser by title, song ID or artist. The filter does not download anything and keeps the game's original song buttons.

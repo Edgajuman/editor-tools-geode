@@ -12,7 +12,8 @@ namespace picker::art::vector {
 using namespace geode::prelude;
 
 inline void recoverSourceColors(paimon::gifimport::ImportPlan& plan,Image const& image) {
-    if (!image.w || !image.h || plan.width<=0 || plan.height<=0 || image.rgba.size()!=std::size_t(image.w)*image.h*4) return;
+    auto const& pixels=image.tracePixels();
+    if (!image.w || !image.h || plan.width<=0 || plan.height<=0 || pixels.size()!=std::size_t(image.w)*image.h*4) return;
     struct Bin {unsigned hits=0;std::uint64_t r=0,g=0,b=0;};
     std::vector<std::map<unsigned,Bin>> samples(plan.palette.size());
     auto coord=[](double v,unsigned size){return static_cast<unsigned>(std::clamp(v,0.,double(size-1)));};
@@ -26,7 +27,7 @@ inline void recoverSourceColors(paimon::gifimport::ImportPlan& plan,Image const&
             if (x<0 || y<0 || x>=plan.width || y>=plan.height) continue;
             auto col=coord(x*image.w/plan.width,image.w);
             auto row=image.h-1-coord(y*image.h/plan.height,image.h);
-            auto pixel=image.rgba.data()+(std::size_t(row)*image.w+col)*4;
+            auto pixel=pixels.data()+(std::size_t(row)*image.w+col)*4;
             if (pixel[3]<128) continue;
             auto recover=[&](unsigned k){return std::min(255u,(unsigned(pixel[k])*255u+pixel[3]/2)/pixel[3]);};
             auto r=recover(0),g=recover(1),b=recover(2);
@@ -49,7 +50,7 @@ inline void recoverSourceColors(paimon::gifimport::ImportPlan& plan,Image const&
             if (score>best) {runner=best;best=score;chosen=rgb;votes=bin.hits;}
             else runner=std::max(runner,score);
         }
-        if (votes>=3 && (best>=runner*1.12 || picker::error(prior,chosen)<900)) {
+        if (votes>=3 && picker::error(prior,chosen)<2400 && (best>=runner*1.12 || picker::error(prior,chosen)<900)) {
             target.r=chosen.r;target.g=chosen.g;target.b=chosen.b;
         }
     }
@@ -142,7 +143,13 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
         ++pending;
         if (pending>=300 && !flush()) return abort("Geometry Dash no acepto todas las formas SVG; se revirtio el lote.");
     }
-    if (!flush() || all->count()!=plan.staticObjects.size())
+    for (auto const& light:image.preservedLights) {
+        auto copy=lightCopy(light,originX-image.origin.x);
+        if (copy.empty()) return abort("No se pudo colocar un brillo nativo.");
+        payload+=copy;
+        if (++pending>=300 && !flush()) return abort("No se pudieron copiar todos los brillos.");
+    }
+    if (!flush() || all->count()!=plan.staticObjects.size()+image.preservedLights.size())
         return abort("Geometry Dash no creo todas las formas SVG; se revirtio la importacion.");
     auto undo=UndoObject::createWithArray(all.data(),UndoCommand::Paste);
     if (!undo) return abort("No se pudo preparar Deshacer para las formas SVG.");
@@ -169,8 +176,10 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
     ui->deselectAll();
     for (unsigned i=0;i<all->count();++i) {
         auto obj=static_cast<GameObject*>(all->objectAtIndex(i));
-        auto color=plan.palette[plan.staticObjects[i].color];
-        if (options.hsv) artHSV(obj,{color.r,color.g,color.b});
+        if (options.hsv && i<plan.staticObjects.size()) {
+            auto color=plan.palette[plan.staticObjects[i].color];
+            artHSV(obj,{color.r,color.g,color.b});
+        }
         layer->manualUpdateObjectColors(obj);
     }
     return {all->count(),0,{}};

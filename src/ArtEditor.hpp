@@ -3,6 +3,8 @@
 #include <Geode/cocos/misc_nodes/CCRenderTexture.h>
 #include <Geode/cocos/platform/CCImage.h>
 #include "ArtRaster.hpp"
+#include "EditorOptimize.hpp"
+#include "EditorPreview.hpp"
 #include <bit>
 #include <map>
 #include <set>
@@ -14,6 +16,9 @@ struct Image {
     studio::Vec origin,size;
     unsigned originals=0;
     std::vector<unsigned char> rgba;
+    std::vector<unsigned char> traceRgba;
+    std::vector<editor::ObjectRecord> preservedLights;
+    auto const& tracePixels() const {return traceRgba.empty()?rgba:traceRgba;}
     static constexpr int grid=96;
     std::vector<int> layers;
 };
@@ -100,7 +105,13 @@ inline Library buildLibrary() {
     return out;
 }
 
-inline std::optional<Image> selection(LevelEditorLayer* layer,std::string& error,unsigned maxPixels=1536) {
+inline bool reusableLight(GameObject* object) {
+    constexpr std::array ids{1009,1010,1011,1012,1013,1019,1020,1021,
+        1291,1292,1293,1754,1758,1759,1760,1761,1762,1763,1886,1887,1888};
+    return object && object->getType()==GameObjectType::Decoration &&
+        std::ranges::find(ids,object->m_objectID)!=ids.end();
+}
+inline std::optional<Image> selection(LevelEditorLayer* layer,std::string& error,unsigned maxPixels=1536,bool preserveLights=false) {
     if (!layer || layer->m_playbackMode!=PlaybackMode::Not) {error="Deten el playtest antes de capturar.";return {};}
     auto picked=preview::selected(layer,std::numeric_limits<unsigned>::max());
     if (picked.empty()) {error="Selecciona los objetos visibles que quieras capturar.";return {};}
@@ -122,11 +133,14 @@ inline std::optional<Image> selection(LevelEditorLayer* layer,std::string& error
                 if (auto object=typeinfo_cast<GameObject*>(selected->objectAtIndex(i))) layer->manualUpdateObjectColors(object);
         }
     } restore{layer,selected};
+    ui->resetSelectedObjectsColor();
     ui->deselectAll();
     for (auto const& item:picked) layer->manualUpdateObjectColors(item.object);
     std::stable_sort(picked.begin(),picked.end(),[](auto const& a,auto const& b){return preview::renderOrder(a)<preview::renderOrder(b);});
     double left=1e9,bottom=1e9,right=-1e9,top=-1e9;
     auto root=CCNode::create();
+    std::vector<CCNode*> lightNodes;
+    std::vector<editor::ObjectRecord> lights;
     std::vector<std::pair<CCRect,int>> layerBoxes;
     unsigned captured=0;
     for (auto const& item:picked) {
@@ -137,6 +151,13 @@ inline std::optional<Image> selection(LevelEditorLayer* layer,std::string& error
         left=std::min(left,double(b.getMinX()));right=std::max(right,double(b.getMaxX()));
         bottom=std::min(bottom,double(b.getMinY()));top=std::max(top,double(b.getMaxY()));
         root->addChild(node,int(captured++));
+        if (preserveLights && reusableLight(item.object)) {
+            auto str=item.object->getSaveString(layer);
+            editor::ObjectRecord record(std::string_view(str.c_str(),str.size()));
+            if (record.valid() && record.number(2) && record.number(3)) {
+                lights.push_back(std::move(record));lightNodes.push_back(node);
+            }
+        }
         layerBoxes.emplace_back(b,int(item.object->m_editorLayer));
     }
     if (!captured) {error="Ningun objeto seleccionado se pudo rasterizar.";return {};}
@@ -173,7 +194,24 @@ inline std::optional<Image> selection(LevelEditorLayer* layer,std::string& error
                 position((b.getMaxX()-left)/image.size.x)-position((b.getMinX()-left)/image.size.x)+1,index);
     }
     image.rgba.assign(pixels->getData(),pixels->getData()+std::size_t(image.w)*image.h*4);
+    if (!lights.empty() && lights.size()<captured) {
+        for (auto node:lightNodes) node->setVisible(false);
+        if (scissor) glDisable(GL_SCISSOR_TEST);
+        target->beginWithClear(0.f,0.f,0.f,0.f);
+        root->visit();target->end();
+        auto base=std::unique_ptr<CCImage>(target->newCCImage(false));
+        if (scissor) glEnable(GL_SCISSOR_TEST);
+        if (base && base->getData() && base->hasAlpha() && base->getWidth()==image.w && base->getHeight()==image.h) {
+            image.preservedLights=std::move(lights);
+            image.traceRgba.assign(base->getData(),base->getData()+std::size_t(image.w)*image.h*4);
+        }
+    }
     error.clear();return image;
+}
+
+inline std::string lightCopy(editor::ObjectRecord const& source,double xOffset) {
+    return source.copyAt(source.number(2).value_or(0.)+xOffset,source.number(3).value_or(0.),
+        source.number(6).value_or(0.),false);
 }
 
 inline std::optional<Image> file(LevelEditorLayer* layer,std::filesystem::path const& path,std::string& error) {
@@ -229,7 +267,7 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
         return {0,0,"El editor ya no esta disponible."};
     if (!plan.pieces() || !plan.width || !plan.height)
         return {0,0,"No hay piezas visibles que generar."};
-    if (optimize && plan.pieces()>=image.originals) return {0,0,"No se encontraron ahorros con este detalle."};
+    if (optimize && plan.pieces()+image.preservedLights.size()>=image.originals) return {0,0,"No se encontraron ahorros con este detalle."};
     if (!plan.tiles.empty() && !library.fill) return {0,0,"No se pudo cargar ningun relleno decorativo del atlas de este juego."};
     auto used=editor::channelUsage(layer);
     auto live=layer->m_effectManager,saved=layer->m_levelSettings->m_effectManager;
@@ -290,6 +328,12 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
         if (!native || !append(*native,shape.palette,shape.x,shape.y,shape.w,shape.h,shape.angle))
             return abort("No se pudo reconstruir una silueta con esa escala. No se importó el arte.");
     }
+    for (auto const& light:image.preservedLights) {
+        auto copy=lightCopy(light,origin.x-image.origin.x);
+        if (copy.empty()) return abort("No se pudo colocar un brillo nativo.");
+        objectString+=copy;
+        if (++pending>=384 && !flush()) return abort("No se pudieron copiar todos los brillos.");
+    }
     if (!flush()) return abort("El juego no aceptó todas las piezas. No se importó el arte.");
     auto undo=UndoObject::createWithArray(all.data(),UndoCommand::Paste);
     if (!undo) return abort("No se pudo preparar Deshacer. No se importó el arte.");
@@ -314,8 +358,10 @@ inline studio::Inserted exportNative(LevelEditorLayer* layer,Image const& image,
     ui->deselectAll();
     for (unsigned i=0;i<all->count();++i) {
         auto obj=static_cast<GameObject*>(all->objectAtIndex(i));
-        auto c=plan.colors[orderedColors[i]];
-        if (options.hsv) artHSV(obj,{static_cast<unsigned char>(c.r),static_cast<unsigned char>(c.g),static_cast<unsigned char>(c.b)});
+        if (options.hsv && i<orderedColors.size()) {
+            auto c=plan.colors[orderedColors[i]];
+            artHSV(obj,{static_cast<unsigned char>(c.r),static_cast<unsigned char>(c.g),static_cast<unsigned char>(c.b)});
+        }
         layer->manualUpdateObjectColors(obj);
     }
     return {all->count(),0,{}};
