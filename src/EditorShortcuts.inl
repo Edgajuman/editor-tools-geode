@@ -81,7 +81,7 @@ Keybind fromEvent(KeyboardInputData const& event) {
     auto modifiers=event.modifiers;
     // The raw-input event is authoritative; also recover a held Alt after
     // focus returns to GD, when the loader may not have seen the Alt press.
-    if ((GetKeyState(VK_MENU)&0x8000)!=0) modifiers|=KeyboardModifier::Alt;
+    if (picker::platform::held(picker::platform::Key::Alt)) modifiers|=KeyboardModifier::Alt;
     return {event.key,modifiers};
 }
 
@@ -176,9 +176,11 @@ public:
             }
             auto key=fromEvent(event);
             if (active) {
-                if (event.native.code==VK_ESCAPE) {swallowed=event.key;active->onClose(nullptr);return true;}
-                auto vk=event.native.code;
-                if (!(vk>='A' && vk<='Z') && !(vk>='0' && vk<='9') && !(vk>=VK_F1 && vk<=VK_F24)) return true;
+                if (event.key==enumKeyCodes::KEY_Escape) {swallowed=event.key;active->onClose(nullptr);return true;}
+                auto e=event.key;
+                using K=enumKeyCodes;
+                if (!(e>=K::KEY_A && e<=K::KEY_Z) && !(e>=K::KEY_Zero && e<=K::KEY_Nine) &&
+                    !(e>=K::KEY_F1 && e<=K::KEY_F24)) return true;
                 active->candidate=key;active->refresh();swallowed=event.key;return true;
             }
             auto l=LevelEditorLayer::get();

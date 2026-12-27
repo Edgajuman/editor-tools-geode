@@ -194,7 +194,7 @@ class FrameStrip final : public CCNode {
             }
             if (drag.speed) {
                 drag.scrub=false;m_selected=drag.index;drag.priorSpeed=m_frames[m_selected].speed;
-                if (GetKeyState(VK_CONTROL)&0x8000) {
+                if (picker::platform::held(picker::platform::Key::Ctrl)) {
                     auto& frame=m_frames[m_selected];
                     frame.speed={};applySpeed(m_selected,frame.baseLength);
                     status("Curva restablecida a 1×.");return true;
@@ -241,7 +241,7 @@ class FrameStrip final : public CCNode {
         if (std::abs(p.x-drag.x)>2.f) drag.moved=true;
         if (drag.moved) {
             auto delta=(p.x-drag.x)*view.span/laneWidth;
-            auto grid=m_snap && !(GetKeyState(VK_SHIFT)&0x8000)?std::min(.1,view.major()/5.):0.;
+            auto grid=m_snap && !picker::platform::held(picker::platform::Key::Shift)?std::min(.1,view.major()/5.):0.;
             drag.draft=picker::workspace::dragClips(layout(),drag.index,drag.kind,delta,grid);
             if (end) {
                 std::vector<Snapshot> ordered;ordered.reserve(m_frames.size());

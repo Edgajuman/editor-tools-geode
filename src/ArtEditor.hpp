@@ -220,6 +220,8 @@ inline std::optional<Image> file(LevelEditorLayer* layer,std::filesystem::path c
     if (!layer || !layer->m_objectLayer) {error="Abre un nivel antes de importar.";return {};}
     auto bytes=read(path);
     if (!fitsImage(bytes) || gifHeader(bytes)) {error="Elige un archivo PNG o JPEG valido de hasta 2048 x 2048 y 5 MB.";return {};}
+    Image image;
+#if defined(_WIN32)
     Apartment apartment;
     if (FAILED(apartment.status) && apartment.status!=RPC_E_CHANGED_MODE) return {};
     Com<IWICImagingFactory> factory;
@@ -234,11 +236,13 @@ inline std::optional<Image> file(LevelEditorLayer* layer,std::filesystem::path c
         FAILED(factory->CreateDecoderFromStream(stream.value,nullptr,WICDecodeMetadataCacheOnLoad,decoder.put())) ||
         FAILED(decoder->GetFrame(0,frame.put())) || FAILED(frame->GetSize(&width,&height)) ||
         !dimensionsOK(width,height)) {error="Windows no pudo leer esta imagen.";return {};}
-    Image image;
     image.w=width;image.h=height;
     if (!readPixels(factory.value,frame.value,props::media::Tile{0,0,image.w,image.h},image.rgba)) {
         error="No se pudo convertir la imagen a RGBA.";return {};
     }
+#else
+    if (!decodeStill(bytes,image.w,image.h,image.rgba)) {error="Android no pudo leer los datos de la imagen.";return {};}
+#endif
     auto row=std::size_t(image.w)*4;
     for (unsigned y=0;y<image.h/2;++y) {
         auto top=image.rgba.begin()+y*row;

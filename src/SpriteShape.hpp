@@ -2,7 +2,11 @@
 
 #include "RectOptimizer.hpp"
 #include <Geode/Geode.hpp>
+#if defined(_WIN32)
 #include <windows.h>
+#else
+#include <GLES2/gl2.h>
+#endif
 #include <map>
 
 namespace picker::editor {
@@ -12,6 +16,7 @@ class SpriteShapes {
     using Key=std::array<int,10>;
     std::map<Key,opt::Silhouette> m_cache;
     std::size_t m_read=0;
+#if defined(_WIN32)
     struct Gl {
         using Names=void(APIENTRY*)(GLsizei,GLuint*);
         using Drop=void(APIENTRY*)(GLsizei,GLuint const*);
@@ -69,6 +74,24 @@ class SpriteShapes {
         api.drop(1,&fbo);
         return ok;
     }
+#else
+    static bool read(Key const& k,std::vector<GLubyte>& out) {
+        GLint previous=0,alignment=4;
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING,&previous);
+        glGetIntegerv(GL_PACK_ALIGNMENT,&alignment);
+        GLuint fbo=0;
+        glGenFramebuffers(1,&fbo);
+        if (!fbo) return false;
+        glBindFramebuffer(GL_FRAMEBUFFER,fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,static_cast<GLuint>(k[0]),0);
+        auto ok=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+        if (ok) {glPixelStorei(GL_PACK_ALIGNMENT,1);glReadPixels(k[1],k[2],k[3],k[4],GL_RGBA,GL_UNSIGNED_BYTE,out.data());}
+        glPixelStorei(GL_PACK_ALIGNMENT,alignment);
+        glBindFramebuffer(GL_FRAMEBUFFER,static_cast<GLuint>(previous));
+        glDeleteFramebuffers(1,&fbo);
+        return ok;
+    }
+#endif
     static opt::Silhouette analyze(Key const& k,std::vector<GLubyte> const& data) {
         opt::Silhouette out;
         int w=k[3],h=k[4],ow=k[5],oh=k[6];

@@ -1324,7 +1324,7 @@ class Trigger3DPanel final : public WorkspacePopup {
             }
             rigDrag=pos;rigDragPose=rig->current;
             rigDragScale=std::max({size.x,size.y,read().depth,30.})/112.;
-            rigDragMode=(GetKeyState(VK_CONTROL)&0x8000)?2:(GetKeyState(VK_SHIFT)&0x8000)?1:0;
+            rigDragMode=picker::platform::held(picker::platform::Key::Ctrl)?2:picker::platform::held(picker::platform::Key::Shift)?1:0;
             return true;
         },[this](CCPoint pos,bool,bool cancelled) {
             auto delta=pos-rigDrag;

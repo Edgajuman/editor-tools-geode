@@ -1,9 +1,9 @@
 {
   "geode": "6.1.0",
-  "gd": { "win": "2.2091" },
+  "gd": { "win": "2.2091", "android": "2.2091" },
   "id": "akiomae.editor-tools",
   "name": "Editor Tools",
-  "version": "v4.1.0",
+  "version": "v4.1.1",
   "developer": "Akiomae",
   "description": "A creative Geometry Dash editor toolkit with grid alignment, color tools, SVG art-to-object conversion, optimization, curves, native keyframes, physics, references, trigger inspection and projected 2.5D animation tools.",
   "links": {

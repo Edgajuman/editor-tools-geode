@@ -1,7 +1,11 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/ArtTriggerGameObject.hpp>
 #include <Geode/modify/CameraTriggerGameObject.hpp>
+#if defined(_WIN32)
 #include <Geode/modify/CCEGLView.hpp>
+#else
+#include <Geode/modify/CCDirector.hpp>
+#endif
 #include <Geode/modify/CCMouseDispatcher.hpp>
 #include <Geode/modify/CheckpointGameObject.hpp>
 #include <Geode/modify/CountTriggerGameObject.hpp>
@@ -89,8 +93,13 @@
 #include <Geode/ui/ColorPickPopup.hpp>
 #include "SavePlayFlow.hpp"
 #include "SelectionLinks.hpp"
+#include "TriggerValuesModel.hpp"
 #include "WorkspaceModel.hpp"
+#if defined(_WIN32)
 #include "WindowsPick.hpp"
+#else
+#include "MobilePick.hpp"
+#endif
 #include <chrono>
 #include <atomic>
 #include <cstdio>
@@ -131,6 +140,7 @@ std::string hexColor(RGB color) {
     return value;
 }
 
+#if defined(_WIN32)
 template<class T>
 T glExtension(char const* name) {
     auto proc=wglGetProcAddress(name);
@@ -186,6 +196,7 @@ std::optional<RGB> readGamePixel(int x,int y) {
     if (read) return RGB{bytes[0],bytes[1],bytes[2]};
     return {};
 }
+#endif
 
 namespace skin {
 constexpr unsigned surface=0x151221, border=0x37304B, panel=0x201A30, button=0x302640;
@@ -675,6 +686,9 @@ class PickerPanel final : public StudioPopup {
     }
     void start(Capture capture) {
         if (m_capture!=Capture::None) return;
+#if !defined(_WIN32)
+        if (capture==Capture::Desktop) {status("El gotero de escritorio solo está disponible en Windows.",skin::warn);return;}
+#endif
         auto window=picker::win::gameWindow();
         if (!window) { status("No se encontro la ventana de Geometry Dash.",skin::warn); return; }
         m_capture=capture;
@@ -793,8 +807,12 @@ class PickerPanel final : public StudioPopup {
         m_mainLayer->addChild(m_swatch,-1);
         m_hex=label("",88,204,21.f,skin::bright,true);
         m_rgb=label("",89,185,8.9f,skin::dim,true);
+#if defined(_WIN32)
         chip("Gotero del juego",77,153,109,24,menu_selector(PickerPanel::onGame),skin::lavender);
         chip("Gotero Windows",187,153,106,24,menu_selector(PickerPanel::onDesktop),skin::mint);
+#else
+        chip("Gotero del juego · toca para elegir",132,153,218,24,menu_selector(PickerPanel::onGame),skin::lavender);
+#endif
         m_copy=chip("Copiar HEX",61,125,76,20,menu_selector(PickerPanel::onCopy));
         m_pin=chip("Fijar",131,125,56,20,menu_selector(PickerPanel::onPin));
         m_favorite=chip("Favorito +",203,125,74,20,menu_selector(PickerPanel::onFavorite));
@@ -820,7 +838,11 @@ class PickerPanel final : public StudioPopup {
         m_undo=chip("Revertir",399,29,61,21,menu_selector(PickerPanel::onUndo));
         m_apply=chip("Aplicar",475,29,75,21,menu_selector(PickerPanel::onApply));
         m_sample=RGB{255,255,255};
+#if defined(_WIN32)
         status("Clic para tomar el color. Esc cancela el gotero.");
+#else
+        status("Activa el gotero y toca un píxel del juego.");
+#endif
         refresh();
         updatePreview(true);
         return true;
@@ -899,6 +921,7 @@ void installEditorInputGuards() {
 }
 }
 
+#if defined(_WIN32)
 class $modify(PickerRenderHook,CCEGLView) {
     void swapBuffers() {
         if (gamePicker && gamePicker->pending()) {
@@ -907,6 +930,14 @@ class $modify(PickerRenderHook,CCEGLView) {
         CCEGLView::swapBuffers();
     }
 };
+#else
+class $modify(PickerMobileRender,CCDirector) {
+    void drawScene() {
+        CCDirector::drawScene();
+        if (gamePicker) gamePicker->frame();
+    }
+};
+#endif
 
 class $modify(PickerEditorHook,EditorUI) {
     struct Fields {int placingCustom=0;};
@@ -1006,6 +1037,8 @@ class $modify(PickerEditorHook,EditorUI) {
     }
 };
 
+#include "TriggerValueTools.inl"
+
 class $modify(EditorToolsTriggerPopup,SetupTriggerPopup) {
     EffectGameObject* probeTarget() {
         auto target=m_gameObject;
@@ -1036,6 +1069,10 @@ class $modify(EditorToolsTriggerPopup,SetupTriggerPopup) {
     }
     void show() {
         SetupTriggerPopup::show();
+        addProbeButton();
+        TriggerValueTools::install(this);
+    }
+    void addProbeButton() {
         if (!m_buttonMenu || !LevelEditorLayer::get() || !probeTarget() ||
             m_buttonMenu->getChildByID("akiomae.editor-tools/trigger-test")) return;
         auto body=CCNode::create();body->setContentSize({22,22});

@@ -86,7 +86,7 @@ class EditorGestures final : public CCNode, public CCTouchDelegate {
         for (auto id:{"akiomae.editor-tools/stamp-canvas","akiomae.editor-tools/keyframe-canvas-controls",
             "akiomae.editor-tools/local-art","akiomae.editor-tools/spectrum-overlay"})
             if (overControl(level->m_objectLayer->getChildByID(id),p,5)) return false;
-        bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0,ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
+        bool shift=platform::held(platform::Key::Shift),ctrl=platform::held(platform::Key::Ctrl);
         if (spectrum && spectrum->begin(p)) mode=Mode::Spectrum;
         else if (stamp && stamp->beginDrag(p,shift,ctrl)) mode=Mode::Stamp;
         else if (bend && bend->beginDrag(p,shift,ctrl)) mode=Mode::Objects;

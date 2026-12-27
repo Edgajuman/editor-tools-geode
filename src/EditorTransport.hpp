@@ -12,9 +12,11 @@
 #include <Geode/binding/Slider.hpp>
 #include <Geode/binding/SliderThumb.hpp>
 #include <Geode/fmod/fmod.hpp>
-#include <windows.h>
+#include "PlatformInput.hpp"
+#if defined(_WIN32)
 #include <windowsx.h>
 #include <commctrl.h>
+#endif
 #include <chrono>
 #include <deque>
 #include "EditorAudio.hpp"
@@ -26,7 +28,9 @@ public:
 private:
     EditorUI* m_ui=nullptr;
     bool m_locked=false,m_musicPaused=false,m_dragging=false;
+#if defined(_WIN32)
     HWND m_wheelWindow=nullptr;
+#endif
     CCPoint m_drag {0,0},m_position {0,0};
     float m_zoom=1.f,m_musicTime=0,m_playbackTime=0;
     FMOD::Channel* m_channel=nullptr;
@@ -83,6 +87,7 @@ private:
     std::optional<Vec> m_pivot;
     float m_beatRefresh=0.f;
     int m_lastTenth=-1;
+#if defined(_WIN32)
     static constexpr UINT_PTR wheelId=0xA710C011;
 
     static LRESULT CALLBACK wheelInput(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR ref) {
@@ -113,6 +118,11 @@ private:
         if (auto front=GetForegroundWindow()) GetWindowThreadProcessId(front,&pid);
         return pid==GetCurrentProcessId();
     }
+#else
+    void unbindWheel() {}
+    void bindWheel() {}
+    static bool foreground() {return true;}
+#endif
     bool sameSound() const {
         FMOD::Sound* playing=nullptr;
         return m_channel && m_sound && m_channel->getCurrentSound(&playing)==FMOD_OK && playing==m_sound;
@@ -695,7 +705,7 @@ public:
             return;
         }
         if (m_seekDone && m_seek) finishSeek();
-        if (m_pending && !(GetAsyncKeyState(VK_LBUTTON)&0x8000)) {
+        if (m_pending && !platform::held(platform::Key::LeftButton)) {
             auto target=*m_pending;m_pending.reset();
             seekTo(target);
             return;
@@ -842,15 +852,15 @@ public:
         auto parent=layer()->m_objectLayer->getParent();
         auto mouse=geode::cocos::getMousePos();
         if (parent) mouse=parent->convertToNodeSpace(mouse);
-        bool down=(GetAsyncKeyState(VK_MBUTTON)&0x8000)!=0;
+        bool down=platform::held(platform::Key::MiddleButton);
         if (down && m_dragging) m_position=CCPoint{m_position.x+mouse.x-m_drag.x,m_position.y+mouse.y-m_drag.y};
         auto step=std::clamp(delta,0.f,.1f)*330.f;
         // Use Ctrl+arrows as an alternative to middle-drag.
-        if (GetAsyncKeyState(VK_CONTROL)&0x8000) {
-            if (GetAsyncKeyState(VK_LEFT)&0x8000) m_position.x+=step;
-            if (GetAsyncKeyState(VK_RIGHT)&0x8000) m_position.x-=step;
-            if (GetAsyncKeyState(VK_DOWN)&0x8000) m_position.y+=step;
-            if (GetAsyncKeyState(VK_UP)&0x8000) m_position.y-=step;
+        if (platform::held(platform::Key::Ctrl)) {
+            if (platform::held(platform::Key::Left)) m_position.x+=step;
+            if (platform::held(platform::Key::Right)) m_position.x-=step;
+            if (platform::held(platform::Key::Down)) m_position.y+=step;
+            if (platform::held(platform::Key::Up)) m_position.y-=step;
         }
         m_drag=mouse;
         m_dragging=down;

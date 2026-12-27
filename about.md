@@ -1,4 +1,4 @@
-# Editor Tools 4.1.0
+# Editor Tools 4.1.1
 
 An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or the workspace icon. Pin your most-used tools for quick access and press **?** for in-game guides.
 
@@ -40,6 +40,6 @@ An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or t
 
 ### Installation and upgrades
 
-This build targets **Windows x64 / Geometry Dash 2.2091 / Geode 6.1.0**. The Geode 5 build stays on 3.0.0.
+This release targets **Geometry Dash 2.2091** on **Windows x64 (Geode 6.1.0+)** and **Android ARM64 (Geode 6.2.0+)**. On Android the art converter uses Raster, and direct media import accepts PNG and JPEG. The Windows desktop eyedropper, OpenVector, and direct GIF/video import are Windows-only. The Geode 5 build stays on 3.0.0.
 
 The mod uses **`akiomae.editor-tools`**. If upgrading from 2.x, remove the old `akiomae.color-picker` package **without deleting its saved data**. On first launch, Editor Tools copies missing settings, palettes, templates, local placements and imported media without modifying the old save folder.

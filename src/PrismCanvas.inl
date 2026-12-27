@@ -255,7 +255,7 @@ private:
         auto hud=menu->convertToNodeSpace(t->getLocation());
         if (CCRectMake(-263,0,526,83).containsPoint(hud) || p.y<layer()->m_editorUI->m_toolbarHeight+8.f ||
             p.x<66 || p.x>lastSize.width-80 || p.y>lastSize.height-32) return false;
-        if (placeArmed || (GetKeyState(VK_CONTROL)&0x8000)) {addMarker(p);return true;}
+        if (placeArmed || picker::platform::held(picker::platform::Key::Ctrl)) {addMarker(p);return true;}
         draggedMarker.reset();
         float limit=9.f;
         for (unsigned i=0;i<rig().keys.size();++i) {

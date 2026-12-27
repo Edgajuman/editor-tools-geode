@@ -1,4 +1,4 @@
-# Editor Tools 4.1.0
+# Editor Tools 4.1.1
 
 ![Editor Tools](logo.png)
 
@@ -6,9 +6,11 @@ An in-editor toolkit for Geometry Dash. Arrange objects on the grid, draw curves
 
 ## Download
 
-Get the stable package from [Editor Tools 4.1.0](https://github.com/Edgajuman/editor-tools-geode/releases/tag/v4.1.0).
+Get the stable package from [Editor Tools 4.1.1](https://github.com/Edgajuman/editor-tools-geode/releases/tag/v4.1.1).
 
-From **3.0.1** onward, new Windows x64 packages target **Geometry Dash 2.2091 / Geode 6.1.0** only. Geode 5 users can still find the previous 3.0.0 package in [Releases](https://github.com/Edgajuman/editor-tools-geode/releases).
+Choose **Windows x64 (Geode 6.1.0+)** or **Android ARM64 (Geode 6.2.0+)** for **Geometry Dash 2.2091**. Android support begins with 4.1.1. Geode 5 users can still find the older 3.0.0 package in [Releases](https://github.com/Edgajuman/editor-tools-geode/releases).
+
+On Android, use the editor's workspace button. The game eyedropper is touch-based, the art converter uses Raster, and local references accept PNG/JPEG. The desktop eyedropper, OpenVector SVG tracing and direct GIF/video import still require Windows.
 
 Put the matching `.geode` file in `geode/mods` and restart the game. Version 3.0 uses the ID `akiomae.editor-tools`. When upgrading from 2.x, remove the old package (`akiomae.color-picker`) **without deleting its saved data**. On first launch, 3.0 imports missing palettes, settings, animation templates, local placements and media. It leaves the original files untouched. Do not enable both packages.
 
@@ -104,6 +106,7 @@ The same buttons also recognize the editor's chain links. Bundling two or more s
 - **Native frame export:** Toggle disables objects and collision; Alpha changes only opacity. Choose whether the first frame is visible before the launcher and whether the last one holds or hides. **Capas** and **Loop** are off by default. Enable **Capas** to place frames on separate editor layers or **Loop** to repeat the whole sequence indefinitely in the preview and the export. Export creates an undoable copy with a Spawn launcher and native delays. Original objects remain untouched.
 - **Trigger Rotate 3D:** use horizontal or vertical Scale around a common pivot, or **Prisma · Gradient** to extrude a selected silhouette into projected native faces. Customize the front, back and sides, or use colors sampled from the art. The prism renders next to the selection; fine details depend on the silhouette resolution and native trigger budget.
 - **Selection quick menu:** enable the right-click menu in **Ajustes** for shortcuts to native transforms and a grouped object inspector. Select an object type to see its instances, then jump to one in the editor.
+- **Trigger values:** use the three small icons beside supported trigger dialogs to copy, paste or reset their settings. Paste applies to the selected triggers of the same type without changing their groups, targets, placement or activation wiring. Color and Pulse keep their original controls.
 - **3D poses on the level:** in **Prisma · Poses 3D → Editar en lienzo**, or after **Importar malla** (OBJ, GLB or STL), use **+ Pose** or **Ctrl+click** to put a time marker on the level. Click a marker to recall its pose, or drag it to retime it. Move, rotate and scale the mesh separately. Native Gradient, Move and Spawn triggers start the sequence at the first pose.
 - **Object exchange:** use **Compartir objetos** or the selection context menu to export .gdobj. Imports appear in the native Custom Objects tab. Include relevant triggers and gradient anchors, and check that group IDs don't collide in the destination level.
 - **Shortcuts and last layer:** assign tool shortcuts from their gear buttons and bind native transformations in **Atajos nativos** or by right-clicking their buttons. Editor Tools remembers the active layer for each level.

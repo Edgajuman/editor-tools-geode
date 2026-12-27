@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
+#if defined(_WIN32)
 #include <windows.h>
 #include <wincodec.h>
 #include <mfapi.h>
@@ -8,6 +9,9 @@
 #include <mfobjects.h>
 #include <mfreadwrite.h>
 #include <mferror.h>
+#else
+#include <Geode/cocos/platform/CCImage.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -62,6 +66,7 @@ struct Media {
     }
 };
 namespace media {
+#if defined(_WIN32)
 template<class T>
 struct Com {
     T* value=nullptr;
@@ -89,6 +94,27 @@ inline unsigned query(IWICMetadataQueryReader* reader,wchar_t const* name,unsign
     PropVariantClear(&val);
     return result;
 }
+#else
+inline bool decodeStill(Bytes& bytes,unsigned& width,unsigned& height,Bytes& rgba) {
+    if (bytes.empty() || bytes.size()>byteLimit || gifHeader(bytes)) return false;
+    CCImage image;
+    if (!image.initWithImageData(bytes.data(),int(bytes.size())) || !image.getData()) return false;
+    width=image.getWidth();height=image.getHeight();
+    if (!dimensionsOK(width,height)) return false;
+    auto data=image.getData();
+    auto alpha=image.hasAlpha(),premultiplied=image.isPremultipliedAlpha();
+    auto count=std::size_t(width)*height;
+    rgba.resize(count*4);
+    for (std::size_t i=0;i<count;++i) {
+        auto src=data+i*(alpha?4:3);auto dst=rgba.data()+4*i;
+        auto a=alpha?unsigned(src[3]):255u;
+        dst[3]=static_cast<unsigned char>(a);
+        for (unsigned c=0;c<3;++c) dst[c]=static_cast<unsigned char>(alpha && premultiplied?
+            (a?std::min(255u,(unsigned(src[c])*255+a/2)/a):0u):src[c]);
+    }
+    return true;
+}
+#endif
 inline Ref<CCTexture2D> upload(Bytes const& rgba,unsigned w,unsigned h) {
     auto texture=new CCTexture2D;
     if (!texture->initWithData(rgba.data(),kCCTexture2DPixelFormat_RGBA8888,w,h,{float(w),float(h)})) {
@@ -105,6 +131,7 @@ inline void straightAlpha(CCSprite* sprite) {
     sprite->setBlendFunc({GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA});
 }
 struct Tile {unsigned x=0,y=0,w=0,h=0,delay=100,disposal=0;bool transparent=false;};
+#if defined(_WIN32)
 inline bool readPixels(IWICImagingFactory* factory,IWICBitmapFrameDecode* frame,Tile tile,Bytes& pixels) {
     unsigned w=0,h=0;
     if (FAILED(frame->GetSize(&w,&h))) return false;
@@ -131,6 +158,7 @@ inline bool readPixels(IWICImagingFactory* factory,IWICBitmapFrameDecode* frame,
     pixels.resize(std::size_t(tile.w)*tile.h*4);
     return SUCCEEDED(source->CopyPixels(nullptr,tile.w*4,static_cast<unsigned>(pixels.size()),pixels.data()));
 }
+#endif
 inline void fill(Bytes& canvas,unsigned width,Tile tile,std::array<unsigned char,4> color) {
     for (unsigned row=0;row<tile.h;++row) {
         auto out=canvas.data()+(std::size_t(tile.y+row)*width+tile.x)*4;
@@ -173,6 +201,7 @@ inline std::shared_ptr<Media> decode(Bytes& bytes,unsigned maxFrames=0,Bytes* sa
         }
         return result;
     }
+#if defined(_WIN32)
     Apartment apartment;
     if (FAILED(apartment.status) && apartment.status!=RPC_E_CHANGED_MODE) return {};
     Com<IWICImagingFactory> factory;
@@ -272,7 +301,18 @@ inline std::shared_ptr<Media> decode(Bytes& bytes,unsigned maxFrames=0,Bytes* sa
     }
     if (sampledGif) *sampledGif=std::move(packed);
     return result;
+#else
+    unsigned w=0,h=0;
+    Bytes rgba;
+    if (!decodeStill(bytes,w,h,rgba)) return {};
+    auto texture=upload(rgba,w,h);
+    if (!texture) return {};
+    auto result=std::make_shared<Media>();
+    result->frames.push_back({std::move(texture),100});
+    return result;
+#endif
 }
+#if defined(_WIN32)
 inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std::string& error,std::stop_token stop={}) {
     auto fail=[&](char const* message){error=message;return Bytes{};};
     if (requested<1 || requested>45) return fail("Elige entre 1 y 45 fotogramas para el video.");
@@ -378,6 +418,11 @@ inline Bytes videoBytes(std::filesystem::path const& path,unsigned requested,std
     }
     error.clear();return payload;
 }
+#else
+inline Bytes videoBytes(std::filesystem::path const&,unsigned,std::string& error,std::stop_token={}) {
+    error="La importación directa de video está disponible en Windows.";return {};
+}
+#endif
 class VideoImport {
     std::mutex mutex;
 public:

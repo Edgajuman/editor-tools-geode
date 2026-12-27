@@ -229,7 +229,7 @@ class NativeAdjustPreview final : public CCNode {
     }
     void watch(float) {
         auto l=m_level.lock();
-        if (!(GetAsyncKeyState(VK_LBUTTON)&0x8000) || !l || !editorAlive(l->m_editorUI)) {
+        if (!picker::platform::held(picker::platform::Key::LeftButton) || !l || !editorAlive(l->m_editorUI)) {
             restore();removeFromParentAndCleanup(true);
         }
     }
@@ -251,7 +251,7 @@ public:
         auto level=LevelEditorLayer::get();
         if (!level || !editorAlive(level->m_editorUI) || level->m_playbackMode!=PlaybackMode::Not ||
             !popup || !popup->isRunning() || !Mod::get()->getSettingValue<bool>("transparent-trigger-drag") ||
-            !(GetAsyncKeyState(VK_LBUTTON)&0x8000)) return nullptr;
+            !picker::platform::held(picker::platform::Key::LeftButton)) return nullptr;
         if (auto present=existing(popup)) return present;
         auto next=new NativeAdjustPreview;
         if (!next->start(popup,level,color,target)) {delete next;return nullptr;}

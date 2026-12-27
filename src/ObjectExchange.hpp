@@ -74,7 +74,7 @@ inline void exportSelection(LevelEditorLayer* layer) {
         auto path=std::move(result).unwrap();
         if (!path) return;
         auto file=fs::path(path->native());
-        if (file.extension()!=L".gdobj" && file.extension()!=L".GDOBJ") file+=L".gdobj";
+        if (file.extension()!=".gdobj" && file.extension()!=".GDOBJ") file+=".gdobj";
         std::ofstream out(file,std::ios::binary|std::ios::trunc);
         if (!out.write(package.data(),std::streamsize(package.size())).flush()) {notice("No se pudo escribir el archivo .gdobj.");return;}
         notice("Archivo .gdobj exportado.",true);

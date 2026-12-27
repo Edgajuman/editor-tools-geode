@@ -45,21 +45,40 @@ jobs:
       - name: Verify art comparison, layer opacity, frame speed and prism geometry
         shell: bash
         run: |
-          for name in art-comparison frame-speed layer-opacity prism-silhouette trigger3d prism-rig mesh-import object-exchange; do
+          for name in art-comparison frame-speed layer-opacity prism-silhouette trigger3d prism-rig mesh-import object-exchange trigger-values; do
             c++ -std=c++23 -O2 -Wall -Wextra -Werror "tests/$name.test.cpp" -o "$RUNNER_TEMP/$name"
             "$RUNNER_TEMP/$name"
           done
 
-  windows:
-    name: Windows x64 · 2.2091 / Geode 6
+  platforms:
+    name: ${{ matrix.target }} · 2.2091 / Geode 6
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [win, android64]
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Select the platform manifest
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          if [[ "$TARGET" == android64 ]]; then
+            sdk=6.2.0
+            platform=android
+          else
+            sdk=6.1.0
+            platform=win
+          fi
+          jq --arg sdk "$sdk" --arg platform "$platform" \
+            '.geode = $sdk | .gd |= with_entries(select(.key == $platform))' mod.json > target-mod.json
+          mv target-mod.json mod.json
       - uses: geode-sdk/build-geode-mod-docker@2d9a2955ddce550536a8f17aab8900ab7e088926
         with:
-          target: win
+          target: ${{ matrix.target }}
           sdk: given
           bindings-ref: c6ebc0888048bebfb55dabb91b9676604317208e
           configure-args: -DGEODE_DONT_INSTALL_MODS=ON
@@ -67,9 +86,9 @@ jobs:
           use-lto: false
           upload: true
   release:
-    name: Publish the Geode 6 Windows package
+    name: Publish Geode packages
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [tests, windows]
+    needs: [tests, platforms]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -80,17 +99,29 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: artifacts
-      - name: Select the Geode 6 package
+      - name: Verify and name the Windows and Android packages
         shell: bash
         run: |
           mkdir -p release-assets
           while IFS= read -r -d '' package; do
             manifest="$(unzip -p "$package" mod.json 2>/dev/null || true)"
-            if grep -q '"geode"[[:space:]]*:[[:space:]]*"6\.1\.0"' <<< "$manifest"; then
-              cp "$package" "release-assets/Editor-Tools-${GITHUB_REF_NAME}-GD-2.2091-Geode-6.geode"
-            fi
+            [[ "$(jq -er .version <<< "$manifest")" == "$GITHUB_REF_NAME" ]] || exit 1
+            [[ "$(jq -er .id <<< "$manifest")" == akiomae.editor-tools ]] || exit 1
+            entries="$(unzip -Z1 "$package")"
+            if grep -Fxq 'akiomae.editor-tools.dll' <<< "$entries"; then
+              platform=Windows-x64
+              jq -e '.geode == "6.1.0" and .gd == {"win":"2.2091"}' <<< "$manifest" >/dev/null
+            elif grep -Fxq 'akiomae.editor-tools.android64.so' <<< "$entries"; then
+              platform=Android-ARM64
+              jq -e '.geode == "6.2.0" and .gd == {"android":"2.2091"}' <<< "$manifest" >/dev/null
+            else continue; fi
+            result="release-assets/Editor-Tools-${GITHUB_REF_NAME}-${platform}-GD-2.2091-Geode-6.geode"
+            test ! -e "$result"
+            cp "$package" "$result"
           done < <(find artifacts -type f -name '*.geode' -print0)
-          test -f "release-assets/Editor-Tools-${GITHUB_REF_NAME}-GD-2.2091-Geode-6.geode"
+          for platform in Windows-x64 Android-ARM64; do
+            test -f "release-assets/Editor-Tools-${GITHUB_REF_NAME}-${platform}-GD-2.2091-Geode-6.geode"
+          done
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

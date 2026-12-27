@@ -3,7 +3,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/binding/Slider.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
-#include <windows.h>
+#include "PlatformInput.hpp"
 #include "MotionCraft.hpp"
 #include "NativeTimeline.hpp"
 #include "EditorGlyphs.hpp"
@@ -135,7 +135,7 @@ class SpacingOverlay final : public CCNode {
             measure();
             m_probe=m_actors.size()>320?.23f:.09f;
         }
-        auto pressed=(GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0;
+        auto pressed=platform::held(platform::Key::LeftButton);
         if (!pressed && m_mouseWasDown) {m_committed=false;m_axis=-1;}
         m_mouseWasDown=pressed;
         place();

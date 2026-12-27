@@ -521,7 +521,11 @@ class PropsPanel final : public WorkspacePopup {
         if (choosing || decodingVideo) return;
         using namespace geode::utils::file;
         FilePickOptions options;
+#if defined(_WIN32)
         options.filters.push_back({"Imagen PNG, JPEG, GIF o video",{"*.png","*.jpg","*.jpeg","*.gif","*.mp4","*.m4v","*.mov","*.avi","*.wmv"}});
+#else
+        options.filters.push_back({"Imagen PNG o JPEG",{"*.png","*.jpg","*.jpeg"}});
+#endif
         choosing=true;
         async::spawn(pick(PickMode::OpenFile,std::move(options)),[self=Ref(this)](PickResult result) {
             choosing=false;
@@ -532,6 +536,12 @@ class PropsPanel final : public WorkspacePopup {
             auto extension=source.extension().string();
             std::ranges::transform(extension,extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
             bool video=extension==".mp4" || extension==".m4v" || extension==".mov" || extension==".avi" || extension==".wmv";
+#if !defined(_WIN32)
+            if (video || extension==".gif") {
+                self->statusText="En Android puedes importar PNG y JPEG. La importación de GIF y video requiere Windows.";
+                self->refresh();return;
+            }
+#endif
             auto frames=self->framesToSample();
             if (video) {
                 self->decodingVideo=picker::props::media::VideoImport::get().start(std::move(source),frames);
@@ -614,7 +624,13 @@ class PropsPanel final : public WorkspacePopup {
         if (!surface(W,H,titleText,subtitle,hues[4])) return false;
         skin::round(m_background,12,48,174,189,9,skin::panel,skin::border,.4f);
         skin::round(m_background,195,48,328,189,9,skin::panel,skin::border,.4f);
-        primary(chip("Importar imagen / GIF / video",99,219,149,23,menu_selector(PropsPanel::importFile)),hues[4]);
+        primary(chip(
+#if defined(_WIN32)
+            "Importar imagen / GIF / video",
+#else
+            "Importar PNG / JPEG",
+#endif
+            99,219,149,23,menu_selector(PropsPanel::importFile)),hues[4]);
         for (std::size_t i=0;i<rows.size();++i) {
             rows[i]=chip("",99,192.f-24.f*float(i),149,20,menu_selector(PropsPanel::row));
             rows[i].item->setTag(int(i));

@@ -26,7 +26,12 @@ class ArtPanel final : public WorkspacePopup {
     Chip original,tiles,save,exact,engine,modeButton;
     Chip colorButton,layerButton,compareButton,heatButton;
     picker::art::ExportOptions exportOptions;
-    bool optimize=false,dirty=false,closed=false,choosing=false,vectorMode=true;
+    bool optimize=false,dirty=false,closed=false,choosing=false,vectorMode=
+#if defined(_WIN32)
+        true;
+#else
+        false;
+#endif
     enum class Display { Source, Result, Compare, Heat };
     Display display=Display::Result;
     double changedPixels=0,meanDelta=0;
@@ -329,12 +334,18 @@ class ArtPanel final : public WorkspacePopup {
         }
         chip("Capturar",68,232,100,22,menu_selector(ArtPanel::capture));
         engine=chip("Instalar SVG",166,232,78,22,menu_selector(ArtPanel::onEngine));
+#if !defined(_WIN32)
+        engine.item->setVisible(false);engine.item->setEnabled(false);
+#endif
         if (optimize) chip("Estructuras",67,203,110,22,menu_selector(ArtPanel::structures));
         else {
             chip("Abrir imagen",46,203,79,22,menu_selector(ArtPanel::choose));
             exact=chip("Imagen local",126,203,79,22,menu_selector(ArtPanel::pasteExact));
         }
         modeButton=chip("Ruta: SVG",164,181,82,21,menu_selector(ArtPanel::onMode));
+#if !defined(_WIN32)
+        modeButton.text->setString("Ruta: Raster");modeButton.item->setEnabled(false);
+#endif
         label("DETALLE",39,170,8.f,skin::dim,true);
         quality=Slider::create(this,menu_selector(ArtPanel::slider),.62f);
         palette=Slider::create(this,menu_selector(ArtPanel::slider),.62f);
