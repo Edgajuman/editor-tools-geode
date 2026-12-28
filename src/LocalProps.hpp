@@ -339,7 +339,7 @@ class Overlay final : public CCNode {
     using Glyph=glyphs::Icon;
     static void icon(CCDrawNode* ink,Glyph symbol) {
         if (!ink) return;
-        ink->clear();
+        glyphs::clear(ink);
         glyphs::paint(ink,symbol,{9,9},13.5f,
             symbol==Glyph::Play || symbol==Glyph::Pause?ccc4f(.72f,1.f,.92f,1.f):ccc4f(.96f,.93f,1.f,1.f),
             ccc4f(.68f,.91f,.86f,1.f));

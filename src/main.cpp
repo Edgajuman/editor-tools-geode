@@ -56,13 +56,20 @@
 #include <Geode/binding/CreateMenuItem.hpp>
 #include <Geode/binding/EditButtonBar.hpp>
 #include <Geode/binding/GameLevelManager.hpp>
+#include <Geode/binding/GameManager.hpp>
+#include <Geode/binding/GJUserScore.hpp>
 #include <Geode/binding/LevelSettingsLayer.hpp>
+#include <Geode/binding/ProfilePage.hpp>
+#include <Geode/binding/SimplePlayer.hpp>
+#include <Geode/binding/SetupMoveCommandPopup.hpp>
+#include <Geode/binding/SetupRotateCommandPopup.hpp>
 #include <Geode/binding/Slider.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/utils/general.hpp>
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/file.hpp>
+#include <Geode/utils/web.hpp>
 #include "EditorOptimize.hpp"
 #include "EditorObjectCurve.hpp"
 #include "EditorCurveStamp.hpp"
@@ -76,6 +83,7 @@
 #include "Trigger3DModel.hpp"
 #include "EditorSpacing.hpp"
 #include "EditorOnion.hpp"
+#include "EditorOverlayLayout.hpp"
 #include "LassoCompat.hpp"
 #include "LegacyMigration.hpp"
 #include "LocalProps.hpp"
@@ -92,6 +100,7 @@
 #include "MeshSimplify.hpp"
 #include <Geode/ui/ColorPickPopup.hpp>
 #include "SavePlayFlow.hpp"
+#include "ReleaseNoticeModel.hpp"
 #include "SelectionLinks.hpp"
 #include "TriggerValuesModel.hpp"
 #include "WorkspaceModel.hpp"
@@ -885,7 +894,9 @@ public:
 #include "ToolsDock.inl"
 }
 #include "EditorGestures.hpp"
+#include "TriggerValueTools.inl"
 #include "NativeEditing.inl"
+#include "EditorReleaseUi.inl"
 #include "DownloadedSongs.inl"
 namespace {
 #include "PalettePreview.inl"
@@ -955,6 +966,7 @@ class $modify(PickerEditorHook,EditorUI) {
         EditorToolsDock::install(this);
         tools_ui::FrameStrip::install(this);
         QuickSingleFrame::install(this);
+        EditorReleaseNotice::install(this);
         picker::studio::EditorGestures::install(layer);
         return true;
     }
@@ -972,6 +984,16 @@ class $modify(PickerEditorHook,EditorUI) {
     void onPlayback(CCObject* sender) {
         if (auto t=picker::studio::Transport::from(m_editorLayer)) t->resetMusic(true);
         EditorUI::onPlayback(sender);
+    }
+    void editObject(CCObject* sender) {
+        WeakRef<EditorUI> owner(this);
+        EditorUI::editObject(sender);
+        if (auto ui=owner.lock()) TriggerValueTools::findInEditor(ui.data());
+    }
+    void onPause(CCObject* sender) {
+        WeakRef<EditorUI> owner(this);
+        EditorUI::onPause(sender);
+        if (auto ui=owner.lock()) EditorToolsPauseButtons::findInEditor(ui.data());
     }
     void updateGroupIDLabel() {
         EditorUI::updateGroupIDLabel();
@@ -1034,65 +1056,6 @@ class $modify(PickerEditorHook,EditorUI) {
         EditorUI::redoLastAction(sender);
         if (auto spacing=picker::studio::SpacingOverlay::from(m_editorLayer)) spacing->reseed();
         picker::props::Overlay::changed(m_editorLayer);
-    }
-};
-
-#include "TriggerValueTools.inl"
-
-class $modify(EditorToolsTriggerPopup,SetupTriggerPopup) {
-    EffectGameObject* probeTarget() {
-        auto target=m_gameObject;
-        if (m_gameObjects && m_gameObjects->count()>1) return nullptr;
-        if (!target && m_gameObjects && m_gameObjects->count()==1)
-            target=typeinfo_cast<EffectGameObject*>(m_gameObjects->objectAtIndex(0));
-        if (!target || !target->isTrigger() || target->m_objectID==31 || target->m_objectID==3032 ||
-            typeinfo_cast<CheckpointGameObject*>(target) || typeinfo_cast<EndTriggerGameObject*>(target)) return nullptr;
-        return target;
-    }
-    void launchProbe(CCObject*) {
-        auto editor=LevelEditorLayer::get();
-        auto target=probeTarget();
-        if (!editor || !target) return;
-        WeakRef<LevelEditorLayer> scene(editor);
-        WeakRef<EffectGameObject> trigger(target);
-        onClose(nullptr);
-        Loader::get()->queueInMainThread([scene,trigger] {
-            auto level=scene.lock();auto object=trigger.lock();
-            if (!level || level.data()!=LevelEditorLayer::get()) return;
-            auto t=picker::studio::Transport::from(level.data());
-            if (!t || !object.data() || !t->probe(object.data())) {
-                Notification::create("No se pudo iniciar la prueba de ese trigger.",NotificationIcon::Warning)->show();
-                return;
-            }
-            Notification::create("Prueba de un solo trigger. Los otros no se activaran.",NotificationIcon::Info,3.f)->show();
-        });
-    }
-    void show() {
-        SetupTriggerPopup::show();
-        addProbeButton();
-        TriggerValueTools::install(this);
-    }
-    void addProbeButton() {
-        if (!m_buttonMenu || !LevelEditorLayer::get() || !probeTarget() ||
-            m_buttonMenu->getChildByID("akiomae.editor-tools/trigger-test")) return;
-        auto body=CCNode::create();body->setContentSize({22,22});
-        auto art=CCDrawNode::create();body->addChild(art);
-        glyphs::rounded(art,{11,11},21,21,5,ccc4f(.17f,.12f,.23f,1),ccc4f(.7f,.53f,.91f,1),.6f);
-        glyphs::paint(art,glyphs::Icon::Eye,{11,11},14,ccc4f(1,.92f,.85f,1),ccc4f(.98f,.73f,.48f,1));
-        auto it=CCMenuItemSpriteExtra::create(body,this,menu_selector(EditorToolsTriggerPopup::launchProbe));
-        auto size=CCDirector::sharedDirector()->getWinSize();
-        if (size.width<28 || size.height<28) return;
-        auto outside=size.width*.5f+m_width*.5f+13.f;
-        auto x=std::clamp(outside,13.f,size.width-13.f);
-        auto y=std::clamp(size.height*.5f+m_height*.5f-15.f,13.f,size.height-13.f);
-        if (outside>size.width-13.f) {
-            auto top=size.height*.5f+m_height*.5f+13.f;
-            if (top>size.height-13.f) return;
-            x=size.width*.5f;y=top;
-        }
-        it->setID("akiomae.editor-tools/trigger-test");
-        it->setPosition(m_buttonMenu->convertToNodeSpace({x,y}));
-        m_buttonMenu->addChild(it,100);
     }
 };
 
@@ -1342,6 +1305,11 @@ class $modify(EditorToolsLoadingRecovery,GJGameLoadingLayer) {
 
 class $modify(EditorToolsSavePlay,EditorPauseLayer) {
     struct Fields {unsigned step=0;bool retried=false;};
+    bool init(LevelEditorLayer* layer) {
+        if (!EditorPauseLayer::init(layer)) return false;
+        EditorToolsPauseButtons::install(this);
+        return true;
+    }
     bool currentEditor() {
         if (!m_editorLayer || LevelEditorLayer::get()!=m_editorLayer || !m_editorLayer->m_level ||
             !isRunning() || !m_editorLayer->getParent()) return false;

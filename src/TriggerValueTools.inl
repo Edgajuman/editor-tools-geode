@@ -4,12 +4,15 @@ class TriggerValueTools final : public CCNode {
     using Values=picker::trigger_values::Values;
     static inline Store clipboard;
     static constexpr auto id="akiomae.editor-tools/trigger-values";
-    static constexpr auto eye="akiomae.editor-tools/trigger-test";
     static constexpr float size=20.f,gap=23.f;
-    WeakRef<SetupTriggerPopup> owner;
-    std::array<Ref<CCMenuItemSpriteExtra>,3> buttons{};
-    CCSize previousSize{};
-    int previousPage=-100;
+    // This helper is owned by the popup. Geode's WeakRef pool retains an
+    // object until checked; polling a child-held WeakRef stops when it closes.
+    SetupTriggerPopup* owner=nullptr;
+    struct Control {Ref<CCMenuItemSpriteExtra> button;CCDrawNode* art=nullptr;ButtonSprite* base=nullptr;CCNode* eye=nullptr;};
+    std::array<Control,4> controls{};
+    unsigned revision=~0u;
+    CCSize measured{};
+    std::chrono::steady_clock::time_point nextLayout{};
     struct Selection {
         int type=0;
         std::vector<EffectGameObject*> objects;
@@ -84,13 +87,58 @@ class TriggerValueTools final : public CCNode {
     static void toast(std::string const& message,bool ok=false) {
         Notification::create(message,ok?NotificationIcon::Success:NotificationIcon::Info,2.5f)->show();
     }
+    SetupTriggerPopup* attachedPopup() {
+        for (auto p=getParent();p;p=p->getParent()) if (p==owner) return owner;
+        return nullptr;
+    }
+    static EffectGameObject* probeTarget(SetupTriggerPopup* panel) {
+        if (panel->m_gameObjects && panel->m_gameObjects->count()>1) return nullptr;
+        auto target=panel->m_gameObject;
+        if (!target && panel->m_gameObjects && panel->m_gameObjects->count()==1)
+            target=typeinfo_cast<EffectGameObject*>(panel->m_gameObjects->objectAtIndex(0));
+        if (!target || !target->isTrigger() || target->m_objectID==31 || target->m_objectID==3032 ||
+            typeinfo_cast<CheckpointGameObject*>(target) || typeinfo_cast<EndTriggerGameObject*>(target)) return nullptr;
+        return target;
+    }
+    static void probe(SetupTriggerPopup* panel,LevelEditorLayer* level) {
+        auto object=probeTarget(panel);if (!object) return;
+        auto scene=WeakRef<LevelEditorLayer>(level);auto trigger=WeakRef<EffectGameObject>(object);
+        panel->onClose(nullptr);
+        Loader::get()->queueInMainThread([scene,trigger] {
+            auto l=scene.lock();auto target=trigger.lock();
+            if (!l || l.data()!=LevelEditorLayer::get() || !target || !editorAlive(l->m_editorUI)) return;
+            auto transport=picker::studio::Transport::from(l.data());
+            if (!transport || !transport->probe(target.data())) toast("No se pudo iniciar la prueba de ese trigger.");
+            else toast("Prueba de un solo trigger. Los otros no se activarán.");
+        });
+    }
+    static void refreshControls(SetupTriggerPopup* panel,EffectGameObject* obj,Values const& values) {
+        auto previous=panel->m_disableSliderDelegate;
+        panel->m_disableSliderDelegate=true;
+        for (auto const& [tag,requested]:values) {
+            auto effective=panel->getTriggerValue(tag,obj);
+            if (!std::isfinite(effective)) effective=requested;
+            panel->updateValueControls(tag,effective);
+            if (panel->m_inputNodes && panel->m_inputNodes->objectForKey(tag)) panel->updateInputNode(tag,effective);
+            if (panel->m_valueToggles && panel->m_valueToggles->objectForKey(tag)) panel->updateToggleItem(tag,effective!=0.f);
+            if (panel->m_minSliderValues && panel->m_minSliderValues->objectForKey(tag)) panel->updateSlider(tag,effective);
+        }
+        panel->m_disableSliderDelegate=previous;
+        if (auto rotate=typeinfo_cast<SetupRotateCommandPopup*>(panel)) rotate->updateControlVisibility();
+        if (auto move=typeinfo_cast<SetupMoveCommandPopup*>(panel)) move->updateControlVisibility();
+        panel->refreshGroupVisibility();
+        panel->updateEditorLabel();
+    }
     void interact(CCObject* sender) {
-        auto panel=owner.lock();
+        auto live=attachedPopup();
         auto level=LevelEditorLayer::get();
-        if (!panel || !level || !editorAlive(level->m_editorUI) || level->m_playbackMode!=PlaybackMode::Not) return;
+        if (!live || !level || !editorAlive(level->m_editorUI) || level->m_playbackMode!=PlaybackMode::Not) return;
+        Ref<TriggerValueTools> keep(this);
+        Ref<SetupTriggerPopup> panel(live);
+        auto action=static_cast<CCNode*>(sender)->getTag();
+        if (action==3) {probe(panel.data(),level);return;}
         auto sel=selection(panel.data());
         if (!sel.type) return;
-        auto action=static_cast<CCNode*>(sender)->getTag();
         auto fields=schema(panel.data(),sel.type);
         if (action==0) {
             auto values=snapshot(panel.data(),sel.objects.front(),fields);
@@ -116,6 +164,16 @@ class TriggerValueTools final : public CCNode {
                 if (auto i=values.find(35);i!=values.end()) obj->m_opacity=i->second;
             }
             alpha->determineStartValues();
+            if (auto i=values.find(10);i!=values.end()) {
+                alpha->m_fadeTime=i->second;
+                alpha->updateDurLabel(true);
+                if (alpha->m_fadeTimeInput) alpha->m_fadeTimeInput->setString(fmt::format("{:.2f}",i->second));
+            }
+            if (auto i=values.find(35);i!=values.end()) {
+                alpha->m_opacity=i->second;
+                if (alpha->m_opacitySlider) alpha->m_opacitySlider->setValue(std::clamp(i->second,0.f,1.f));
+                alpha->updateOpacityLabel();
+            }
         } else {
             std::vector<std::pair<int,int>> wiring;wiring.reserve(sel.objects.size());
             for (auto obj:sel.objects) wiring.emplace_back(obj->m_targetGroupID,obj->m_centerGroupID);
@@ -131,114 +189,203 @@ class TriggerValueTools final : public CCNode {
                 if (panel->m_easingRateLabel) panel->updateEaseRateLabel();
                 if (panel->m_easingRateButton) panel->toggleEaseRateVisibility();
             }
+            refreshControls(panel.data(),sel.objects.front(),values);
         }
         level->dirtifyTriggers();
-        auto count=sel.objects.size();
-        toast(action==1 ? fmt::format("Valores pegados en {} trigger(s).",count)
-                        : fmt::format("Valores restaurados en {} trigger(s).",count),true);
+        // The fields now show the result; avoid toasts covering them.
     }
-    static void glyph(CCDrawNode* d,int kind) {
-        auto ink=ccc4f(1,1,.91f,1);
-        auto line=[&](float x,float y,float u,float v){d->drawSegment({x,y},{u,v},.56f,ink);};
-        auto rect=[&](float x,float y,float w,float h){
-            line(x,y,x+w,y);line(x+w,y,x+w,y+h);line(x+w,y+h,x,y+h);line(x,y+h,x,y);
-        };
-        if (kind==0) {
-            line(5,8,5,15);line(5,15,12,15);
-            rect(8,5,7,8);line(10,9,13,9);
-        } else if (kind==1) {
-            rect(6,4,8,11);rect(8,13,4,3);line(8,8,12,8);line(8,6,12,6);
-        } else {
-            auto p=[](float a){return CCPoint{10.f+4.6f*std::cos(a),10.f+4.6f*std::sin(a)};};
-            for (unsigned i=0;i<16;++i) d->drawSegment(p(.55f+i*.31f),p(.55f+(i+1)*.31f),.57f,ink);
-            line(14.2f,12.7f,14.6f,15.8f);line(14.2f,12.7f,11.4f,13.2f);
+    void paintControl(Control& control,unsigned index) {
+        namespace a=picker::appearance;
+        auto style=a::dockStyle(control.button->getID());
+        auto alpha=style.opacity/100.f;
+        auto ink=skin::ink(style.ink,alpha);
+        glyphs::clear(control.art);
+        auto color=[](unsigned value) {return picker::editor::native(RGB::fromPacked(value));};
+        if (control.base) {
+            control.base->setColor(style.background==a::DockStyle{}.background?ccc3(255,255,255):color(style.background));
+            control.base->setOpacity(static_cast<GLubyte>(255*alpha));
         }
+        auto tuned=style.border!=a::DockStyle{}.border || style.borderOpacity!=100;
+        if (!control.base || tuned) {
+            auto line=skin::ink(style.border,style.borderOpacity/100.f*alpha);
+            auto fill=control.base?ccc4f(0,0,0,0):skin::ink(style.background,alpha);
+            glyphs::rounded(control.art,{size*.5f,size*.5f},18,18,4.f,fill,line,line.a>0.f?.48f:0.f);
+        }
+        if (index==3 && control.eye) {
+            control.eye->removeFromParentAndCleanup(true);control.eye=nullptr;
+        }
+        if (index==3 && a::iconStyle()==0) {
+            if (auto sprite=CCSprite::create("eye-classic.png"_spr)) {
+                sprite->setPosition({size*.5f,size*.5f});
+                sprite->setScale(15.f/std::max(1.f,sprite->getContentSize().width));
+                sprite->setColor(color(style.ink));sprite->setOpacity(static_cast<GLubyte>(255*alpha));
+                control.art->getParent()->addChild(sprite,2);control.eye=sprite;return;
+            }
+        }
+        constexpr std::array icons{glyphs::Icon::Copy,glyphs::Icon::Paste,glyphs::Icon::Reset,glyphs::Icon::Eye};
+        glyphs::paint(control.art,icons[index],{size*.5f,size*.5f},14.f,ink,ink);
     }
-    void adjust(float) {
-        auto panel=owner.lock();
+    static constexpr auto ninKazEye="ninkaz.editor_utils/hide-btn";
+    static void collectNinKazButtons(CCNode* node,std::vector<CCNode*>& found,unsigned depth) {
+        if (!node || !depth) return;
+        if (node->getID()==ninKazEye) {found.push_back(node);return;}
+        for (auto child:node->getChildrenExt()) collectNinKazButtons(child,found,depth-1);
+    }
+    static void keepOneNinKazButton(SetupTriggerPopup* panel) {
+        if (!Loader::get()->getLoadedMod("ninkaz.editor_utils")) return;
+        std::vector<CCNode*> buttons;
+        collectNinKazButtons(panel,buttons,8);
+        if (buttons.size()<2) return;
+        // The newest SetupMixed listener inserts the current popup's button.
+        // Leave that native toggle intact and reflow only affected side menus.
+        std::vector<CCNode*> menus;
+        buttons.pop_back();
+        for (auto button:buttons) if (auto menu=button->getParent()) {
+            if (std::ranges::find(menus,menu)==menus.end()) menus.push_back(menu);
+            button->removeFromParentAndCleanup(true);
+        }
+        for (auto menu:menus) if (menu->getLayout()) menu->updateLayout();
+    }
+    static void scan(CCNode* node,std::vector<CCRect>& occupied,CCSize screen,unsigned depth) {
+        if (!node || !depth || !node->isVisible() ||
+            node->getID().starts_with("akiomae.editor-tools/trigger-")) return;
+        if (node->getID()==ninKazEye || node->getID()=="ninkaz.editor_utils/multi-edit-btn" ||
+            typeinfo_cast<CCMenuItem*>(node) || typeinfo_cast<CCLabelBMFont*>(node) || typeinfo_cast<CCLabelTTF*>(node) ||
+            typeinfo_cast<CCTextInputNode*>(node) || typeinfo_cast<Slider*>(node)) {
+            auto s=node->getContentSize();
+            auto a=node->convertToWorldSpace({0,0}),b=node->convertToWorldSpace({s.width,s.height});
+            auto w=std::abs(b.x-a.x),h=std::abs(b.y-a.y);
+            if (w>1 && h>1 && w<screen.width*.97f && h<screen.height*.75f)
+                occupied.emplace_back(std::min(a.x,b.x)-2,std::min(a.y,b.y)-2,w+4,h+4);
+        }
+        for (auto child:node->getChildrenExt()) scan(child,occupied,screen,depth-1);
+    }
+    void adjust() {
+        auto panel=attachedPopup();
         if (!panel || !panel->m_buttonMenu) return;
+        namespace a=picker::appearance;
         auto menu=panel->m_buttonMenu;
+        keepOneNinKazButton(panel);
         auto window=CCDirector::get()->getWinSize();
-        if (previousSize==window && previousPage==panel->m_page) return;
-        previousSize=window;previousPage=panel->m_page;
+        measured=window;
+        if (revision!=a::dockRevision) {
+            revision=a::dockRevision;
+            for (unsigned i=0;i<controls.size();++i) if (controls[i].button) paintControl(controls[i],i);
+        }
         // Native popups center the button menu in window coordinates.
         auto halfW=std::min(panel->m_width*.5f,window.width*.5f);
         auto halfH=std::min(panel->m_height*.5f,window.height*.5f);
         CCPoint center{window.width*.5f,window.height*.5f};
         std::vector<CCRect> occupied;
-        for (auto item:menu->getChildrenExt()) {
-            if (!item->isVisible() || item->getID().starts_with("akiomae.editor-tools/trigger-value-")) continue;
-            auto r=item->boundingBox();
-            auto a=menu->convertToWorldSpace(r.origin);
-            auto b=menu->convertToWorldSpace(r.origin+CCPoint{r.size.width,r.size.height});
-            if (r.size.width>1 && r.size.height>1)
-                occupied.emplace_back(std::min(a.x,b.x)-2,std::min(a.y,b.y)-2,std::abs(b.x-a.x)+4,std::abs(b.y-a.y)+4);
-        }
-        auto free=[&](CCPoint p) {
-            if (p.x<11 || p.y<11 || p.x>window.width-11 || p.y>window.height-11) return false;
-            auto r=CCRectMake(p.x-10,p.y-10,20,20);
-            return std::ranges::none_of(occupied,[&](CCRect const& o){return r.intersectsRect(o);});
+        scan(panel,occupied,window,7);
+        if (auto l=LevelEditorLayer::get();l && editorAlive(l->m_editorUI))
+            scan(l->m_editorUI->m_objectInfoLabel,occupied,window,2);
+        namespace layout=picker::overlay_layout;
+        std::vector<layout::Box> boxes;
+        for (auto const& box:occupied) boxes.push_back({box.origin.x,box.origin.y,box.size.width,box.size.height});
+        auto visible=[&](unsigned i) {
+            auto& button=controls[i].button;
+            return button && a::dockStyle(button->getID()).visible;
         };
-        std::optional<std::array<CCPoint,3>> placement;
-        auto tryRow=[&](CCPoint p,CCPoint step) {
-            if (placement) return;
-            auto q=p+step,r=q+step;
-            if (free(p) && free(q) && free(r)) placement=std::array{p,q,r};
+        auto set=[&](unsigned i,std::optional<layout::Point> place,float scale=1.f) {
+            auto& button=controls[i].button;
+            if (!button) return;
+            if (!visible(i)) place.reset();
+            button->setVisible(place.has_value());button->setEnabled(place.has_value());
+            if (place) {
+                auto origin=menu->convertToWorldSpace({0,0}),unit=menu->convertToWorldSpace({1,1});
+                auto menuScale=std::max(.1f,std::max(std::abs(unit.x-origin.x),std::abs(unit.y-origin.y)));
+                auto wantedScale=scale/menuScale;
+                if (button->m_baseScale!=wantedScale) {button->setScale(wantedScale);button->m_baseScale=wantedScale;}
+                button->setPosition(menu->convertToNodeSpace({place->x,place->y}));
+                boxes.push_back(layout::bounds(*place,size*scale+3,size*scale+3));
+            }
         };
         auto top=std::min(window.height-13,center.y+halfH-15);
-        if (auto probe=menu->getChildByID(eye)) {
-            auto point=menu->convertToWorldSpace(probe->getPosition());
-            if (point.x>center.x+halfW) tryRow({point.x,point.y-gap},{0,-gap});
-        }
-        for (float dy:{0.f,24.f,48.f,72.f}) {
-            tryRow({center.x+halfW+13,top-dy},{0,-gap});
-            tryRow({center.x-halfW-13,top-dy},{0,-gap});
-        }
-        tryRow({center.x-gap,center.y+halfH+13},{gap,0});
-        tryRow({center.x-gap,center.y-halfH-13},{gap,0});
-        // If a large popup nearly fills the window, find a clear strip inside
-        // its border instead of covering the native OK or page buttons.
-        for (float dy:{12.f,35.f,58.f}) for (float dx:{14.f,37.f,60.f,83.f}) {
-            tryRow({center.x+halfW-dx,top-dy},{-gap,0});
-        }
-        for (unsigned i=0;i<buttons.size();++i) {
-            buttons[i]->setVisible(placement.has_value());buttons[i]->setEnabled(placement.has_value());
-            if (placement) buttons[i]->setPosition(menu->convertToNodeSpace((*placement)[i]));
+        auto eye=visible(3)?layout::nearest({center.x+halfW+13,top},size,size,{window.width,window.height},boxes):std::nullopt;
+        set(3,eye);
+        auto n=unsigned(visible(0))+unsigned(visible(1))+unsigned(visible(2));
+        auto row=layout::clipboardStrip({center.x-halfW-13,top},{window.width,window.height},size,gap-size,n,boxes);
+        unsigned slot=0;
+        for (unsigned i=0;i<3;++i) {
+            auto point=visible(i) && row?std::optional{row->items[slot++]}:std::nullopt;
+            set(i,point,row?row->scale:1.f);
         }
     }
-    bool init(SetupTriggerPopup* panel) {
+    bool init(SetupTriggerPopup* panel,bool clipboardAvailable,bool testAvailable) {
         if (!CCNode::init()) return false;
-        owner=WeakRef<SetupTriggerPopup>(panel);
-        constexpr std::array ids{"akiomae.editor-tools/trigger-value-copy","akiomae.editor-tools/trigger-value-paste",
-            "akiomae.editor-tools/trigger-value-default"};
-        for (unsigned i=0;i<buttons.size();++i) {
+        owner=panel;
+        namespace a=picker::appearance;
+        constexpr std::array ids{a::triggerCopy,a::triggerPaste,a::triggerReset,a::triggerProbe};
+        for (unsigned i=0;i<controls.size();++i) {
+            if (i==3?!testAvailable:!clipboardAvailable) continue;
+            auto& control=controls[i];
             auto body=CCNode::create();body->setContentSize({size,size});
-            auto art=CCDrawNode::create();body->addChild(art,1);
-            auto icon=CCDrawNode::create();
-            icon->setScale(.8f);icon->setPosition({size*.1f,size*.1f});body->addChild(icon,2);
-            if (auto base=ButtonSprite::create(" ",20,true,"bigFont.fnt","GJ_button_01.png",20.f,.35f)) {
+            control.art=CCDrawNode::create();body->addChild(control.art,1);
+            if (auto base=ButtonSprite::create(" ",20,true,"bigFont.fnt",i==3?"GJ_button_04.png":"GJ_button_01.png",20.f,.35f)) {
+                control.base=base;
                 auto dimensions=base->getContentSize();
                 base->setScaleX(size/std::max(1.f,dimensions.width));
                 base->setScaleY(size/std::max(1.f,dimensions.height));
                 base->setPosition({size*.5f,size*.5f});body->addChild(base);
-            } else skin::round(art,0,0,size,size,4,0x716d7b,0xffffff,.6f);
-            glyph(icon,int(i));
+            }
             auto button=CCMenuItemSpriteExtra::create(body,this,menu_selector(TriggerValueTools::interact));
             if (!button) return false;
             button->setTag(int(i));button->setID(ids[i]);button->m_scaleMultiplier=.93f;
-            button->setVisible(false);button->setEnabled(false);buttons[i]=Ref<CCMenuItemSpriteExtra>(button);
+            button->setVisible(false);button->setEnabled(false);control.button=Ref<CCMenuItemSpriteExtra>(button);
         }
-        for (auto const& button:buttons) panel->m_buttonMenu->addChild(button.data(),110);
-        schedule(schedule_selector(TriggerValueTools::adjust),.25f);adjust(0);
+        for (auto const& control:controls) if (control.button) panel->m_buttonMenu->addChild(control.button.data(),110);
         return true;
+    }
+    void visit() override {
+        auto now=std::chrono::steady_clock::now();
+        if (now>=nextLayout || measured!=CCDirector::get()->getWinSize() || revision!=picker::appearance::dockRevision) {
+            nextLayout=now+std::chrono::milliseconds(420);adjust();
+        }
+        CCNode::visit();
+    }
+    static void scanScene(CCNode* node,LevelEditorLayer* level,unsigned depth) {
+        if (!node || !depth || !node->isVisible() || node==level->m_objectLayer) return;
+        if (auto panel=typeinfo_cast<SetupTriggerPopup*>(node)) {install(panel);return;}
+        if (typeinfo_cast<CCMenu*>(node)) return;
+        for (auto child:node->getChildrenExt()) scanScene(child,level,depth-1);
     }
 public:
     static void install(SetupTriggerPopup* panel) {
-        if (!panel || !panel->m_mainLayer || !panel->m_buttonMenu || panel->m_mainLayer->getChildByID(id) ||
-            !selection(panel).type || nativeActions(panel->m_buttonMenu)==7) return;
+        if (!panel || !panel->m_mainLayer || !panel->m_buttonMenu) return;
+        if (auto existing=typeinfo_cast<TriggerValueTools*>(panel->m_mainLayer->getChildByID(id))) {existing->adjust();return;}
+        if (panel->m_mainLayer->getChildByID(id)) return;
+        keepOneNinKazButton(panel);
+        auto values=selection(panel).type && nativeActions(panel->m_buttonMenu)!=7;
+        auto test=probeTarget(panel)!=nullptr;
+        if (!values && !test) return;
         auto node=new TriggerValueTools;
-        if (!node->init(panel)) {delete node;return;}
-        node->setID(id);panel->m_mainLayer->addChild(node);node->release();
+        if (!node->init(panel,values,test)) {delete node;return;}
+        node->setID(id);panel->m_mainLayer->addChild(node);node->adjust();node->release();
+    }
+    static void findInEditor(EditorUI* ui) {
+        if (!editorAlive(ui)) return;
+        scanScene(CCDirector::get()->getRunningScene(),ui->m_editorLayer,6);
     }
 };
 }
+
+class $modify(EditorToolsTriggerConstruction,SetupTriggerPopup) {
+    bool init(EffectGameObject* object,CCArray* objects,float width,float height,int background,float offset) {
+        if (!SetupTriggerPopup::init(object,objects,width,height,background,offset)) return false;
+        // Unlike the virtual Show entry, the trigger constructor is not shared
+        // with SetTextPopup. Wait until the derived popup finishes building.
+        auto level=LevelEditorLayer::get();
+        if (level && editorAlive(level->m_editorUI)) {
+            Loader::get()->queueInMainThread([panel=Ref<SetupTriggerPopup>(static_cast<SetupTriggerPopup*>(this)),
+                editor=WeakRef<LevelEditorLayer>(level)] {
+                auto current=editor.lock();
+                if (!current || current.data()!=LevelEditorLayer::get() || !editorAlive(current->m_editorUI) ||
+                    !panel->isVisible()) return;
+                for (auto p=panel->getParent();p;p=p->getParent())
+                    if (p==CCDirector::get()->getRunningScene()) {TriggerValueTools::install(panel.data());return;}
+            });
+        }
+        return true;
+    }
+};

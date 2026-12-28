@@ -1,4 +1,4 @@
-# Editor Tools 4.1.1
+# Editor Tools 4.2.0
 
 An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or the workspace icon. Pin your most-used tools for quick access and press **?** for in-game guides.
 
@@ -36,10 +36,13 @@ An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or t
 - **Physics:** Simulate falls, rebounds, friction, ramps, rotation and optional tipping. Turn the simulated path into native triggers; it is not a live physics engine.
 - **Beat markers and animation templates:** View the waveform of the local song, add BPM guides, snap new poses to beats, and reuse named takes. **Spectrum generator (BETA)** previews eight bands and exports short sections to native move triggers.
 - **Trigger inspector and isolated tests:** See which triggers fired, filter by name, ID or group, and jump to the event. Test a single trigger with pause, resume and stop.
+- **Trigger clipboard:** Copy, paste or reset settings directly in supported dialogs. The controls refresh in place and preserve groups, targets and activation wiring.
 - **Playtest and music controls:** Preview triggers without a visible player, seek in classic levels, use the free camera, or pause editor music separately.
 
 ### Installation and upgrades
 
 This release targets **Geometry Dash 2.2091** on **Windows x64 (Geode 6.1.0+)** and **Android ARM64 (Geode 6.2.0+)**. On Android the art converter uses Raster, and direct media import accepts PNG and JPEG. The Windows desktop eyedropper, OpenVector, and direct GIF/video import are Windows-only. The Geode 5 build stays on 3.0.0.
+
+Choose from five icon families in **Iconos** or tune individual controls in **Botones rápidos**. The pause menu opens bilingual credits and links to newer stable GitHub releases. Update checks and one-time popups can be disabled independently.
 
 The mod uses **`akiomae.editor-tools`**. If upgrading from 2.x, remove the old `akiomae.color-picker` package **without deleting its saved data**. On first launch, Editor Tools copies missing settings, palettes, templates, local placements and imported media without modifying the old save folder.

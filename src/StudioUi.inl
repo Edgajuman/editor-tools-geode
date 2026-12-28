@@ -20,6 +20,23 @@ constexpr std::array<char const*,24> quick {"quick-colors","quick-optimize","qui
 constexpr std::array<unsigned,24> hues {skin::lavender,0xaabffa,skin::mint,0xf8bd90,0xf2acd6,
     0xd2b4ff,0x7bead0,0xf9bd87,0xaec2ff,0x7fe9c8,0xf6bd75,0xf2acd6,0x95baff,0x7bead0,0x83d9c5,0xeab2de,0xf9af85,
     0xf8ce98,0xa9f8db,0xcbb4ff,0x98d9fa,0xf7b8ed,0xc7a4ff,0x9debe1};
+struct QuickControl {char const* id;char const* title;G icon;bool native=false;};
+constexpr std::array extraControls{
+    QuickControl{"level-preview-play","Playtest de triggers",G::Preview,true}, QuickControl{"level-preview-stop","Detener playtest",G::Stop,true},
+    QuickControl{"start-pos-preview","Playtest desde Start Pos",G::Preview,true}, QuickControl{"music-pause","Pausar música",G::Pause,true},
+    QuickControl{"camera-lock","Cámara libre",G::Lock}, QuickControl{"camera-zoom-out","Alejar cámara",G::ZoomOut},
+    QuickControl{"camera-zoom-in","Acercar cámara",G::ZoomIn}, QuickControl{"capture-pose","Capturar pose",G::Record},
+    QuickControl{"trigger-inspector","Inspector en playtest",G::Inspect},
+    QuickControl{"group-bundle","Agrupar grupos",G::Layers,true}, QuickControl{"ungroup-bundle","Desagrupar grupos",G::PackY,true},
+    QuickControl{"detach-selected-groups","Quitar enlace de la selección",G::Detach,true},
+    QuickControl{picker::appearance::triggerProbe,"Probar este trigger",G::Eye,true},
+    QuickControl{picker::appearance::triggerCopy,"Copiar valores del trigger",G::Copy,true},
+    QuickControl{picker::appearance::triggerPaste,"Pegar valores del trigger",G::Paste,true},
+    QuickControl{picker::appearance::triggerReset,"Restablecer valores del trigger",G::Reset,true},
+    QuickControl{picker::appearance::frameEye,"Visibilidad de Single Frame",G::Eye},
+    QuickControl{picker::appearance::creditsButton,"Editor Tools en pausa",G::Credits,true},
+    QuickControl{picker::appearance::updateButton,"Actualización en pausa",G::Update,true}
+};
 void open(Tool tool);
 void openGuide(GuidePage page,std::optional<Tool> back={});
 bool toggleHub();
@@ -62,8 +79,9 @@ protected:
             art=CCDrawNode::create();art->setID("akiomae.editor-tools/chip-glyph");face->addChild(art,2);
         }
         item.text->setVisible(false);
-        item.item->m_animationEnabled=false;
-        art->clear();
+        item.item->m_animationEnabled=true;
+        item.item->m_scaleMultiplier=.94f;
+        glyphs::clear(art);
         glyphs::paint(art,icon,{item.w*.5f,item.h*.5f},std::min(item.w,item.h)*.65f,
             ccc4f(.96f,.93f,1.f,1.f),skin::ink(tint));
     }
@@ -781,7 +799,7 @@ class PanelAppearanceSettings final : public WorkspacePopup {
     int minimum(unsigned i) const {return page?10:i<2?15:0;}
     void drawSample(unsigned i,int amount) {
         namespace a=picker::appearance;
-        auto d=demos[i];d->clear();
+        auto d=demos[i];glyphs::clear(d);
         auto holder=previews[i];holder->removeAllChildrenWithCleanup(true);
         for (int x=0;x<8;++x) for (int y=0;y<3;++y) {
             CCPoint p[]{{x*10.f,y*7.f},{x*10.f+10,y*7.f},{x*10.f+10,y*7.f+7},{x*10.f,y*7.f+7}};
@@ -949,19 +967,35 @@ class DockAppearance final : public WorkspacePopup {
     CCLabelTTF *caption=nullptr,*amount=nullptr;
     Slider *opacity=nullptr,*borderOpacity=nullptr;
     CCLabelTTF* borderAmount=nullptr;
-    Chip background,icon,border;
-    std::string_view id() const {return index<0?home:quick[index];}
+    Chip background,icon,border,visibility;
+    std::array<Chip,4> filters{};
+    unsigned filter=0;
+    static constexpr int count=int(names.size()+extraControls.size())+1;
+    static constexpr std::array filterBounds{
+        -1,int(names.size()),int(names.size())+12,int(names.size())+16,count-1};
+    QuickControl choice() const {
+        if (index<0) return {home,"Abrir Editor Tools",G::Workspace};
+        if (index<int(names.size())) return {quick[index],names[index],toolGlyphs[index]};
+        return extraControls[index-int(names.size())];
+    }
+    std::string_view id() const {return choice().id;}
     void refresh(bool slider=true) {
         auto style=picker::appearance::dockStyle(id());
-        auto alpha=style.opacity/100.f;
-        demo->clear();
+        auto alpha=style.visible?style.opacity/100.f:.2f;
+        auto control=choice();
+        glyphs::clear(demo);
         skin::round(demo,0,0,120,57,9,0x305483,0x58749b,.6f,1.f,false);
-        glyphs::rounded(demo,{60,28.5f},39,39,8,skin::ink(style.background,alpha),skin::ink(style.border,style.borderOpacity/100.f),.65f);
-        glyphs::paint(demo,index<0?G::Workspace:toolGlyphs[index],{60,28.5f},24,
+        auto fill=control.native && style.background==picker::appearance::DockStyle{}.background?0x557047u:style.background;
+        glyphs::rounded(demo,{60,28.5f},39,39,8,skin::ink(fill,alpha),skin::ink(style.border,style.borderOpacity/100.f),.65f);
+        glyphs::paint(demo,control.icon,{60,28.5f},24,
             skin::ink(style.ink,alpha),skin::ink(style.ink,alpha));
-        bounded(caption,index<0?"Abrir Editor Tools":names[index],235);
+        bounded(caption,control.title,235);
+        visibility.text->setString(style.visible?"Visible":"Oculto");
+        paint(visibility,style.visible?0x284742:skin::button,skin::bright,style.visible);
         amount->setString(fmt::format("{}%",style.opacity).c_str());
         borderAmount->setString(fmt::format("{}%",style.borderOpacity).c_str());
+        for (unsigned i=0;i<filters.size();++i)
+            paint(filters[i],i==filter?0x493268:skin::button,skin::bright,i==filter);
         paint(background,style.background,0xffffff,true);paint(icon,style.ink,0x131024,true);
         paint(border,style.border,0x131024,true);
         if (slider) {opacity->setValue((style.opacity-10)/90.f);borderOpacity->setValue(style.borderOpacity/100.f);}
@@ -972,8 +1006,18 @@ class DockAppearance final : public WorkspacePopup {
     }
     void choose(CCObject* sender) {
         auto step=static_cast<CCNode*>(sender)->getTag();
-        index=(index+1+step+int(names.size())+1)%(int(names.size())+1)-1;
+        auto from=filterBounds[filter],to=filterBounds[filter+1],span=to-from;
+        index=from+(index-from+step+span)%span;
         refresh();
+    }
+    void selectFilter(CCObject* sender) {
+        filter=static_cast<unsigned>(static_cast<CCNode*>(sender)->getTag());
+        if (filter>=filters.size()) filter=0;
+        index=filterBounds[filter];refresh();
+    }
+    void toggleVisible(CCObject*) {
+        auto style=picker::appearance::dockStyle(id());style.visible=!style.visible;
+        picker::appearance::setDockStyle(id(),style);refresh();
     }
     void changed(CCObject*) {
         auto style=picker::appearance::dockStyle(id());
@@ -997,7 +1041,12 @@ class DockAppearance final : public WorkspacePopup {
         p->show();
     }
     bool init() override {
-        if (!surface(365,268,"Botones rápidos","COLORES Y OPACIDAD POR BOTÓN",skin::mint)) return false;
+        if (!surface(365,292,"Botones rápidos","COLORES, BORDES Y VISIBILIDAD POR BOTÓN",skin::mint)) return false;
+        constexpr std::array groups{"Accesos","Lienzo","Triggers","Pausa / Frames"};
+        for (unsigned i=0;i<filters.size();++i) {
+            filters[i]=chip(groups[i],51.f+i*87.f,219,81,21,menu_selector(DockAppearance::selectFilter));
+            filters[i].item->setTag(int(i));
+        }
         chip("‹",33,188,23,22,menu_selector(DockAppearance::choose)).item->setTag(-1);
         chip("›",332,188,23,22,menu_selector(DockAppearance::choose)).item->setTag(1);
         caption=label("",182,188,12,skin::bright);
@@ -1010,10 +1059,11 @@ class DockAppearance final : public WorkspacePopup {
         opacity->setPosition({182,93});opacity->setLiveDragging(true);m_mainLayer->addChild(opacity,2);
         borderOpacity->setPosition({182,64});borderOpacity->setLiveDragging(true);m_mainLayer->addChild(borderOpacity,2);
         amount=label("",323,93,9,skin::mint);borderAmount=label("",323,64,9,skin::mint);
-        background=chip("Fondo",56,27,76,21,menu_selector(DockAppearance::color));background.item->setTag(0);
-        icon=chip("Icono",139,27,76,21,menu_selector(DockAppearance::color));icon.item->setTag(1);
-        border=chip("Borde",222,27,76,21,menu_selector(DockAppearance::color));border.item->setTag(2);
-        chip("Restaurar",306,27,76,21,menu_selector(DockAppearance::reset));
+        background=chip("Fondo",48,27,57,21,menu_selector(DockAppearance::color));background.item->setTag(0);
+        icon=chip("Icono",111,27,57,21,menu_selector(DockAppearance::color));icon.item->setTag(1);
+        border=chip("Borde",174,27,57,21,menu_selector(DockAppearance::color));border.item->setTag(2);
+        visibility=chip("Visible",241,27,61,21,menu_selector(DockAppearance::toggleVisible));
+        chip("Restaurar",313,27,70,21,menu_selector(DockAppearance::reset));
         refresh();return true;
     }
 public:
@@ -1022,6 +1072,52 @@ public:
         if (!p->init()) {delete p;return;}
         p->autorelease();p->activate();
     }
+};
+
+class IconSettings final : public WorkspacePopup {
+    std::array<Chip,picker::appearance::iconNames.size()> choices{};
+    Chip checks,popups;
+    void refresh() {
+        namespace a=picker::appearance;
+        for (unsigned i=0;i<choices.size();++i)
+            paint(choices[i],a::iconStyle()==int(i)?0x493268:skin::button,skin::bright,a::iconStyle()==int(i));
+        checks.text->setString(a::checkForUpdates()?"Buscar actualizaciones: sí":"Buscar actualizaciones: no");
+        popups.text->setString(a::updatePopups()?"Aviso al entrar: sí":"Aviso al entrar: no");
+    }
+    void choose(CCObject* sender) {
+        picker::appearance::setIconStyle(static_cast<CCNode*>(sender)->getTag());refresh();
+    }
+    void toggle(CCObject* sender) {
+        namespace a=picker::appearance;
+        auto search=static_cast<CCNode*>(sender)->getTag()==0;
+        auto& option=search?a::checkForUpdates():a::updatePopups();option=!option;
+        Mod::get()->setSavedValue(search?"check-release-updates":"show-release-popups",option);refresh();
+    }
+    bool init() override {
+        if (!surface(536,252,"Iconos","CINCO DISEÑOS  /  VISTA PREVIA A TAMAÑO DE BOTÓN",skin::mint)) return false;
+        constexpr auto labels=picker::appearance::iconNames;
+        constexpr std::array palette{0xc7a9ffu,0x8fdcefu,0x98efd2u,0xf5c799u,0x9ab6ffu};
+        constexpr std::array examples{G::Eye,G::ThreeD,G::Copy};
+        for (unsigned i=0;i<labels.size();++i) {
+            auto x=62.f+103.f*i;
+            skin::round(m_background,x-46,77,92,103,9,skin::panel,skin::border,.45f);
+            auto draw=CCDrawNode::create();m_mainLayer->addChild(draw);
+            draw->drawSegment({x-24,173},{x+24,173},.7f,skin::ink(palette[i],.80f));
+            for (unsigned k=0;k<examples.size();++k) {
+                CCPoint slot{x-28.f+28.f*k,142};
+                glyphs::rounded(draw,slot,24,27,5,skin::ink(0x242037),skin::ink(palette[i],.28f),.45f);
+                glyphs::paint(draw,examples[k],slot,17,skin::ink(skin::bright),skin::ink(palette[i]),int(i));
+            }
+            choices[i]=chip(labels[i],x,100,80,23,menu_selector(IconSettings::choose));
+            choices[i].item->setTag(int(i));
+        }
+        checks=chip("",189,52,182,22,menu_selector(IconSettings::toggle));checks.item->setTag(0);
+        popups=chip("",375,52,173,22,menu_selector(IconSettings::toggle));popups.item->setTag(1);
+        label("El botón de pausa sigue disponible si solo ocultas el aviso.",25,25,8.2f,skin::dim,true);
+        refresh();return true;
+    }
+public:
+    static void open() {auto p=new IconSettings;if (!p->init()) {delete p;return;}p->autorelease();p->activate();}
 };
 
 class ObjectExchangePanel final : public WorkspacePopup {
@@ -1102,6 +1198,7 @@ class Hub final : public WorkspacePopup {
     void appearance(CCObject*) {onClose(nullptr);PanelAppearanceSettings::open();}
     void dockStyle(CCObject*) {onClose(nullptr);DockAppearance::open();}
     void nativeKeys(CCObject*) {onClose(nullptr);shortcuts::NativeShortcutList::open();}
+    void icons(CCObject*) {onClose(nullptr);IconSettings::open();}
     void choose(CCObject* sender) {
         auto index=static_cast<CCNode*>(sender)->getTag();
         onClose(nullptr);
@@ -1123,17 +1220,18 @@ class Hub final : public WorkspacePopup {
     bool init() override {
         if (!surface(500,327,"Editor Tools","ESTUDIO CREATIVO   /   ATAJOS CONFIGURABLES",skin::lavender)) return false;
         help(GuidePage::Start);
-        chip("Ajustes",394,294,67,22,menu_selector(Hub::appearance));
-        chip("Botones rápidos",307,294,99,22,menu_selector(Hub::dockStyle));
-        chip("Atajos nativos",204,294,86,22,menu_selector(Hub::nativeKeys));
+        chip("Ajustes",260,262,62,20,menu_selector(Hub::appearance));
+        chip("Iconos",328,262,59,20,menu_selector(Hub::icons));
+        chip("Botones rápidos",162,262,110,20,menu_selector(Hub::dockStyle));
+        chip("Atajos nativos",61,262,86,20,menu_selector(Hub::nativeKeys));
         constexpr std::array labels {"Edicion y animacion","Patrones y guias","Herramientas extra","Produccion"};
         for (std::size_t i=0;i<tabs.size();++i) {
-            tabs[i]=chip(labels[i],83.f+111.f*float(i),254,108,23,menu_selector(Hub::tab));
+            tabs[i]=chip(labels[i],83.f+111.f*float(i),235,108,21,menu_selector(Hub::tab));
             tabs[i].item->setTag(int(i));
         }
         for (std::size_t i=0;i<rows.size();++i) {
             auto& row=rows[i];
-            auto y=217.f-27.5f*float(i);
+            auto y=205.f-25.5f*float(i);
             row.backdrop=CCDrawNode::create();
             m_background->addChild(row.backdrop);
             skin::round(row.backdrop,12,y-12.5f,476,25,6,skin::panel,skin::border,.4f);

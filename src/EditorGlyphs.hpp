@@ -4,37 +4,82 @@
 #include <cmath>
 #include <initializer_list>
 #include <numbers>
+#include "PanelAppearance.hpp"
 
 namespace picker::glyphs {
 using namespace geode::prelude;
 enum class Icon { Dropper, Optimize, Keyframe, Physics, Object, Pattern, Rhythm, Inspect, Template, Bend,
     Ribbon, Reference, PackX, Batch, Onion, Layers, PackY, Workspace, Lock, Unlock, Play, Pause, Stop,
-    Previous, Next, Gear, ZoomIn, ZoomOut, Record, Preview, Eye, Remove, Detach, ThreeD };
+    Previous, Next, Gear, ZoomIn, ZoomOut, Record, Preview, Eye, Remove, Detach, ThreeD,
+    EyeOff, Copy, Paste, Reset, Update, Link, Credits };
 
-inline void paint(CCDrawNode* art,Icon icon,CCPoint center,float size,ccColor4F ink,ccColor4F accent) {
+inline constexpr auto atlasLayer="akiomae.editor-tools/svg-glyph-layer";
+inline void clear(CCDrawNode* art) {
+    art->clear();
+    if (auto group=art->getChildByID(atlasLayer)) group->removeFromParentAndCleanup(true);
+}
+inline bool paintAtlas(CCDrawNode* art,Icon icon,CCPoint center,float size,ccColor4F ink,ccColor4F accent,int style) {
+    static const std::array files{"editor-icons-outline.png"_spr,"editor-icons-duotone.png"_spr,
+        "editor-icons-solid.png"_spr,"editor-icons-technical.png"_spr};
+    if (style<=0 || style>int(files.size())) return false;
+    auto cache=CCTextureCache::sharedTextureCache();
+    auto create=[&](char const* file,ccColor4F tint)->CCSprite* {
+        auto texture=cache->addImage(file,false);
+        if (!texture) return nullptr;
+        constexpr unsigned cols=8,rows=(unsigned(Icon::Credits)+cols)/cols;
+        auto dimensions=texture->getContentSize();
+        auto w=dimensions.width/float(cols),h=dimensions.height/float(rows);
+        if (w<=0 || h<=0) return nullptr;
+        auto i=unsigned(icon);
+        auto sprite=CCSprite::createWithTexture(texture,{float(i%cols)*w,float(i/cols)*h,w,h});
+        if (!sprite) return nullptr;
+        auto byte=[](float value){return static_cast<GLubyte>(std::lround(255.f*std::clamp(value,0.f,1.f)));};
+        sprite->setPosition(center);sprite->setScale(size*1.09f/std::max(w,h));
+        sprite->setColor(ccc3(byte(tint.r),byte(tint.g),byte(tint.b)));sprite->setOpacity(byte(tint.a));
+        return sprite;
+    };
+    auto main=create(files[style-1],ink);
+    if (!main) return false;
+    auto group=art->getChildByID(atlasLayer);
+    if (!group) {group=CCNode::create();group->setID(atlasLayer);art->addChild(group,1);}
+    if (style==2) if (auto secondary=create("editor-icons-duotone-accent.png"_spr,accent)) group->addChild(secondary);
+    group->addChild(main);
+    return true;
+}
+
+inline void paint(CCDrawNode* art,Icon icon,CCPoint center,float size,ccColor4F ink,ccColor4F accent,int style=-1) {
+    if (style<0) style=appearance::iconStyle();
+    if (paintAtlas(art,icon,center,size,ink,accent,style)) return;
+    auto shade=ccc4f(.05f,.035f,.09f,ink.a*.90f);
     auto p=[&](float x,float y) {return CCPoint{center.x+x*size,center.y+y*size};};
     auto line=[&](float x,float y,float a,float b,float sw=.061f) {
-        art->drawSegment(p(x,y),p(a,b),size*sw*.5f,ink);
+        auto from=p(x,y),to=p(a,b);
+        if (style==2) art->drawSegment(from,to,size*(sw*.65f+.035f),shade);
+        art->drawSegment(from,to,size*sw*(style==0?.5f:style==1?.85f:.69f),ink);
     };
     auto trace=[&](std::initializer_list<CCPoint> verts) {
         if (verts.size()<2) return;
         for (auto a=verts.begin(),b=a+1;b!=verts.end();++a,++b) line(a->x,a->y,b->x,b->y);
     };
-    auto dot=[&](float x,float y,float radius=.09f) {art->drawDot(p(x,y),size*radius,accent);};
+    auto dot=[&](float x,float y,float radius=.09f) {
+        if (style==2) art->drawDot(p(x,y),size*(radius+.026f),shade);
+        art->drawDot(p(x,y),size*(style==1?radius*1.12f:radius),accent);
+    };
     auto rect=[&](float x,float y,float w,float h) {trace({{x,y},{x+w,y},{x+w,y+h},{x,y+h},{x,y}});};
     auto fill=[&](std::initializer_list<CCPoint> vertices,ccColor4F color) {
         CCPoint shape[40];
         if (vertices.size()>40) return;
         unsigned i=0;
         for (auto q:vertices) shape[i++]=p(q.x,q.y);
-        art->drawPolygon(shape,i,color,0,color);
+        art->drawPolygon(shape,i,color,style==2?size*.028f:0.f,shade);
     };
     auto ring=[&](float x,float y,float radius,ccColor4F color,float width=.055f) {
         auto angle=0.f;
         auto at=[&](float a){return p(x+radius*std::cos(a),y+radius*std::sin(a));};
         for (unsigned i=0;i<20;++i) {
             auto next=std::numbers::pi_v<float>*float(i+1)/10.f;
-            art->drawSegment(at(angle),at(next),size*width*.5f,color);
+            if (style==2) art->drawSegment(at(angle),at(next),size*(width*.65f+.035f),shade);
+            art->drawSegment(at(angle),at(next),size*width*(style==0?.5f:.78f),color);
             angle=next;
         }
     };
@@ -95,9 +140,40 @@ inline void paint(CCDrawNode* art,Icon icon,CCPoint center,float size,ccColor4F 
             line(-.21f,.07f,.07f,.07f);if (icon==Icon::ZoomIn) line(-.07f,-.07f,-.07f,.21f);break;
         case Icon::Record: ring(0,0,.34f,ink);dot(0,0,.19f);break;
         case Icon::Preview: rect(-.40f,-.32f,.80f,.64f);fill({{-.12f,-.19f},{.22f,0},{-.12f,.19f}},accent);break;
-        case Icon::Eye:
-            trace({{-.46f,0},{-.28f,.18f},{0,.25f},{.28f,.18f},{.46f,0},{.28f,-.18f},{0,-.25f},{-.28f,-.18f},{-.46f,0}});
-            dot(0,0,.115f);break;
+        case Icon::Eye: case Icon::EyeOff:
+            if (style==0) trace({{-.46f,0},{-.28f,.18f},{0,.25f},{.28f,.18f},{.46f,0},{.28f,-.18f},{0,-.25f},{-.28f,-.18f},{-.46f,0}});
+            else {
+                // Smooth, symmetric vector outline matching the eye SVG source.
+                for (float direction:{-1.f,1.f}) for (int i=0;i<12;++i) {
+                    auto a=i/12.f,b=(i+1)/12.f;
+                    line(.9f*a-.45f,direction*.29f*std::sin(a*std::numbers::pi_v<float>),
+                         .9f*b-.45f,direction*.29f*std::sin(b*std::numbers::pi_v<float>),.07f);
+                }
+            }
+            dot(0,0,.115f);
+            if (icon==Icon::EyeOff) {art->drawSegment(p(-.35f,-.35f),p(.35f,.35f),size*.076f,shade);line(-.35f,-.35f,.35f,.35f,.075f);}
+            break;
+        case Icon::Copy:
+            trace({{-.37f,-.23f},{-.37f,.37f},{.19f,.37f},{.19f,.23f}});
+            rect(-.18f,-.37f,.56f,.60f);line(-.05f,-.03f,.24f,-.03f);line(-.05f,-.17f,.13f,-.17f);break;
+        case Icon::Paste:
+            trace({{-.18f,.28f},{-.34f,.28f},{-.34f,-.38f},{.34f,-.38f},{.34f,.28f},{.18f,.28f}});
+            rect(-.18f,.20f,.36f,.20f);line(-.16f,-.04f,.16f,-.04f);line(-.16f,-.19f,.16f,-.19f);break;
+        case Icon::Reset:
+            for (int i=0;i<20;++i) {
+                auto a=.72f+i*.264f,b=a+.264f;
+                line(.33f*std::cos(a),.33f*std::sin(a),.33f*std::cos(b),.33f*std::sin(b),.07f);
+            }
+            trace({{.04f,.19f},{.35f,.17f},{.34f,.43f}});break;
+        case Icon::Update:
+            line(0,.39f,0,-.13f,.10f);trace({{-.22f,.07f},{0,-.17f},{.22f,.07f}});
+            trace({{-.39f,-.15f},{-.39f,-.36f},{.39f,-.36f},{.39f,-.15f}});dot(.35f,.34f,.075f);break;
+        case Icon::Link:
+            trace({{.04f,.36f},{.37f,.36f},{.37f,.03f}});line(.37f,.36f,-.04f,-.06f,.075f);
+            trace({{-.08f,.24f},{-.36f,.24f},{-.36f,-.34f},{.24f,-.34f},{.24f,-.06f}});break;
+        case Icon::Credits:
+            ring(0,.17f,.154f,ink,.072f);trace({{-.34f,-.31f},{-.24f,-.13f},{.24f,-.13f},{.34f,-.31f}});
+            dot(-.33f,.15f,.072f);dot(.33f,.15f,.072f);break;
         case Icon::Remove:
             trace({{-.28f,.20f},{-.22f,-.36f},{.22f,-.36f},{.28f,.20f}});
             line(-.35f,.26f,.35f,.26f);line(-.12f,.38f,.12f,.38f);line(0,.12f,0,-.22f);break;

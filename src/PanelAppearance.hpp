@@ -7,6 +7,13 @@
 
 namespace picker::appearance {
 inline constexpr auto dockHome="akiomae.editor-tools/open";
+inline constexpr auto triggerProbe="akiomae.editor-tools/trigger-test";
+inline constexpr auto triggerCopy="akiomae.editor-tools/trigger-value-copy";
+inline constexpr auto triggerPaste="akiomae.editor-tools/trigger-value-paste";
+inline constexpr auto triggerReset="akiomae.editor-tools/trigger-value-default";
+inline constexpr auto frameEye="single-frame-eye";
+inline constexpr auto updateButton="release-update";
+inline constexpr auto creditsButton="editor-credits";
 struct Outline {unsigned color=0xbf9aff;int opacity=100;};
 enum class Stroke { Panel, Button, Success, Control };
 inline Outline defaultOutline(Stroke scope) {return {scope==Stroke::Panel?0x37304bu:0xbf9affu,100};}
@@ -25,7 +32,7 @@ inline void setOutline(Stroke scope,Outline value) {
     auto key=fmt::format("theme-outline/{}",i);auto mod=geode::Mod::get();
     mod->setSavedValue(key+"/color",value.color);mod->setSavedValue(key+"/opacity",value.opacity);
 }
-struct DockStyle {unsigned background=0x211c36,ink=0xeae3ff;int opacity=100;unsigned border=0xbf9aff;int borderOpacity=100;};
+struct DockStyle {unsigned background=0x211c36,ink=0xeae3ff;int opacity=100;unsigned border=0xbf9aff;int borderOpacity=100;bool visible=true;};
 inline auto& dockStyles() {static std::map<std::string,DockStyle,std::less<>> values;return values;}
 inline DockStyle dockStyle(std::string_view id) {
     auto& styles=dockStyles();
@@ -36,7 +43,8 @@ inline DockStyle dockStyle(std::string_view id) {
         mod->getSavedValue<unsigned>(key+"/ink",0xeae3ff)&0xffffff,
         std::clamp(mod->getSavedValue<int>(key+"/opacity",100),10,100),
         mod->getSavedValue<unsigned>(key+"/border",0xbf9aff)&0xffffff,
-        std::clamp(mod->getSavedValue<int>(key+"/border-opacity",100),0,100)};
+        std::clamp(mod->getSavedValue<int>(key+"/border-opacity",100),0,100),
+        mod->getSavedValue<bool>(key+"/visible",true)};
     styles.emplace(std::string(id),style);return style;
 }
 inline unsigned dockRevision=0;
@@ -48,6 +56,32 @@ inline void setDockStyle(std::string_view id,DockStyle style) {
     geode::Mod::get()->setSavedValue(key+"/opacity",style.opacity);
     geode::Mod::get()->setSavedValue(key+"/border",style.border);
     geode::Mod::get()->setSavedValue(key+"/border-opacity",style.borderOpacity);
+    geode::Mod::get()->setSavedValue(key+"/visible",style.visible);
+}
+inline constexpr std::array iconNames{"Clásico","Contorno","Duotono","Sólido","Técnico"};
+inline int& iconStyle() {
+    static auto style=std::clamp(geode::Mod::get()->getSavedValue<int>("editor-icon-style",0),0,int(iconNames.size())-1);
+    return style;
+}
+inline void setIconStyle(int style) {
+    iconStyle()=std::clamp(style,0,int(iconNames.size())-1);++dockRevision;
+    geode::Mod::get()->setSavedValue("editor-icon-style",iconStyle());
+}
+inline bool& framePanelsHidden() {
+    static auto hidden=geode::Mod::get()->getSavedValue<bool>("single-frame-panels-hidden",false);
+    return hidden;
+}
+inline void setFramePanelsHidden(bool hidden) {
+    framePanelsHidden()=hidden;
+    geode::Mod::get()->setSavedValue("single-frame-panels-hidden",hidden);
+}
+inline bool& checkForUpdates() {
+    static auto enabled=geode::Mod::get()->getSavedValue<bool>("check-release-updates",true);
+    return enabled;
+}
+inline bool& updatePopups() {
+    static auto enabled=geode::Mod::get()->getSavedValue<bool>("show-release-popups",true);
+    return enabled;
 }
 inline constexpr std::array<unsigned,7> defaultColors{0x151221,0x302640,0x95EBDD,0x201A30,0x141726,0x000000,0xffffff};
 inline constexpr std::array controls{"level-preview-play","level-preview-stop","camera-lock","camera-zoom-out",

@@ -3,11 +3,11 @@ class EditorToolsDock final : public CCNode {
     using Transport=picker::studio::Transport;
     using Recorder=picker::studio::Recorder;
     struct Button { CCMenuItemSpriteExtra* item=nullptr; CCDrawNode* art=nullptr; CCSprite* native=nullptr; };
-    enum Icon { Logo=int(tools_ui::names.size()), Lock, Unlock, Pause, Play, Capture, ZoomOut, ZoomIn, PreviewPlay, PreviewStop, Bundle, Unbundle, Detach };
+    enum Icon { Logo=int(tools_ui::names.size()), Lock, Unlock, Pause, Play, Capture, ZoomOut, ZoomIn, PreviewPlay, PreviewStop, Bundle, Unbundle, Detach, Eye, EyeOff };
     EditorUI* m_ui=nullptr;
     CCMenu* m_menu=nullptr;
     Button m_home,m_camera,m_song,m_capture,m_zoomOut,m_zoomIn,m_previewPlay,m_previewStop,m_inspector;
-    Button m_bundle,m_unbundle,m_detach;
+    Button m_bundle,m_unbundle,m_detach,m_frameEye;
     struct StartButton {Button button;WeakRef<StartPosObject> marker;};
     std::vector<StartButton> m_starts;
     std::vector<WeakRef<StartPosObject>> m_markers;
@@ -25,22 +25,23 @@ class EditorToolsDock final : public CCNode {
 
     void draw(Button const& b,int icon,unsigned tint,bool active) {
         auto d=b.art;
-        d->clear();
+        glyphs::clear(d);
         auto id=b.item->getID();
-        bool dock=icon==Logo || std::string_view(id).starts_with("quick-");
-        auto style=dock?picker::appearance::dockStyle(id):picker::appearance::DockStyle{};
+        auto style=picker::appearance::dockStyle(id);
         auto stroke=picker::appearance::outlines()[unsigned(picker::appearance::Stroke::Control)];
         auto alpha=style.opacity/100.f;
         auto press=skin::ink(tint);
+        bool outlined=style.border!=picker::appearance::DockStyle{}.border || style.borderOpacity!=100;
         glyphs::rounded(d,{size*.5f,size*.5f},size,size,6.f,
-            dock?skin::ink(style.background,alpha):active?ccc4f(.26f,.19f,.40f,.99f):ccc4f(.13f,.11f,.21f,.98f),
-            dock?skin::ink(style.border,style.borderOpacity/100.f):skin::ink(stroke.color,stroke.opacity/100.f),.55f);
+            skin::ink(active && style.background==0x211c36?0x423067:style.background,alpha),
+            outlined?skin::ink(style.border,style.borderOpacity/100.f*alpha):skin::ink(stroke.color,stroke.opacity/100.f*alpha),
+            (!outlined || style.borderOpacity)? .55f:0.f);
         using G=glyphs::Icon;
         static constexpr std::array commands {G::Workspace,G::Lock,G::Unlock,G::Pause,G::Play,G::Record,
-            G::ZoomOut,G::ZoomIn,G::Preview,G::Stop,G::Layers,G::PackY,G::Detach};
+            G::ZoomOut,G::ZoomIn,G::Preview,G::Stop,G::Layers,G::PackY,G::Detach,G::Eye,G::EyeOff};
         auto symbol=icon>=Logo?commands[static_cast<std::size_t>(icon-Logo)]:tools_ui::toolGlyphs[static_cast<std::size_t>(icon)];
         glyphs::paint(d,symbol,{size*.5f,size*.5f},15.f,
-            dock?skin::ink(style.ink,alpha):ccc4f(.92f,.89f,1.f,1.f),dock?skin::ink(style.ink,alpha):press);
+            skin::ink(style.ink,alpha),style.ink==0xeae3ff?ccc4f(press.r,press.g,press.b,alpha):skin::ink(style.ink,alpha));
     }
     Button control(char const* id,int icon,unsigned tint,SEL_MenuHandler click,int index=0) {
         auto body=CCNode::create();body->setContentSize({size,size});
@@ -57,7 +58,7 @@ class EditorToolsDock final : public CCNode {
         auto spriteFrame=CCSpriteFrameCache::sharedSpriteFrameCache()->spriteFrameByName(frame);
         draw(button,backup,tint,false);
         if (!spriteFrame) return;
-        button.art->clear();
+        glyphs::clear(button.art);
         if (!button.native) {
             button.native=CCSprite::createWithSpriteFrame(spriteFrame);
             auto body=button.art->getParent();
@@ -66,9 +67,22 @@ class EditorToolsDock final : public CCNode {
         } else button.native->setDisplayFrame(spriteFrame);
         auto s=button.native->getContentSize();
         button.native->setScale(size/std::max({1.f,s.width,s.height}));
+        namespace a=picker::appearance;
+        auto style=a::dockStyle(button.item->getID());
+        if (style.ink!=a::DockStyle{}.ink && !badge) {
+            button.native->setVisible(false);
+            draw(button,backup,tint,false);
+            return;
+        }
+        button.native->setVisible(true);
+        auto normal=backup==Bundle?ccc3(135,244,173):backup==Unbundle?ccc3(255,169,127):backup==Detach?ccc3(249,213,119):ccc3(255,255,255);
+        button.native->setColor(style.background==a::DockStyle{}.background?normal:picker::editor::native(RGB::fromPacked(style.background)));
+        if (style.border!=a::DockStyle{}.border || style.borderOpacity!=100)
+            glyphs::rounded(button.art,{size*.5f,size*.5f},size-2,size-2,6.f,ccc4f(0,0,0,0),
+                skin::ink(style.border,style.borderOpacity/100.f),style.borderOpacity?.55f:0.f);
         if (badge) {
             button.art->drawDot({20.f,4.5f},3.75f,ccc4f(.15f,.08f,.05f,1.f));
-            button.art->drawDot({20.f,4.5f},2.55f,ccc4f(1.f,.70f,.31f,1.f));
+            button.art->drawDot({20.f,4.5f},2.55f,skin::ink(style.ink==a::DockStyle{}.ink?0xffb34f:style.ink));
         }
     }
     static bool shown(CCNode* node) {
@@ -124,10 +138,12 @@ class EditorToolsDock final : public CCNode {
         return out;
     }
     void set(Button const& b,std::optional<CCPoint> p) {
+        auto style=picker::appearance::dockStyle(b.item->getID());
         auto opacity=picker::appearance::controlOpacity(b.item->getID());
+        if (!style.visible) opacity=0;
         if (!opacity) p.reset();
         b.art->setOpacity(static_cast<GLubyte>(opacity*255/100));
-        if (b.native) b.native->setOpacity(static_cast<GLubyte>(opacity*255/100));
+        if (b.native) b.native->setOpacity(static_cast<GLubyte>(opacity*style.opacity*255/10000));
         b.item->setVisible(p.has_value());b.item->setEnabled(p.has_value());
         if (p) { b.item->setPosition(*p);m_occupied.push_back(hit(*p,2)); }
     }
@@ -196,7 +212,8 @@ class EditorToolsDock final : public CCNode {
         set(m_inspector,inspector);
         int pinned=0;
         for (std::size_t i=0;i<m_pin.size();++i) {
-            m_pin[i]=tools_ui::Hub::shown(i) && Mod::get()->getSettingValue<bool>(tools_ui::quick[i]);
+            m_pin[i]=tools_ui::Hub::shown(i) && picker::appearance::dockStyle(tools_ui::quick[i]).visible &&
+                Mod::get()->getSettingValue<bool>(tools_ui::quick[i]);
             if (m_pin[i]) ++pinned;
         }
         m_canExpand=false;
@@ -219,6 +236,12 @@ class EditorToolsDock final : public CCNode {
             if (!home) home=findSlot(anchor,0,85,55);
         }
         set(m_home,home);
+        std::optional<CCPoint> frameEye;
+        if (home && m_home.item->isVisible() && Mod::get()->getSettingValue<bool>("quick-single-frame")) {
+            auto preferred=*home+CCPoint{0,27};
+            frameEye=free(preferred)?std::optional{preferred}:findSlot(preferred,0,18,16);
+        }
+        set(m_frameEye,frameEye);
         if (home) {
             m_homePoint=*home;
             int n=0;
@@ -227,13 +250,23 @@ class EditorToolsDock final : public CCNode {
                 m_slots[i]=p;m_occupied.push_back(hit(p,1));
             }
         }
-        if (record && record->active() && !record->physical && showDock && home) capture=findSlot({home->x,home->y+31},0,21,22);
+        if (record && record->active() && !record->physical && showDock && home)
+            capture=findSlot({home->x-27,home->y+29},0,35,26);
         set(m_capture,capture);
     }
     void step(float dt) {
         if (m_styleRevision!=picker::appearance::dockRevision) {
             m_styleRevision=picker::appearance::dockRevision;
             draw(m_home,Logo,skin::lavender,false);
+            draw(m_zoomOut,ZoomOut,skin::mint,false);draw(m_zoomIn,ZoomIn,skin::mint,false);
+            draw(m_capture,Capture,0xf8bd90,false);draw(m_inspector,7,tools_ui::hues[7],false);
+            draw(m_frameEye,picker::appearance::framePanelsHidden()?EyeOff:Eye,skin::mint,false);
+            original(m_previewStop,"GJ_stopEditorBtn_001.png",PreviewStop,0xf8bd90,true);
+            original(m_bundle,"gj_linkBtn_001.png",Bundle,0x78e4aa);
+            original(m_unbundle,"gj_linkDisableBtn_001.png",Unbundle,0xf9af81);
+            original(m_detach,"gj_linkDisableBtn_001.png",Detach,0xf4c274);
+            for (auto& start:m_starts) original(start.button,"GJ_playEditorBtn_001.png",PreviewPlay,0xf8bd90,true);
+            m_refresh=0.f;
             for (std::size_t i=0;i<m_tools.size();++i)
                 if (m_tools[i].item) draw(m_tools[i],int(i),tools_ui::hues[i],false);
         }
@@ -277,7 +310,8 @@ class EditorToolsDock final : public CCNode {
         std::size_t visible=0;
         auto layer=m_ui->m_editorLayer;
         if (transport && !transport->testing() && !m_ui->m_uiHidden && !m_ui->m_isPaused &&
-            layer->m_objectLayer && picker::appearance::controlOpacity("level-preview-play")) {
+            layer->m_objectLayer && picker::appearance::controlOpacity("level-preview-play") &&
+            picker::appearance::dockStyle("start-pos-preview").visible) {
             m_markers.clear();
             auto list=layer->m_startPosObjects && layer->m_startPosObjects->count()?layer->m_startPosObjects:m_ui->getSelectedObjects();
             auto collect=[&](GameObject* obj) {
@@ -308,6 +342,8 @@ class EditorToolsDock final : public CCNode {
                 }
                 auto& entry=m_starts[visible++];
                 if (entry.marker.lock().data()!=pos) entry.marker=WeakRef<StartPosObject>(pos);
+                if (entry.button.native) entry.button.native->setOpacity(
+                    static_cast<GLubyte>(255*picker::appearance::dockStyle("start-pos-preview").opacity/100));
                 entry.button.item->setPosition(p);entry.button.item->setVisible(true);entry.button.item->setEnabled(true);
             }
         }
@@ -326,6 +362,12 @@ class EditorToolsDock final : public CCNode {
                 Notification::create("No se pudo iniciar desde ese Start Pos.",NotificationIcon::Warning)->show();
     }
     void openHub(CCObject*) {tools_ui::Hub::toggle();}
+    void toggleFrames(CCObject*) {
+        if (!editorAlive(m_ui) || hasNativeEditorPopup(m_ui)) return;
+        namespace a=picker::appearance;
+        a::setFramePanelsHidden(!a::framePanelsHidden());
+        draw(m_frameEye,a::framePanelsHidden()?EyeOff:Eye,skin::mint,false);
+    }
     void inspect(CCObject*) {if (!ChildPopup::isOpen()) tools_ui::InspectorPanel::open();}
     void openQuick(CCObject* sender) {tools_ui::open(static_cast<Tool>(static_cast<CCNode*>(sender)->getTag()));}
     void toggleCamera(CCObject*) {
@@ -386,6 +428,9 @@ public:
         dock->m_menu->setPosition({0,0});
         dock->addChild(dock->m_menu);
         dock->m_home=dock->control("akiomae.editor-tools/open",Logo,skin::lavender,menu_selector(EditorToolsDock::openHub));
+        dock->m_frameEye=dock->control(picker::appearance::frameEye,
+            picker::appearance::framePanelsHidden()?EyeOff:Eye,skin::mint,menu_selector(EditorToolsDock::toggleFrames));
+        dock->m_frameEye.item->setScale(.75f);dock->m_frameEye.item->m_baseScale=.75f;
         dock->m_camera=dock->control("camera-lock",Lock,skin::mint,menu_selector(EditorToolsDock::toggleCamera));
         dock->m_zoomOut=dock->control("camera-zoom-out",ZoomOut,skin::mint,menu_selector(EditorToolsDock::zoom),-1);
         dock->m_zoomIn=dock->control("camera-zoom-in",ZoomIn,skin::mint,menu_selector(EditorToolsDock::zoom),1);

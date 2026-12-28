@@ -3,7 +3,7 @@
   "gd": { "win": "2.2091", "android": "2.2091" },
   "id": "akiomae.editor-tools",
   "name": "Editor Tools",
-  "version": "v4.1.1",
+  "version": "v4.2.0",
   "developer": "Akiomae",
   "description": "A creative Geometry Dash editor toolkit with grid alignment, color tools, SVG art-to-object conversion, optimization, curves, native keyframes, physics, references, trigger inspection and projected 2.5D animation tools.",
   "links": {
@@ -11,7 +11,7 @@
   },
   "tags": ["editor", "utility", "interface"],
   "incompatibilities": { "akiomae.color-picker": { "version": ">=1.0.0", "breaking": true } },
-  "resources": { "files": ["resources/Paimbnails-MIT.txt", "src/vendor/paim/svg/NOTICE.txt"] },
+  "resources": { "files": ["resources/Paimbnails-MIT.txt", "resources/eye-*.png", "resources/editor-icons-*.png", "resources/Editor-Icons-Licenses.txt", "src/vendor/paim/svg/NOTICE.txt"] },
   "settings": {
     "open-picker": {
       "name": "Open Editor Tools",

@@ -119,7 +119,8 @@ class QuickSingleFrame final : public CCNode {
         return out;
     }
     void tick(float) {
-        if (!Mod::get()->getSettingValue<bool>("quick-single-frame") || ChildPopup::isOpen() || PickerPanel::isOpen() || hasNativeEditorPopup(m_ui)) {
+        if (!Mod::get()->getSettingValue<bool>("quick-single-frame") || picker::appearance::framePanelsHidden() ||
+            ChildPopup::isOpen() || PickerPanel::isOpen() || hasNativeEditorPopup(m_ui)) {
             if (isVisible()) {setVisible(false);m_menu->setTouchEnabled(false);}return;
         }
         auto items=selection();
@@ -183,7 +184,6 @@ public:
 class NativeAdjustPreview final : public CCNode {
     struct Item {WeakRef<GameObject> object;ccColor3B color;GLubyte opacity;};
     WeakRef<LevelEditorLayer> m_level;
-    WeakRef<SetupTriggerPopup> m_popup;
     WeakRef<CCNode> m_panel;
     std::vector<Item> m_items;
     GLubyte m_scrim=0;
@@ -210,7 +210,7 @@ class NativeAdjustPreview final : public CCNode {
     bool start(SetupTriggerPopup* popup,LevelEditorLayer* level,bool color,int target) {
         if (!CCNode::init() || !popup->m_mainLayer || !popup->getParent()) return false;
         setID("akiomae.editor-tools/native-adjust-preview");
-        m_popup=WeakRef<SetupTriggerPopup>(popup);m_level=WeakRef<LevelEditorLayer>(level);
+        m_level=WeakRef<LevelEditorLayer>(level);
         m_target=target;m_color=color;m_scrim=popup->getOpacity();
         auto children=popup->m_mainLayer->getChildren();
         CCNode* panel=nullptr;float largest=0;
@@ -235,7 +235,7 @@ class NativeAdjustPreview final : public CCNode {
     }
     void restore() {
         if (!std::exchange(m_active,false)) return;
-        if (auto popup=m_popup.lock()) popup->setOpacity(m_scrim);
+        if (auto popup=typeinfo_cast<SetupTriggerPopup*>(getParent())) popup->setOpacity(m_scrim);
         if (auto panel=m_panel.lock()) panel->setVisible(m_panelWasVisible);
         if (auto level=m_level.lock();level && level.data()==LevelEditorLayer::get())
             for (auto const& prior:m_items) if (auto obj=prior.object.lock();obj && obj->getParent()) {
@@ -257,9 +257,6 @@ public:
         if (!next->start(popup,level,color,target)) {delete next;return nullptr;}
         popup->addChild(next);next->release();return next;
     }
-    static void finish(SetupTriggerPopup* popup) {
-        if (auto state=existing(popup)) {state->restore();state->removeFromParentAndCleanup(true);}
-    }
     void pigment(ccColor3B color) {
         for (auto const& p:m_items) if (auto obj=p.object.lock();obj && obj->getParent()) obj->setColor(color);
     }
@@ -274,8 +271,12 @@ public:
 
 class $modify(EditorToolsNestedAlerts,FLAlertLayer) {
     void show() {
+        auto editor=LevelEditorLayer::get();
+        if (!editor || !editorAlive(editor->m_editorUI)) {FLAlertLayer::show();return;}
+        Ref<FLAlertLayer> keep(this);WeakRef<LevelEditorLayer> level(editor);
         FLAlertLayer::show();
-        raiseEditorAlert(this);
+        auto l=level.lock();
+        if (!l || l.data()!=LevelEditorLayer::get() || !raiseEditorAlert(this)) return;
         applyNativeBackdrop(this);
     }
 };
@@ -311,9 +312,5 @@ class $modify(EditorToolsAlphaPreview,SetupOpacityPopup) {
         SetupOpacityPopup::sliderChanged(sender);
         auto group=m_groupID>0?m_groupID:m_gameObject?m_gameObject->m_targetGroupID:0;
         if (auto preview=NativeAdjustPreview::acquire(this,false,group)) preview->opacity(m_opacity);
-    }
-    void onClose(CCObject* sender) {
-        NativeAdjustPreview::finish(this);
-        SetupOpacityPopup::onClose(sender);
     }
 };
