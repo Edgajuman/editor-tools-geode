@@ -46,6 +46,39 @@ public:
             (rule.part!=sf::Part::Base && test(picker::editor::Part::Detail));
     }
     static bool active(EditorUI* ui) {auto node=from(ui);return node && node->rule.enabled;}
+    static std::vector<int> selectedTypes(EditorUI* ui) {
+        auto selected=ui->getSelectedObjects();
+        std::set<int> ids;
+        for (unsigned i=0;selected && i<selected->count();++i) {
+            auto object=static_cast<GameObject*>(selected->objectAtIndex(i));
+            if (object && object->m_objectID>0) ids.insert(object->m_objectID);
+            if (ids.size()>sf::maxTypes) return {};
+        }
+        return {ids.begin(),ids.end()};
+    }
+    static bool captureColor(LevelEditorLayer* level,sf::Rule& draft,sf::Mode desired) {
+        auto selected=level->m_editorUI->getSelectedObjects();
+        if (!selected || selected->count()!=1) return false;
+        auto object=typeinfo_cast<GameObject*>(selected->objectAtIndex(0));
+        auto part=draft.part==sf::Part::Detail?picker::editor::Part::Detail:picker::editor::Part::Base;
+        auto sprite=picker::editor::spriteFor(object,part);
+        if (!sprite && draft.part==sf::Part::Either) {
+            part=picker::editor::Part::Detail;sprite=picker::editor::spriteFor(object,part);
+        }
+        if (!sprite) return false;
+        if (desired==sf::Mode::HSV) draft.hsv=hsv(sprite);
+        else if (auto value=rgb(level,object,part)) draft.rgb=*value;
+        else return false;
+        draft.mode=desired;
+        return true;
+    }
+    static bool use(EditorUI* ui,sf::Rule rule) {
+        if (!rule.valid()) return false;
+        auto state=ensure(ui);if (!state) return false;
+        rule.enabled=true;state->rule=std::move(rule);prune(ui);
+        return true;
+    }
+    static void disable(EditorUI* ui) {if (auto state=from(ui)) state->rule.enabled=false;}
     static void prune(EditorUI* ui) {
         if (!active(ui)) return;
         auto selected=ui->getSelectedObjects();
@@ -92,11 +125,8 @@ class SelectionFilterPopup final : public WorkspacePopup {
     void onLum(CCObject*) {draft.hsv.addV=!draft.hsv.addV;lum.text->setString(draft.hsv.addV?"V: suma":"V: multiplica");}
     void captureTypes(CCObject*) {
         auto l=level();if (!l) return;
-        auto selected=l->m_editorUI->getSelectedObjects();
-        std::set<int> types;
-        for (unsigned i=0;selected && i<selected->count() && types.size()<128;++i)
-            if (auto obj=typeinfo_cast<GameObject*>(selected->objectAtIndex(i));obj && obj->m_objectID>0) types.insert(obj->m_objectID);
-        if (types.empty()) {status->setString("Selecciona los objetos que quieras usar como tipos.");return;}
+        auto types=SelectionFilterState::selectedTypes(l->m_editorUI);
+        if (types.empty()) {status->setString("Selecciona objetos (hasta 128 tipos distintos).");return;}
         std::string text;
         for (auto type:types) {if (!text.empty()) text+=", ";text+=std::to_string(type);}
         ids->setString(text);
@@ -104,19 +134,9 @@ class SelectionFilterPopup final : public WorkspacePopup {
     }
     void captureColor(CCObject*) {
         auto l=level();if (!l) return;
-        auto selected=l->m_editorUI->getSelectedObjects();
-        if (!selected || selected->count()!=1) {status->setString("Selecciona un solo objeto para tomar su color.");return;}
-        auto object=typeinfo_cast<GameObject*>(selected->objectAtIndex(0));
-        auto p=draft.part==sf::Part::Detail?picker::editor::Part::Detail:picker::editor::Part::Base;
-        auto sprite=picker::editor::spriteFor(object,p);
-        if (!sprite && draft.part==sf::Part::Either) {
-            p=picker::editor::Part::Detail;sprite=picker::editor::spriteFor(object,p);
+        if (!SelectionFilterState::captureColor(l,draft,draft.mode==sf::Mode::HSV?sf::Mode::HSV:sf::Mode::RGB)) {
+            status->setString("Selecciona un solo objeto con color en esa parte.");return;
         }
-        if (!sprite) {status->setString("Ese objeto no tiene color para esa parte.");return;}
-        if (draft.mode==sf::Mode::None) draft.mode=sf::Mode::RGB;
-        if (draft.mode==sf::Mode::HSV) draft.hsv=SelectionFilterState::hsv(sprite);
-        else if (auto rgb=SelectionFilterState::rgb(l,object,p)) draft.rgb=*rgb;
-        else {status->setString("No se pudo leer el color en este momento.");return;}
         sync();status->setString("Color recogido de la selección.");
     }
     void apply(CCObject*) {
@@ -135,13 +155,13 @@ class SelectionFilterPopup final : public WorkspacePopup {
             draft.hsv=*value;
         }
         if (!draft.valid()) {status->setString("Elige uno o más tipos, un color, o ambos.");return;}
-        auto state=SelectionFilterState::ensure(l->m_editorUI);if (!state) return;
-        draft.enabled=true;state->rule=draft;
-        SelectionFilterState::prune(l->m_editorUI);
+        if (!SelectionFilterState::use(l->m_editorUI,draft)) return;
+        draft.enabled=true;
         status->setString("Filtro activo: selección individual, por cuadro y seleccionar todo.");
     }
     void disable(CCObject*) {
-        if (auto l=level()) if (auto state=SelectionFilterState::from(l->m_editorUI)) state->rule.enabled=false;
+        if (auto l=level()) SelectionFilterState::disable(l->m_editorUI);
+        draft.enabled=false;
         status->setString("Filtro desactivado. Puedes volver a aplicarlo.");
     }
     bool init(LevelEditorLayer* l) {

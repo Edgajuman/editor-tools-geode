@@ -739,7 +739,7 @@ class BorderAppearance final : public WorkspacePopup {
     }
     void color(CCObject* sender) {
         auto i=unsigned(static_cast<CCNode*>(sender)->getTag());if (i>=sliders.size()) return;
-        auto popup=geode::ColorPickPopup::create(picker::editor::native(RGB::fromPacked(picker::appearance::outlines()[i].color)));
+        auto popup=UndoColorPicker::create(picker::editor::native(RGB::fromPacked(picker::appearance::outlines()[i].color)));
         if (!popup) return;
         popup->setCallback([self=WeakRef<BorderAppearance>(this),i](ccColor4B const& col) {
             auto border=picker::appearance::outlines()[i];border.color=RGB{col.r,col.g,col.b}.packed();
@@ -768,6 +768,18 @@ class BorderAppearance final : public WorkspacePopup {
             refresh(i,true);
         }
         label("Los botones rápidos tienen su propio borde en Botones rápidos.",22,21,8,skin::dim,true);
+        attachEditorMenuHistory(this,[] {
+            EditorMenuState state;
+            for (auto border:picker::appearance::outlines()) state.insert(state.end(),{double(border.color),double(border.opacity)});
+            return state;
+        },[this](EditorMenuState const& state) {
+            if (state.size()!=sliders.size()*2) return false;
+            for (unsigned i=0;i<sliders.size();++i) {
+                picker::appearance::setOutline(picker::appearance::Stroke(i),{unsigned(state[i*2]),int(state[i*2+1])});
+                refresh(i,true);
+            }
+            refreshAppearance();return true;
+        });
         return true;
     }
 public:
@@ -785,8 +797,7 @@ class PanelAppearanceSettings final : public WorkspacePopup {
     Chip context;
     unsigned page=0;
     int colorSlot=-1;
-    Ref<CCSprite> colorSample;
-    WeakRef<geode::ColorPickPopup> pickerPopup;
+    WeakRef<UndoColorPicker> pickerPopup;
     static constexpr std::array parts{Part::Native,Part::Studio,Part::Scrim};
     static constexpr std::array panelNames{"Paneles del juego","Paneles de Editor Tools","Oscurecimiento exterior","Botón normal","Botón de éxito","Tarjetas"};
     static constexpr std::array panelColors{6,0,5,1,2,3};
@@ -886,23 +897,23 @@ class PanelAppearanceSettings final : public WorkspacePopup {
         if (page) drawSample(unsigned(i),amount);
     }
     void watchColor(float) {
-        if (colorSlot<0 || !colorSample) return;
-        auto c=colorSample->getColor();auto rgb=RGB{c.r,c.g,c.b}.packed();
+        if (colorSlot<0) return;
+        auto picker=pickerPopup.lock();
+        if (!picker || !picker->isRunning()) {colorSlot=-1;return;}
+        if (!picker->canPreview()) return;
+        auto c=picker->preview();auto rgb=RGB{c.r,c.g,c.b}.packed();
         if (picker::appearance::colors()[colorSlot]!=rgb) {picker::appearance::setColor(colorSlot,rgb);refresh();}
-        if (!pickerPopup.lock()) {colorSlot=-1;colorSample=Ref<CCSprite>{};}
     }
     void chooseColor(CCObject* s) {
         auto i=static_cast<unsigned>(static_cast<CCNode*>(s)->getTag());
         if (i>=colors.size() || colorSlot>=0) return;
         auto c=colorIndex(i);if (c<0) return;
         auto original=picker::editor::native(RGB::fromPacked(picker::appearance::colors()[c]));
-        auto popup=geode::ColorPickPopup::create(original);if (!popup) return;
-        colorSample=Ref<CCSprite>(CCSprite::create());colorSample->setColor(original);
-        colorSlot=c;pickerPopup=WeakRef<geode::ColorPickPopup>(popup);
-        popup->setColorTarget(colorSample.data());
+        auto popup=UndoColorPicker::create(original);if (!popup) return;
+        colorSlot=c;pickerPopup=WeakRef<UndoColorPicker>(popup);
         popup->setCallback([self=WeakRef<PanelAppearanceSettings>(this),c](ccColor4B const& color) {
             picker::appearance::setColor(c,RGB{color.r,color.g,color.b}.packed());
-            if (auto p=self.lock()) {p->colorSlot=-1;p->colorSample=Ref<CCSprite>{};p->refresh();}
+            if (auto p=self.lock()) {p->colorSlot=-1;p->refresh();}
         });
         popup->show();
     }
@@ -949,7 +960,31 @@ class PanelAppearanceSettings final : public WorkspacePopup {
         primary(chip("Listo",492,25,86,21,menu_selector(PanelAppearanceSettings::done)),skin::mint);
         chip("Bordes",401,25,76,21,menu_selector(PanelAppearanceSettings::editBorders));
         label("Cada fila se guarda por separado. ↻ restaura solo esa fila.",24,26,8,skin::dim,true);
-        refresh();schedule(schedule_selector(PanelAppearanceSettings::watchColor),.05f);return true;
+        refresh();schedule(schedule_selector(PanelAppearanceSettings::watchColor),.05f);
+        attachEditorMenuHistory(this,[] {
+            namespace a=picker::appearance;
+            EditorMenuState state;
+            for (auto slot:parts) state.push_back(a::get(slot));
+            for (auto color:a::colors()) state.push_back(color);
+            for (std::size_t i=0;i<a::controls.size();++i)
+                state.insert(state.end(),{double(a::canvasOpacity()[i]),double(a::canvasEnabled()[i])});
+            return state;
+        },[this](EditorMenuState const& state) {
+            namespace a=picker::appearance;
+            if (state.size()!=parts.size()+a::colors().size()+2*a::controls.size()) return false;
+            std::size_t n=0;
+            for (auto slot:parts) a::set(slot,int(state[n++]));
+            for (std::size_t i=0;i<a::colors().size();++i) {
+                auto value=unsigned(state[n++]);if (value!=a::colors()[i]) a::setColor(i,value);
+            }
+            for (std::size_t i=0;i<a::controls.size();++i) {
+                auto amount=int(state[n++]);auto visible=bool(state[n++]);
+                if (visible!=a::canvasEnabled()[i]) a::setCanvasEnabled(i,visible);
+                if (amount!=a::canvasOpacity()[i]) a::setCanvasOpacity(i,amount);
+            }
+            refresh();return true;
+        });
+        return true;
     }
 public:
     static void open() {
@@ -974,11 +1009,12 @@ class DockAppearance final : public WorkspacePopup {
     static constexpr int count=int(names.size()+extraControls.size())+1;
     static constexpr std::array filterBounds{
         -1,int(names.size()),int(names.size())+12,int(names.size())+16,count-1};
-    QuickControl choice() const {
-        if (index<0) return {home,"Abrir Editor Tools",G::Workspace};
-        if (index<int(names.size())) return {quick[index],names[index],toolGlyphs[index]};
-        return extraControls[index-int(names.size())];
+    static QuickControl controlAt(int i) {
+        if (i<0) return {home,"Abrir Editor Tools",G::Workspace};
+        if (i<int(names.size())) return {quick[i],names[i],toolGlyphs[i]};
+        return extraControls[i-int(names.size())];
     }
+    QuickControl choice() const {return controlAt(index);}
     std::string_view id() const {return choice().id;}
     void refresh(bool slider=true) {
         auto style=picker::appearance::dockStyle(id());
@@ -1030,7 +1066,7 @@ class DockAppearance final : public WorkspacePopup {
         auto which=static_cast<CCNode*>(sender)->getTag();
         auto style=picker::appearance::dockStyle(id());
         auto target=std::string(id());
-        auto p=geode::ColorPickPopup::create(picker::editor::native(RGB::fromPacked(which==1?style.ink:which==2?style.border:style.background)));
+        auto p=UndoColorPicker::create(picker::editor::native(RGB::fromPacked(which==1?style.ink:which==2?style.border:style.background)));
         if (!p) return;
         p->setCallback([self=WeakRef<DockAppearance>(this),which,target=std::move(target)](ccColor4B const& c) {
             if (auto panel=self.lock()) {
@@ -1065,7 +1101,28 @@ class DockAppearance final : public WorkspacePopup {
         border=chip("Borde",174,27,57,21,menu_selector(DockAppearance::color));border.item->setTag(2);
         visibility=chip("Visible",241,27,61,21,menu_selector(DockAppearance::toggleVisible));
         chip("Restaurar",313,27,70,21,menu_selector(DockAppearance::reset));
-        refresh();return true;
+        refresh();
+        attachEditorMenuHistory(this,[revision=std::optional<unsigned>{},cached=EditorMenuState{}]() mutable {
+            namespace a=picker::appearance;
+            if (revision==a::dockRevision) return cached;
+            cached.clear();cached.reserve(6*count);revision=a::dockRevision;
+            for (int j=-1;j<count-1;++j) {
+                auto s=a::dockStyle(controlAt(j).id);
+                cached.insert(cached.end(),{double(s.background),double(s.ink),double(s.opacity),double(s.border),double(s.borderOpacity),double(s.visible)});
+            }
+            return cached;
+        },[this](EditorMenuState const& state) {
+            namespace a=picker::appearance;
+            if (state.size()!=6*count) return false;
+            std::size_t i=0;
+            for (int j=-1;j<count-1;++j,i+=6) {
+                auto key=controlAt(j).id;
+                auto want=a::DockStyle{unsigned(state[i]),unsigned(state[i+1]),int(state[i+2]),unsigned(state[i+3]),int(state[i+4]),bool(state[i+5])};
+                if (a::dockStyle(key)!=want) a::setDockStyle(key,want);
+            }
+            refresh();return true;
+        });
+        return true;
     }
 public:
     static void open() {

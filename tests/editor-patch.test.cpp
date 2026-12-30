@@ -18,6 +18,12 @@ int main() {
         !parseHSV("360 0.2",false,false) && !parseHSV("nan 1 1",false,false));
     assert(matches(*parseHSV("360 -0.5 0.25",true,false),Hsv{0,-.5f,.25f,true,false}));
     assert(!matches(Hsv{0,1,1,true,false},Hsv{0,1,1,false,false}));
+    const auto quick=onlyTypes({82,6,82,19});
+    assert(quick.enabled && quick.ids==std::vector<int>({6,19,82}) && quick.mode==Mode::None);
+    assert(!onlyTypes({}).enabled && !onlyTypes({0,4}).enabled);
+    std::vector<int> tooMany;
+    for (int i=1;i<=int(maxTypes)+1;++i) tooMany.push_back(i);
+    assert(!onlyTypes(std::move(tooMany)).enabled);
 
     menu_history::History<int,3> undo;
     int state=0;
@@ -40,6 +46,16 @@ int main() {
     assert(!undo.apply(false,restore));
     undo.clear();
     assert(!undo.apply(true,restore));
+    undo.observe(100);
+    undo.observe(90,true);undo.observe(75,true);
+    undo.endGroup();
+    undo.observe(70,true);undo.observe(50,true);
+    undo.endGroup();
+    assert(undo.apply(false,restore) && state==75);
+    undo.rebase(74); // Rebuilt widgets can normalize the restored value.
+    undo.observe(74);
+    assert(undo.apply(true,restore) && state==50);
+    assert(undo.apply(false,restore) && state==74);
 
     work::Budget budget;
     budget.frame(.5f,false);

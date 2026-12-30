@@ -11,6 +11,7 @@
 #include <Geode/modify/CountTriggerGameObject.hpp>
 #include <Geode/modify/CustomSongLayer.hpp>
 #include <Geode/modify/ColorSelectPopup.hpp>
+#include <Geode/binding/CustomizeObjectLayer.hpp>
 #include <Geode/modify/DrawGridLayer.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/EditorUI.hpp>
@@ -135,6 +136,9 @@ using namespace geode::prelude;
 
 namespace {
 bool editorAlive(EditorUI* ui);
+using EditorMenuState=std::vector<double>;
+void attachEditorMenuHistory(FLAlertLayer* panel,std::function<EditorMenuState()> read,
+    std::function<bool(EditorMenuState const&)> restore);
 bool hasNativeEditorPopup(EditorUI* ui);
 using picker::RGB;
 namespace glyphs=picker::glyphs;
@@ -348,6 +352,34 @@ public:
         s_active->onClose(nullptr);
         return true;
     }
+};
+
+// Use Geode's picker and refresh its actual state, not just the color swatch.
+// This keeps the wheel, RGB/hex fields and the accepted value in sync.
+class UndoColorPicker final : public geode::ColorPickPopup {
+    cocos2d::extension::CCControlColourPicker* wheel=nullptr;
+    CCSprite* swatch=nullptr;
+public:
+    ccColor3B preview() {return swatch->getColor();}
+    static UndoColorPicker* create(ccColor3B initial) {
+        auto popup=new UndoColorPicker;
+        if (!popup->init(ccc4(initial.r,initial.g,initial.b,255),false)) {delete popup;return nullptr;}
+        popup->autorelease();
+        popup->swatch=typeinfo_cast<CCSprite*>(popup->getChildByIDRecursive("new-color-spr"));
+        popup->wheel=typeinfo_cast<cocos2d::extension::CCControlColourPicker*>(popup->getChildByIDRecursive("color-picker"));
+        if (popup->swatch && popup->wheel) attachEditorMenuHistory(popup,[popup] {
+            auto color=popup->preview();
+            return EditorMenuState{double(color.r),double(color.g),double(color.b)};
+        },[popup](EditorMenuState const& values) {
+            if (values.size()!=3) return false;
+            auto value=ccc3(GLubyte(values[0]),GLubyte(values[1]),GLubyte(values[2]));
+            popup->wheel->setDelegate(nullptr);popup->wheel->setColorValue(value);popup->wheel->setDelegate(popup);
+            popup->colorValueChanged(value);
+            return true;
+        });
+        return popup;
+    }
+    bool canPreview() const {return swatch!=nullptr;}
 };
 
 class LibraryPanel final : public ChildPopup {
@@ -898,6 +930,15 @@ public:
         picker->autorelease();
         picker->setID("akiomae.editor-tools/panel");
         s_open=picker;
+        attachEditorMenuHistory(picker,[picker] {
+            return EditorMenuState{picker->m_sample?double(picker->m_sample->packed()):-1.};
+        },[picker](EditorMenuState const& v) {
+            if (v.size()!=1 || picker->m_capture!=Capture::None) return false;
+            if (v[0]<0) picker->m_sample.reset();
+            else picker->m_sample=RGB::fromPacked(unsigned(v[0]));
+            Mod::get()->setSavedValue<int64_t>("last-rgb",static_cast<int64_t>(v[0]));
+            picker->refresh();return true;
+        });
         picker->show();
         return true;
     }

@@ -117,7 +117,8 @@ public:
 
 class SelectionActionsPopup final : public WorkspacePopup {
     static inline SelectionActionsPopup* current=nullptr;
-    static constexpr float width=168,height=248;
+    static constexpr float width=180;
+    float height=308;
     WeakRef<LevelEditorLayer> owner;
     CCPoint anchor{};
     CCSize lastView{};
@@ -151,6 +152,28 @@ class SelectionActionsPopup final : public WorkspacePopup {
         auto action=static_cast<CCNode*>(sender)->getTag();
         auto l=owner.lock();
         if (!liveEditor(l.data()) || !editorAlive(l->m_editorUI) || l->m_playbackMode!=PlaybackMode::Not) {onClose(nullptr);return;}
+        auto ui=l->m_editorUI;
+        if (action>=9) {
+            Ref<SelectionActionsPopup> self(this);onClose(nullptr);
+            if (action==12) {SelectionFilterPopup::open(l.data());return;}
+            if (action==13) {
+                SelectionFilterState::disable(ui);
+                Notification::create("Filtro de selección desactivado.",NotificationIcon::Info)->show();
+                return;
+            }
+            sf::Rule rule;
+            if (action==9) rule=sf::onlyTypes(SelectionFilterState::selectedTypes(ui));
+            else SelectionFilterState::captureColor(l.data(),rule,action==10?sf::Mode::RGB:sf::Mode::HSV);
+            if (!SelectionFilterState::use(ui,rule)) {
+                Notification::create(action==9?"Selecciona objetos de hasta 128 tipos.":"Selecciona un solo objeto que tenga color.",
+                    NotificationIcon::Info)->show();
+                return;
+            }
+            auto message=action==9?fmt::format("Filtro activo: {} tipos de objeto.",rule.ids.size()):
+                action==10?fmt::format("Filtro RGB activo: #{:06X}.",rule.rgb):"Filtro HSV activo.";
+            Notification::create(message,NotificationIcon::Success)->show();
+            return;
+        }
         if (action==8) {
             Ref<SelectionActionsPopup> self(this);onClose(nullptr);
             picker::studio::exchange::exportSelection(l.data());return;
@@ -165,17 +188,19 @@ class SelectionActionsPopup final : public WorkspacePopup {
         Ref<SelectionActionsPopup> self(this);
         onClose(nullptr);keep->activate();
     }
-    bool init(LevelEditorLayer* l) {
+    bool init(LevelEditorLayer* l,unsigned count) {
+        height=count?308.f:58.f;
         if (!prepare(width,height)) return false;
         owner=WeakRef<LevelEditorLayer>(l);
         setOpacity(0);
-        label("SELECCIÓN",12,height-13,8,skin::dim,true);
+        auto active=SelectionFilterState::active(l->m_editorUI);
+        label(active?"FILTRO ACTIVO":"SELECCIÓN",12,height-13,8,active?skin::mint:skin::dim,true);
         chip("−",112,height-13,17,17,menu_selector(SelectionActionsPopup::resize)).item->setTag(-1);
         chip("+",132,height-13,17,17,menu_selector(SelectionActionsPopup::resize)).item->setTag(1);
         chip("×",width-13,height-13,18,17,menu_selector(SelectionActionsPopup::closeTap));
         static constexpr std::array names{"Inspeccionar objetos","Rotar","Movimiento libre","Escala uniforme",
             "Escala X / Y","Warp","Editar grupos","Editar objeto","Copiar","Exportar .gdobj"};
-        for (std::size_t i=0;i<names.size();++i) {
+        for (std::size_t i=0;count && i<names.size();++i) {
             auto row=chip(names[i],width*.5f,height-34.f-float(i)*21.5f,width-15,18,menu_selector(SelectionActionsPopup::choose));
             row.item->setTag(int(i)-1);
             if (i==0) paint(row,skin::mint,skin::surface);
@@ -184,6 +209,22 @@ class SelectionActionsPopup final : public WorkspacePopup {
                 if (!button || !button->isEnabled()) {row.item->setEnabled(false);paint(row,skin::panel,skin::dim);}
             }
         }
+        auto filterRow=[&](int action,char const* title,float x,float y,float w,bool enabled=true) {
+            auto row=chip(title,x,y,w,18,menu_selector(SelectionActionsPopup::choose));
+            row.item->setTag(action);row.item->setEnabled(enabled);
+            paint(row,skin::panel,enabled?skin::mint:skin::dim,enabled);
+        };
+        if (count) {
+            filterRow(9,"Filtrar por tipos seleccionados",90,58,165);
+            auto selected=l->m_editorUI->getSelectedObjects();
+            auto object=count==1 && selected?typeinfo_cast<GameObject*>(selected->objectAtIndex(0)):nullptr;
+            bool color=picker::editor::spriteFor(object,picker::editor::Part::Base) ||
+                picker::editor::spriteFor(object,picker::editor::Part::Detail);
+            filterRow(10,"Tomar RGB",48,36,81,color);
+            filterRow(11,"Tomar HSV",132,36,81,color);
+        }
+        filterRow(12,"Ajustar filtro",active?54.f:90.f,14,active?92.f:165.f);
+        if (active) filterRow(13,"Apagar",138,14,70);
         return true;
     }
     bool ccTouchBegan(CCTouch* touch,CCEvent* event) override {
@@ -205,11 +246,12 @@ public:
         if (!picker::appearance::contextMenu() || !l || !l->m_editorUI || l->m_editorUI->m_isPaused ||
             l->m_playbackMode!=PlaybackMode::Not || l->m_editorUI->m_uiHidden) return false;
         auto selected=l->m_editorUI->getSelectedObjects();
-        if (!selected || !selected->count()) return false;
+        unsigned count=selected?selected->count():0;
+        if (!count && !SelectionFilterState::active(l->m_editorUI)) return false;
         auto p=geode::cocos::getMousePos();auto win=CCDirector::get()->getWinSize();
         if (p.y<l->m_editorUI->m_toolbarHeight || p.y>win.height || p.x<0 || p.x>win.width) return false;
         auto menu=new SelectionActionsPopup;
-        if (!menu->init(l)) {delete menu;return false;}
+        if (!menu->init(l,count)) {delete menu;return false;}
         menu->autorelease();menu->setID("akiomae.editor-tools/selection-actions");current=menu;
         menu->anchor=p;menu->m_noElasticity=true;menu->activate();menu->place();
         menu->schedule(schedule_selector(SelectionActionsPopup::checkSize),.15f);

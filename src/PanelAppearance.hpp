@@ -32,7 +32,10 @@ inline void setOutline(Stroke scope,Outline value) {
     auto key=fmt::format("theme-outline/{}",i);auto mod=geode::Mod::get();
     mod->setSavedValue(key+"/color",value.color);mod->setSavedValue(key+"/opacity",value.opacity);
 }
-struct DockStyle {unsigned background=0x211c36,ink=0xeae3ff;int opacity=100;unsigned border=0xbf9aff;int borderOpacity=100;bool visible=true;};
+struct DockStyle {
+    unsigned background=0x211c36,ink=0xeae3ff;int opacity=100;unsigned border=0xbf9aff;int borderOpacity=100;bool visible=true;
+    friend bool operator==(DockStyle const&,DockStyle const&)=default;
+};
 inline auto& dockStyles() {static std::map<std::string,DockStyle,std::less<>> values;return values;}
 inline DockStyle dockStyle(std::string_view id) {
     auto& styles=dockStyles();

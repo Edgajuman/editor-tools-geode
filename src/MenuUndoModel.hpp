@@ -17,6 +17,8 @@ class History {
     }
 public:
     void clear() {current.reset();previous.clear();next.clear();grouping=false;}
+    void rebase(T value) {current=std::move(value);}
+    void endGroup() {grouping=false;}
     void observe(T value,bool held=false) {
         if (!held) grouping=false;
         if (!current) {current=std::move(value);return;}

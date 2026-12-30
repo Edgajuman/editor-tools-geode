@@ -1,6 +1,6 @@
 namespace {
 class EditorMenuUndo final : public CCNode {
-    using State=std::vector<double>;
+    using State=EditorMenuState;
     static constexpr auto id="akiomae.editor-tools/menu-undo";
     FLAlertLayer* owner=nullptr;
     LevelEditorLayer* editor=nullptr;
@@ -30,14 +30,17 @@ class EditorMenuUndo final : public CCNode {
     static bool editingText(CCNode* node,unsigned depth=7) {
         if (!node || !depth || !node->isVisible()) return false;
         if (auto input=typeinfo_cast<CCTextInputNode*>(node);input && input->m_selected) return true;
+        if (auto slider=typeinfo_cast<Slider*>(node);slider && slider->getThumb() && slider->getThumb()->isSelected()) return true;
         for (auto child:node->getChildrenExt()) if (editingText(child,depth-1)) return true;
         return false;
     }
-    void sample(bool group) {
+    void sample(bool group,bool rebase=false) {
         if (applying) return;
         auto value=read();
-        if (!value.empty() && std::ranges::all_of(value,[](double v){return std::isfinite(v);}))
-            history.observe(std::move(value),group);
+        if (!value.empty() && std::ranges::all_of(value,[](double v){return std::isfinite(v);})) {
+            if (rebase) history.rebase(std::move(value));
+            else history.observe(std::move(value),group);
+        }
     }
     void visit() override {
         auto now=std::chrono::steady_clock::now();
@@ -138,15 +141,66 @@ class EditorMenuUndo final : public CCNode {
         return cchsv(static_cast<float>(state[offset]),static_cast<float>(state[offset+1]),static_cast<float>(state[offset+2]),
             state[offset+3]!=0.,state[offset+4]!=0.);
     }
+    static std::vector<GameObject*> colorTargets(CustomizeObjectLayer* colors) {
+        auto list=colors->m_targetObjects;
+        if (!list || !list->count())
+            return colors->m_targetObject?std::vector<GameObject*>{colors->m_targetObject}:std::vector<GameObject*>{};
+        if (list->count()>128) return {};
+        std::vector<GameObject*> result;
+        result.reserve(list->count());
+        for (unsigned i=0;i<list->count();++i) {
+            auto obj=typeinfo_cast<GameObject*>(list->objectAtIndex(i));
+            if (!obj) return {};
+            result.push_back(obj);
+        }
+        return result;
+    }
+    static constexpr auto colorParts=std::array{picker::editor::Part::Base,picker::editor::Part::Detail};
+    static State objectColorSnapshot(CustomizeObjectLayer* menu) {
+        auto targets=colorTargets(menu);
+        if (targets.empty()) return {};
+        State state;
+        state.reserve(12*targets.size());
+        for (auto obj:targets) for (auto part:colorParts) {
+            if (auto slot=picker::editor::spriteFor(obj,part)) {
+                auto h=slot->m_hsv;
+                state.insert(state.end(),{double(slot->m_colorID),h.h,h.s,h.v,double(h.absoluteSaturation),double(h.absoluteBrightness)});
+            } else state.insert(state.end(),{-65536.,0.,0.,0.,0.,0.});
+        }
+        return state;
+    }
+    bool restoreObjectColors(CustomizeObjectLayer* menu,State const& state) {
+        auto targets=colorTargets(menu);
+        if (targets.empty() || state.size()!=12*targets.size()) return false;
+        std::size_t offset=0;
+        for (auto obj:targets) for (auto part:colorParts) {
+            if (bool(picker::editor::spriteFor(obj,part))!=(state[offset]!=-65536.)) return false;
+            offset+=6;
+        }
+        offset=0;
+        for (auto obj:targets) {
+            for (auto part:colorParts) {
+                if (auto slot=picker::editor::spriteFor(obj,part)) {
+                    slot->m_colorID=int(state[offset]);slot->m_hsv=readHSV(state,offset+1);
+                }
+                offset+=6;
+            }
+            obj->updateHSVState();obj->saveActiveColors();editor->manualUpdateObjectColors(obj);
+        }
+        menu->determineStartValues();menu->updateCurrentSelection();menu->updateHSVButtons();menu->updateColorSprite();
+        editor->m_editorUI->updateEditColorButton();
+        return true;
+    }
     bool adapt(FLAlertLayer* panel) {
         if (auto color=typeinfo_cast<ColorSelectPopup*>(panel)) {
             read=[color] {
                 auto c=color->m_currentColor;auto h=color->m_hsv;
                 return State{double(c.r),double(c.g),double(c.b),color->m_opacity,color->m_fadeTime,
-                    h.h,h.s,h.v,double(h.absoluteSaturation),double(h.absoluteBrightness)};
+                    h.h,h.s,h.v,double(h.absoluteSaturation),double(h.absoluteBrightness),
+                    color->m_fadeTimeSlider?color->m_fadeTimeSlider->getValue():0.f};
             };
             restore=[color](State const& state) {
-                if (state.size()!=10) return false;
+                if (state.size()!=11) return false;
                 auto value=ccc3(GLubyte(state[0]),GLubyte(state[1]),GLubyte(state[2]));
                 if (color->m_colorPicker) color->m_colorPicker->setColorValue(value);
                 color->colorValueChanged(value);
@@ -161,9 +215,28 @@ class EditorMenuUndo final : public CCNode {
                 color->updateDuration();color->updateDurLabel();
                 color->updateOpacity();color->updateOpacityLabel();
                 if (color->m_fadeTimeInput) color->m_fadeTimeInput->setString(fmt::format("{:.2f}",color->m_fadeTime));
+                if (color->m_fadeTimeSlider) color->m_fadeTimeSlider->setValue(float(state[10]));
                 if (color->m_opacitySlider) color->m_opacitySlider->setValue(std::clamp(color->m_opacity,0.f,1.f));
                 return true;
             };
+        } else if (auto alpha=typeinfo_cast<SetupOpacityPopup*>(panel);alpha && alpha->m_gameObject &&
+            (!alpha->m_gameObjects || alpha->m_gameObjects->count()<=1)) {
+            read=[alpha]{return State{alpha->m_opacity,alpha->m_fadeTime,
+                alpha->m_opacitySlider?alpha->m_opacitySlider->getValue():alpha->m_opacity,
+                alpha->m_fadeTimeSlider?alpha->m_fadeTimeSlider->getValue():0.f};};
+            restore=[alpha](State const& v) {
+                if (v.size()!=4 || !alpha->m_gameObject) return false;
+                alpha->m_opacity=float(v[0]);alpha->m_gameObject->m_opacity=alpha->m_opacity;
+                alpha->m_fadeTime=float(v[1]);alpha->m_gameObject->m_duration=alpha->m_fadeTime;
+                if (alpha->m_opacitySlider) alpha->m_opacitySlider->setValue(float(v[2]));
+                if (alpha->m_fadeTimeSlider) alpha->m_fadeTimeSlider->setValue(float(v[3]));
+                if (alpha->m_fadeTimeInput) alpha->m_fadeTimeInput->setString(fmt::format("{:.2f}",alpha->m_fadeTime));
+                alpha->updateOpacityLabel();alpha->updateDurLabel(true);
+                return true;
+            };
+        } else if (auto colors=typeinfo_cast<CustomizeObjectLayer*>(panel)) {
+            read=[colors]{return objectColorSnapshot(colors);};
+            restore=[this,colors](State const& state){return restoreObjectColors(colors,state);};
         } else if (auto pulse=typeinfo_cast<SetupPulsePopup*>(panel)) {
             read=[pulse] {
                 auto c=pulse->m_currentColor;auto h=pulse->m_hsv;
@@ -237,10 +310,13 @@ class EditorMenuUndo final : public CCNode {
         return bool(read) && bool(restore);
     }
 public:
-    static void attach(FLAlertLayer* popup,LevelEditorLayer* l) {
+    static void attach(FLAlertLayer* popup,LevelEditorLayer* l,std::function<State()> customRead={},
+        std::function<bool(State const&)> customRestore={}) {
         if (!popup || !popup->m_mainLayer || popup->m_mainLayer->getChildByID(id) || !l || !editorAlive(l->m_editorUI)) return;
         auto node=new EditorMenuUndo;node->owner=popup;node->editor=l;
-        if (!node->init() || !node->adapt(popup)) {delete node;return;}
+        if (!node->init()) {delete node;return;}
+        if (customRead && customRestore) {node->read=std::move(customRead);node->restore=std::move(customRestore);}
+        else if (!node->adapt(popup)) {delete node;return;}
         node->setID(id);popup->m_mainLayer->addChild(node);node->sample(false);node->release();
     }
     static void install() {
@@ -252,17 +328,26 @@ public:
             auto l=LevelEditorLayer::get();
             if (!l || !editorAlive(l->m_editorUI)) return false;
             auto panel=top(CCDirector::get()->getRunningScene(),l->m_objectLayer);
+            const bool redo=key.key==K::KEY_Y || picker::platform::held(picker::platform::Key::Shift);
+            if (!panel) {
+                auto opacity=picker::studio::OnionOverlay::from(l);
+                return opacity && opacity->undoHovered(redo);
+            }
             auto node=panel && panel->m_mainLayer?typeinfo_cast<EditorMenuUndo*>(panel->m_mainLayer->getChildByID(id)):nullptr;
             if (!node || !node->active() || node->applying) return false;
             Ref<EditorMenuUndo> keep(node);
             Ref<FLAlertLayer> keepPanel(panel);
             node->sample(picker::platform::held(picker::platform::Key::LeftButton) || editingText(panel->m_mainLayer));
             node->applying=true;
-            const bool redo=key.key==K::KEY_Y || picker::platform::held(picker::platform::Key::Shift);
-            node->history.apply(redo,[&](State const& data){return node->restore(data);});
+            bool changed=node->history.apply(redo,[&](State const& data){return node->restore(data);});
             node->applying=false;
+            if (changed) node->sample(false,true);
             return true;
         },-9500);
     }
 };
+void attachEditorMenuHistory(FLAlertLayer* panel,std::function<EditorMenuState()> read,
+    std::function<bool(EditorMenuState const&)> restore) {
+    EditorMenuUndo::attach(panel,LevelEditorLayer::get(),std::move(read),std::move(restore));
+}
 }

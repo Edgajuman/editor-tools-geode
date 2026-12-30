@@ -294,6 +294,12 @@ class $modify(EditorToolsDropdownBackdrop,GJDropDownLayer) {
 };
 
 class $modify(EditorToolsColorPreview,ColorSelectPopup) {
+    void show() {
+        Ref<ColorSelectPopup> keep(this);
+        ColorSelectPopup::show();
+        // This popup overrides show and may not take the common alert path.
+        if (isRunning()) EditorMenuUndo::attach(this,LevelEditorLayer::get());
+    }
     void colorValueChanged(ccColor3B color) {
         Ref<ColorSelectPopup> keep(this);
         ColorSelectPopup::colorValueChanged(color);
