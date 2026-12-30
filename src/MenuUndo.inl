@@ -191,34 +191,54 @@ class EditorMenuUndo final : public CCNode {
         editor->m_editorUI->updateEditColorButton();
         return true;
     }
+    static picker::menu_history::ColorSections nativeColorSections(ColorSelectPopup* color) {
+        return {color->m_colorPicker!=nullptr,color->m_opacitySlider || color->m_opacityLabel,
+            color->m_fadeTimeInput || color->m_fadeTimeSlider,color->m_hsvWidget!=nullptr};
+    }
+    static State nativeColorSnapshot(ColorSelectPopup* color) {
+        auto present=nativeColorSections(color);
+        auto c=color->m_currentColor;auto h=color->m_hsv;
+        return State{present.rgb?double(c.r):0.,present.rgb?double(c.g):0.,present.rgb?double(c.b):0.,
+            present.opacity?color->m_opacity:0.f,present.duration?color->m_fadeTime:0.f,
+            present.hsv?h.h:0.f,present.hsv?h.s:1.f,present.hsv?h.v:1.f,
+            double(present.hsv && h.absoluteSaturation),double(present.hsv && h.absoluteBrightness),
+            color->m_fadeTimeSlider?color->m_fadeTimeSlider->getValue():0.f};
+    }
+    static bool restoreNativeColor(ColorSelectPopup* color,State const& state) {
+        using namespace picker::menu_history;
+        if (state.size()!=colorSnapshotSize) return false;
+        auto changes=colorChanges(nativeColorSnapshot(color),state,nativeColorSections(color));
+        // Restore only changed sections actually present in this popup. The
+        // channel picker has no duration input and updateDurLabel dereferences it.
+        if (changes.duration) {
+            color->m_fadeTime=float(state[4]);
+            if (color->m_gameObject || color->m_gameObjects) color->updateDuration();
+            if (color->m_fadeTimeInput) color->m_fadeTimeInput->setString(fmt::format("{:.2f}",color->m_fadeTime));
+            if (color->m_fadeTimeSlider) color->m_fadeTimeSlider->setValue(float(state[10]));
+        }
+        if (changes.opacity) {
+            color->m_opacity=float(state[3]);
+            if (color->m_gameObject || color->m_gameObjects || color->m_colorAction) color->updateOpacity();
+            if (color->m_opacityLabel) color->updateOpacityLabel();
+            if (color->m_opacitySlider) color->m_opacitySlider->setValue(std::clamp(color->m_opacity,0.f,1.f));
+        }
+        if (changes.hsv) {
+            color->m_hsv=readHSV(state,5);
+            color->m_hsvWidget->m_hsv=color->m_hsv;
+            color->m_hsvWidget->updateSliders();color->m_hsvWidget->updateLabels();
+            color->updateHSVValue();
+        }
+        if (changes.rgb) {
+            auto value=ccc3(GLubyte(state[0]),GLubyte(state[1]),GLubyte(state[2]));
+            color->m_colorPicker->setColorValue(value);
+            color->colorValueChanged(value);
+        }
+        return changes.rgb || changes.opacity || changes.duration || changes.hsv;
+    }
     bool adapt(FLAlertLayer* panel) {
         if (auto color=typeinfo_cast<ColorSelectPopup*>(panel)) {
-            read=[color] {
-                auto c=color->m_currentColor;auto h=color->m_hsv;
-                return State{double(c.r),double(c.g),double(c.b),color->m_opacity,color->m_fadeTime,
-                    h.h,h.s,h.v,double(h.absoluteSaturation),double(h.absoluteBrightness),
-                    color->m_fadeTimeSlider?color->m_fadeTimeSlider->getValue():0.f};
-            };
-            restore=[color](State const& state) {
-                if (state.size()!=11) return false;
-                auto value=ccc3(GLubyte(state[0]),GLubyte(state[1]),GLubyte(state[2]));
-                if (color->m_colorPicker) color->m_colorPicker->setColorValue(value);
-                color->colorValueChanged(value);
-                color->m_fadeTime=float(state[4]);
-                color->m_opacity=float(state[3]);
-                color->m_hsv=readHSV(state,5);
-                if (color->m_hsvWidget) {
-                    color->m_hsvWidget->m_hsv=color->m_hsv;
-                    color->m_hsvWidget->updateSliders();color->m_hsvWidget->updateLabels();
-                }
-                color->updateHSVValue();
-                color->updateDuration();color->updateDurLabel();
-                color->updateOpacity();color->updateOpacityLabel();
-                if (color->m_fadeTimeInput) color->m_fadeTimeInput->setString(fmt::format("{:.2f}",color->m_fadeTime));
-                if (color->m_fadeTimeSlider) color->m_fadeTimeSlider->setValue(float(state[10]));
-                if (color->m_opacitySlider) color->m_opacitySlider->setValue(std::clamp(color->m_opacity,0.f,1.f));
-                return true;
-            };
+            read=[color]{return nativeColorSnapshot(color);};
+            restore=[color](State const& state){return restoreNativeColor(color,state);};
         } else if (auto alpha=typeinfo_cast<SetupOpacityPopup*>(panel);alpha && alpha->m_gameObject &&
             (!alpha->m_gameObjects || alpha->m_gameObjects->count()<=1)) {
             read=[alpha]{return State{alpha->m_opacity,alpha->m_fadeTime,
@@ -231,7 +251,7 @@ class EditorMenuUndo final : public CCNode {
                 if (alpha->m_opacitySlider) alpha->m_opacitySlider->setValue(float(v[2]));
                 if (alpha->m_fadeTimeSlider) alpha->m_fadeTimeSlider->setValue(float(v[3]));
                 if (alpha->m_fadeTimeInput) alpha->m_fadeTimeInput->setString(fmt::format("{:.2f}",alpha->m_fadeTime));
-                alpha->updateOpacityLabel();alpha->updateDurLabel(true);
+                if (alpha->m_opacityLabel) alpha->updateOpacityLabel();
                 return true;
             };
         } else if (auto colors=typeinfo_cast<CustomizeObjectLayer*>(panel)) {

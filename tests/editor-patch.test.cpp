@@ -1,6 +1,7 @@
 #include "../src/EditorWorkBudget.hpp"
 #include "../src/MenuUndoModel.hpp"
 #include "../src/SelectionFilterModel.hpp"
+#include <array>
 #include <cassert>
 
 int main() {
@@ -56,6 +57,29 @@ int main() {
     undo.observe(74);
     assert(undo.apply(true,restore) && state==50);
     assert(undo.apply(false,restore) && state==74);
+
+    // Native color-channel popups do not have a fade time field even though
+    // their class and saved snapshot layout are shared with Color triggers.
+    using menu_history::ColorSections;
+    const std::array<double,menu_history::colorSnapshotSize> initial{255,255,255,1,0,0,1,1,0,0,0};
+    auto edited=initial;
+    edited[0]=24;
+    edited[3]=.5;
+    edited[4]=2.;
+    edited[5]=90;
+    edited[10]=.2;
+    auto plain=menu_history::colorChanges(edited,initial,ColorSections{true,false,false,false});
+    assert(plain.rgb && !plain.duration && !plain.opacity && !plain.hsv);
+    auto channel=menu_history::colorChanges(edited,initial,ColorSections{true,true,false,true});
+    assert(channel.rgb && channel.opacity && channel.hsv && !channel.duration);
+    auto undoTrigger=menu_history::colorChanges(edited,initial,ColorSections{true,true,true,true});
+    auto redoTrigger=menu_history::colorChanges(initial,edited,ColorSections{true,true,true,true});
+    assert(undoTrigger.rgb && undoTrigger.opacity && undoTrigger.duration && undoTrigger.hsv);
+    assert(redoTrigger.rgb && redoTrigger.opacity && redoTrigger.duration && redoTrigger.hsv);
+    auto rgbOnly=initial;
+    rgbOnly[2]=2;
+    auto untouchedControls=menu_history::colorChanges(initial,rgbOnly,ColorSections{true,true,true,true});
+    assert(untouchedControls.rgb && !untouchedControls.opacity && !untouchedControls.duration && !untouchedControls.hsv);
 
     work::Budget budget;
     budget.frame(.5f,false);

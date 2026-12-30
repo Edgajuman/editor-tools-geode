@@ -169,13 +169,12 @@ class TriggerValueTools final : public CCNode {
             alpha->determineStartValues();
             if (auto i=values.find(10);i!=values.end()) {
                 alpha->m_fadeTime=i->second;
-                alpha->updateDurLabel(true);
-                if (alpha->m_fadeTimeInput) alpha->m_fadeTimeInput->setString(fmt::format("{:.2f}",i->second));
+                if (alpha->m_fadeTimeInput) alpha->updateDurLabel(true);
             }
             if (auto i=values.find(35);i!=values.end()) {
                 alpha->m_opacity=i->second;
                 if (alpha->m_opacitySlider) alpha->m_opacitySlider->setValue(std::clamp(i->second,0.f,1.f));
-                alpha->updateOpacityLabel();
+                if (alpha->m_opacityLabel) alpha->updateOpacityLabel();
             }
         } else {
             std::vector<std::pair<int,int>> wiring;wiring.reserve(sel.objects.size());
