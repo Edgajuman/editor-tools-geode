@@ -1,4 +1,4 @@
-# Editor Tools 4.2.0
+# Editor Tools 4.2.1
 
 ![Editor Tools](logo.png)
 
@@ -6,13 +6,19 @@ An in-editor toolkit for Geometry Dash. Arrange objects on the grid, draw curves
 
 ## Download
 
-Get the stable package and full changelog from [Editor Tools 4.2.0](https://github.com/Edgajuman/editor-tools-geode/releases/tag/v4.2.0).
+Get the stable package and full changelog from [Editor Tools 4.2.1](https://github.com/Edgajuman/editor-tools-geode/releases/tag/v4.2.1).
 
 Choose **Windows x64 (Geode 6.1.0+)** or **Android ARM64 (Geode 6.2.0+)** for **Geometry Dash 2.2091**. Android support begins with 4.1.1. Geode 5 users can still find the older 3.0.0 package in [Releases](https://github.com/Edgajuman/editor-tools-geode/releases).
 
 On Android, use the editor's workspace button. The game eyedropper is touch-based, the art converter uses Raster, and local references accept PNG/JPEG. The desktop eyedropper, OpenVector SVG tracing and direct GIF/video import still require Windows.
 
 Put the matching `.geode` file in `geode/mods` and restart the game. Version 3.0 uses the ID `akiomae.editor-tools`. When upgrading from 2.x, remove the old package (`akiomae.color-picker`) **without deleting its saved data**. On first launch, 3.0 imports missing palettes, settings, animation templates, local placements and media. It leaves the original files untouched. Do not enable both packages.
+
+## What's new in 4.2.1
+
+- **Selection filters:** combine object types with exact RGB or HSV. Open **Filtro de selección** from the editor pause menu, or enable **Clic derecho** in Editor Tools' settings to capture criteria directly from selected objects. An active rule can be disabled from the canvas with nothing selected.
+- **Undo in menus:** use **Ctrl+Z** and **Ctrl+Y** or **Ctrl+Shift+Z** in supported trigger, color, group and level settings dialogs, and in Editor Tools' appearance settings. Hover over the layer opacity bar to undo its changes. Native color dialogs without a duration field no longer try to update that field when undoing.
+- **Editor re-entry:** local references load after the editor becomes active, and gesture controls are detached when leaving. Windows has a compatibility guard for the old Editor Touch API beta.12 pinch path.
 
 ## What's new in 4.2.0
 

@@ -1,6 +1,8 @@
-# Editor Tools 4.2.0
+# Editor Tools
 
 An in-editor toolkit for building Geometry Dash levels. Open it with **F7** or the workspace icon. Pin your most-used tools for quick access and press **?** for in-game guides.
+
+**Selection filters and menu undo:** Filter by object type or exact RGB/HSV from the pause menu or the optional right-click menu. Ctrl+Z and Ctrl+Y work in supported native editing panels and Editor Tools' appearance settings.
 
 **Art optimizer, converter and comparator:** Trace a transparent selection or local PNG/JPEG to SVG or use the raster route. Compare the original and native reconstruction with the A/B slider, heatmap and object counts. Export as editable native geometry, with channel or HSV colors and optional layer assignment. The SVG route downloads the pinned OpenVector 0.1.6 engine only when you choose **Instalar SVG**. Images are processed locally and temporary job files are removed. Conversion is approximate and respects native limits. Paimbnails-derived SVG planning and serialization are MIT-licensed; see the bundled notices.
 
