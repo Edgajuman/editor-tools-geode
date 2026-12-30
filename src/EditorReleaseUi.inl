@@ -212,7 +212,7 @@ public:
 class EditorToolsPauseButtons final : public CCNode {
     struct Button {CCMenuItemSpriteExtra* item=nullptr;ButtonSprite* base=nullptr;CCLabelBMFont* label=nullptr;CCDrawNode* glyph=nullptr;float width=0;};
     CCMenu* menu=nullptr;
-    Button credit,update;
+    Button credit,update,filter;
     unsigned revision=~0u;
     CCSize measured{};
     std::chrono::steady_clock::time_point nextLayout{};
@@ -221,7 +221,8 @@ class EditorToolsPauseButtons final : public CCNode {
         auto layer=typeinfo_cast<EditorPauseLayer*>(getParent());
         if (!layer || !layer->isRunning() || !layer->m_editorLayer || !editorAlive(layer->m_editorLayer->m_editorUI) ||
             ChildPopup::isOpen() || hasNativeEditorPopup(layer->m_editorLayer->m_editorUI)) return;
-        if (sender==update.item) release_ui::state().openTag();
+        if (sender==filter.item) tools_ui::SelectionFilterPopup::open(layer->m_editorLayer);
+        else if (sender==update.item) release_ui::state().openTag();
         else release_ui::CreditsPopup::open();
     }
     Button create(char const* id,char const* text,float width) {
@@ -284,7 +285,12 @@ class EditorToolsPauseButtons final : public CCNode {
         auto layer=typeinfo_cast<EditorPauseLayer*>(getParent());
         if (!layer) return;
         namespace a=picker::appearance;
-        if (revision!=a::dockRevision) {revision=a::dockRevision;theme(credit,glyphs::Icon::Credits);theme(update,glyphs::Icon::Update);}
+        if (revision!=a::dockRevision) {
+            revision=a::dockRevision;theme(credit,glyphs::Icon::Credits);theme(update,glyphs::Icon::Update);
+            theme(filter,glyphs::Icon::Inspect);
+        }
+        if (filter.label && layer->m_editorLayer)
+            filter.label->setString(tools_ui::SelectionFilterState::active(layer->m_editorLayer->m_editorUI)?"Filtro: si":"Filtro de seleccion");
         auto screen=CCDirector::get()->getWinSize();
         measured=screen;
         std::vector<CCRect> boxes,clickable;occupied(layer,boxes,clickable,screen,7);
@@ -342,6 +348,7 @@ class EditorToolsPauseButtons final : public CCNode {
         auto updateX=lane-(pos?credit.item->getScaledContentSize().width*.5f:railWidth*.5f)-15.f;
         auto updateTop=pos?pos->y+height*.5f+3.f:low;
         place(update,release_ui::state().available() && a::dockStyle(a::updateButton).visible,updateX,updateTop,1.f,true);
+        place(filter,true,lane,pos?pos->y-height*.5f:low,ratio);
     }
     void visit() override {
         auto now=std::chrono::steady_clock::now();
@@ -368,6 +375,7 @@ public:
         node->menu=CCMenu::create();node->menu->setPosition({0,0});node->addChild(node->menu);
         node->credit=node->create(picker::appearance::creditsButton,"Editor Tools",88.f);
         node->update=node->create(picker::appearance::updateButton,nullptr,24.f);
+        node->filter=node->create("akiomae.editor-tools/selection-filter-button","Filtro de seleccion",88.f);
         layer->addChild(node,40);
         // No scheduler dependency: editor pause can suspend Cocos timers.
         node->layOut();node->release();

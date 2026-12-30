@@ -56,6 +56,9 @@ jobs:
             c++ -std=c++23 -O2 -Wall -Wextra -Werror "tests/$name.test.cpp" -o "$RUNNER_TEMP/$name"
             "$RUNNER_TEMP/$name"
           done
+      - name: Verify selection filters, menu undo and editor entry budget
+        shell: bash
+        run: c++ -std=c++23 -O2 -Wall -Wextra -Werror tests/editor-patch.test.cpp -o "$RUNNER_TEMP/editor-patch" && "$RUNNER_TEMP/editor-patch"
 
   platforms:
     name: ${{ matrix.target }} · 2.2091 / Geode 6

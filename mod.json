@@ -3,7 +3,7 @@
   "gd": { "win": "2.2091", "android": "2.2091" },
   "id": "akiomae.editor-tools",
   "name": "Editor Tools",
-  "version": "v4.2.0",
+  "version": "v4.2.1",
   "developer": "Akiomae",
   "description": "A creative Geometry Dash editor toolkit with grid alignment, color tools, SVG art-to-object conversion, optimization, curves, native keyframes, physics, references, trigger inspection and projected 2.5D animation tools.",
   "links": {
@@ -25,6 +25,12 @@
       "default": true
     },
     "capture-pose": { "name": "Capture editor pose", "type": "keybind", "default": "F6" },
+    "touch-api-safe-pinch": {
+      "name": "Editor Touch API beta.12 compatibility",
+      "description": "On Windows only, prevents that version's legacy pinch callbacks. Mouse selection and wheel zoom are unaffected. Turn off to use touchscreen pinch.",
+      "type": "bool",
+      "default": true
+    },
     "picker-loupe": { "name": "Eyedropper magnifier", "type": "bool", "default": true },
     "quick-colors": { "name": "Pin Color Picker", "type": "bool", "default": true },
     "quick-optimize": { "name": "Pin optimizer", "type": "bool", "default": true },

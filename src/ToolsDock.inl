@@ -10,7 +10,6 @@ class EditorToolsDock final : public CCNode {
     Button m_bundle,m_unbundle,m_detach,m_frameEye;
     struct StartButton {Button button;WeakRef<StartPosObject> marker;};
     std::vector<StartButton> m_starts;
-    std::vector<WeakRef<StartPosObject>> m_markers;
     std::array<Button,tools_ui::names.size()> m_tools{};
     std::array<CCPoint,tools_ui::names.size()> m_slots{};
     std::array<bool,tools_ui::names.size()> m_pin{};
@@ -18,7 +17,8 @@ class EditorToolsDock final : public CCNode {
     std::vector<CCRect> m_occupied;
     CCPoint m_homePoint{};
     CCSize m_screen{};
-    float m_refresh=1.f,m_open=0.f;
+    float m_refresh=1.f,m_open=0.f,m_startRefresh=0.f;
+    picker::work::Budget m_budget;
     unsigned m_styleRevision=0;
     bool m_canExpand=false,m_lastCamera=false,m_lastSong=false,m_lastPreview=false,m_lastPreviewPaused=false;
     static constexpr float size=24.f, gap=4.f;
@@ -255,6 +255,9 @@ class EditorToolsDock final : public CCNode {
         set(m_capture,capture);
     }
     void step(float dt) {
+        if (!editorAlive(m_ui)) return;
+        m_budget.frame(dt,!m_ui->m_isPaused);
+        const bool reduced=m_budget.reduce() || picker::platform::memoryPressure();
         if (m_styleRevision!=picker::appearance::dockRevision) {
             m_styleRevision=picker::appearance::dockRevision;
             draw(m_home,Logo,skin::lavender,false);
@@ -277,7 +280,7 @@ class EditorToolsDock final : public CCNode {
         bool paused=preview && transport->layer()->m_playbackMode==PlaybackMode::Paused;
         if ((m_refresh-=dt)<=0 || (transport && transport->locked()!=m_lastCamera) ||
             (transport && transport->musicPaused()!=m_lastSong) || preview!=m_lastPreview || paused!=m_lastPreviewPaused) {
-            m_refresh=.27f;
+            m_refresh=reduced?.55f:.27f;
             reflow();
             m_lastCamera=transport && transport->locked();m_lastSong=transport && transport->musicPaused();
             m_lastPreview=preview;m_lastPreviewPaused=paused;
@@ -286,7 +289,10 @@ class EditorToolsDock final : public CCNode {
             original(m_previewPlay,preview && !paused?"GJ_pauseEditorBtn_001.png":"GJ_playEditorBtn_001.png",
                 preview && !paused?Pause:PreviewPlay,0xf8bd90,true);
         }
-        startButtons(transport);
+        if ((m_startRefresh-=dt)<=0 || !dt) {
+            m_startRefresh=reduced?.15f:.05f;
+            startButtons(transport);
+        }
         auto p=convertToNodeSpace(geode::cocos::getMousePos());
         bool hovering=m_canExpand && m_home.item->isVisible() && hit(m_homePoint,4).containsPoint(p);
         if (!hovering && m_canExpand && m_open>.08f) {
@@ -312,17 +318,18 @@ class EditorToolsDock final : public CCNode {
         if (transport && !transport->testing() && !m_ui->m_uiHidden && !m_ui->m_isPaused &&
             layer->m_objectLayer && picker::appearance::controlOpacity("level-preview-play") &&
             picker::appearance::dockStyle("start-pos-preview").visible) {
-            m_markers.clear();
-            auto list=layer->m_startPosObjects && layer->m_startPosObjects->count()?layer->m_startPosObjects:m_ui->getSelectedObjects();
+            // Only selected Start Positions may receive controls. Never scan
+            // every Start Pos (or allocate its WeakRef) on each rendered frame.
+            auto list=m_ui->getSelectedObjects();
+            std::vector<StartPosObject*> markers;
             auto collect=[&](GameObject* obj) {
                 if (!obj || obj->m_objectID!=31 || (!obj->m_isSelected && obj!=m_ui->m_selectedObject)) return;
-                if (auto p=typeinfo_cast<StartPosObject*>(obj)) m_markers.emplace_back(p);
+                if (auto p=typeinfo_cast<StartPosObject*>(obj)) markers.push_back(p);
             };
-            if (list && list->count()) for (unsigned i=0;i<list->count();++i) collect(static_cast<GameObject*>(list->objectAtIndex(i)));
+            if (list && list->count()) for (unsigned i=0;i<list->count() && markers.size()<48;++i) collect(static_cast<GameObject*>(list->objectAtIndex(i)));
             else collect(m_ui->m_selectedObject);
-            for (auto const& weak:m_markers) {
+            for (auto pos:markers) {
                 if (visible>=48) break;
-                auto marker=weak.lock();auto pos=marker.data();
                 if (!pos || !pos->m_startSettings || pos->m_isHide) continue;
                 auto p=convertToNodeSpace(layer->m_objectLayer->convertToWorldSpace(pos->getPosition()));
                 p=p+CCPoint{43.f,25.f};
@@ -423,6 +430,7 @@ public:
         auto dock=new EditorToolsDock;
         if (!dock->init()) {delete dock;return;}
         dock->m_ui=ui;
+        dock->m_refresh=0.f;
         dock->setID("akiomae.editor-tools/tools-dock");
         dock->m_menu=CCMenu::create();
         dock->m_menu->setPosition({0,0});

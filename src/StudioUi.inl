@@ -713,6 +713,7 @@ public:
     }
 };
 
+#include "SelectionFilter.inl"
 #include "TimelineUi.inl"
 #include "AdvancedUi.inl"
 #include "ProductionUi.inl"

@@ -48,6 +48,7 @@
 #include <Geode/binding/AppDelegate.hpp>
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/ColorActionSprite.hpp>
+#include <Geode/binding/ConfigureHSVWidget.hpp>
 #include <Geode/binding/GJEffectManager.hpp>
 #include <Geode/binding/GJKeybindManager.hpp>
 #include <Geode/binding/GJListLayer.hpp>
@@ -58,7 +59,12 @@
 #include <Geode/binding/GameLevelManager.hpp>
 #include <Geode/binding/GameManager.hpp>
 #include <Geode/binding/GJUserScore.hpp>
+#include <Geode/binding/HSVWidgetDelegate.hpp>
+#include <Geode/binding/HSVWidgetPopup.hpp>
 #include <Geode/binding/LevelSettingsLayer.hpp>
+#include <Geode/binding/SelectFontLayer.hpp>
+#include <Geode/binding/SetGroupIDLayer.hpp>
+#include <Geode/cocos/extensions/GUI/CCControlExtension/CCControlColourPicker.h>
 #include <Geode/binding/ProfilePage.hpp>
 #include <Geode/binding/SimplePlayer.hpp>
 #include <Geode/binding/SetupMoveCommandPopup.hpp>
@@ -102,6 +108,8 @@
 #include "SavePlayFlow.hpp"
 #include "ReleaseNoticeModel.hpp"
 #include "SelectionLinks.hpp"
+#include "SelectionFilterModel.hpp"
+#include "MenuUndoModel.hpp"
 #include "TriggerValuesModel.hpp"
 #include "WorkspaceModel.hpp"
 #if defined(_WIN32)
@@ -119,6 +127,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <thread>
 
 using namespace geode::prelude;
@@ -895,6 +904,7 @@ public:
 }
 #include "EditorGestures.hpp"
 #include "TriggerValueTools.inl"
+#include "MenuUndo.inl"
 #include "NativeEditing.inl"
 #include "EditorReleaseUi.inl"
 #include "DownloadedSongs.inl"
@@ -921,7 +931,15 @@ void installEditorInputGuards() {
         auto dependency=Loader::get()->getLoadedMod("alphalaneous.editor-touch-api");
         if (!dependency || dependency->getVersion().toVString()!="v1.0.0-beta.12") return false;
         auto layer=LevelEditorLayer::get();
-        return !touch || !layer || !editorAlive(layer->m_editorUI);
+        if (!touch || !layer || !editorAlive(layer->m_editorUI)) return true;
+#if defined(_WIN32)
+        // This beta may route a new editor's mouse click through a previous
+        // pinch listener. Suppress only its pinpointed pinch callbacks, not
+        // the touch event, native selection, or mouse-wheel zoom.
+        return Mod::get()->getSettingValue<bool>("touch-api-safe-pinch");
+#else
+        return false;
+#endif
     };
     static auto begin=BeginPinchGesture().listen([brokenPinch](bool& handled,CCTouch*& touch) {
         if (!brokenPinch(touch)) return false;
@@ -951,7 +969,7 @@ class $modify(PickerMobileRender,CCDirector) {
 #endif
 
 class $modify(PickerEditorHook,EditorUI) {
-    struct Fields {int placingCustom=0;};
+    struct Fields {int placingCustom=0;bool filterSelectAll=false;};
     bool init(LevelEditorLayer* layer) {
         if (!EditorUI::init(layer)) return false;
         colorEdit().clear();
@@ -998,6 +1016,36 @@ class $modify(PickerEditorHook,EditorUI) {
     void updateGroupIDLabel() {
         EditorUI::updateGroupIDLabel();
         if (auto memory=picker::studio::LayerMemory::from(this)) memory->notice(m_editorLayer);
+    }
+    bool canSelectObject(GameObject* object) {
+        return tools_ui::SelectionFilterState::allows(this,object) && EditorUI::canSelectObject(object);
+    }
+    void selectObject(GameObject* object,bool ignoreFilter) {
+        if ((!ignoreFilter || m_fields->filterSelectAll) && !tools_ui::SelectionFilterState::allows(this,object)) return;
+        EditorUI::selectObject(object,ignoreFilter);
+    }
+    void selectObjects(CCArray* objects,bool ignoreFilter) {
+        if (!objects || (!m_fields->filterSelectAll && ignoreFilter) || !tools_ui::SelectionFilterState::active(this)) {
+            EditorUI::selectObjects(objects,ignoreFilter);return;
+        }
+        auto allowed=CCArray::create();
+        for (unsigned i=0;i<objects->count();++i) {
+            auto object=static_cast<GameObject*>(objects->objectAtIndex(i));
+            if (tools_ui::SelectionFilterState::allows(this,object)) allowed->addObject(object);
+        }
+        if (allowed->count()) EditorUI::selectObjects(allowed,ignoreFilter);
+    }
+    void selectAll() {
+        auto const previous=std::exchange(m_fields->filterSelectAll,true);
+        EditorUI::selectAll();
+        m_fields->filterSelectAll=previous;
+        if (!previous) tools_ui::SelectionFilterState::prune(this);
+    }
+    void selectAllWithDirection(bool left) {
+        auto const previous=std::exchange(m_fields->filterSelectAll,true);
+        EditorUI::selectAllWithDirection(left);
+        m_fields->filterSelectAll=previous;
+        if (!previous) tools_ui::SelectionFilterState::prune(this);
     }
     GameObject* onCreateObject(int id) {
         auto& placing=m_fields->placingCustom;
@@ -1212,14 +1260,14 @@ class $modify(EditorToolsPlayer,PlayerObject) {
 };
 
 class $modify(EditorToolsLayer,LevelEditorLayer) {
-    struct Fields {bool primePreview=false,primeLayer=false;};
+    struct Fields {bool primePreview=false,primeLayer=false,primeReferences=false;picker::work::Budget startup;};
     bool init(GJGameLevel* level,bool noUI) {
         if (!LevelEditorLayer::init(level,noUI)) return false;
         if (!noUI) picker::compat::repairLassoShader(m_editorUI);
-        if (!noUI) picker::props::Overlay::sync(this);
         if (!noUI) picker::studio::LayerMemory::install(m_editorUI,level);
         m_fields->primePreview=!noUI;
         m_fields->primeLayer=!noUI;
+        m_fields->primeReferences=!noUI;
         return true;
     }
     void removeObject(GameObject* obj,bool noUndo) {
@@ -1231,6 +1279,15 @@ class $modify(EditorToolsLayer,LevelEditorLayer) {
         LevelEditorLayer::removeSpecial(obj);
     }
     void updateVisibility(float dt) {
+        if (m_fields->primeReferences) {
+            auto const ready=this==LevelEditorLayer::get() && editorAlive(m_editorUI) &&
+                !m_editorUI->m_isPaused && m_playbackMode==PlaybackMode::Not;
+            m_fields->startup.frame(std::isfinite(dt)?std::max(dt,1.f/120.f):1.f/120.f,ready);
+            if (m_fields->startup.mayLoad()) {
+                m_fields->primeReferences=false;
+                picker::props::Overlay::sync(this,true);
+            }
+        }
         if (m_fields->primeLayer && this==LevelEditorLayer::get() && editorAlive(m_editorUI)) {
             m_fields->primeLayer=false;
             if (auto memory=picker::studio::LayerMemory::from(m_editorUI)) memory->restore(this);
@@ -1367,6 +1424,7 @@ class $modify(EditorToolsSavePlay,EditorPauseLayer) {
 $on_mod(Loaded) {
     picker::migrateEditorToolsData();
     installEditorInputGuards();
+    EditorMenuUndo::install();
     tools_ui::shortcuts::Capture::install();
     tools_ui::PalettePreview::install();
     listenForKeybindSettingPresses("open-picker",[](Keybind const&,bool down,bool repeat,double) {

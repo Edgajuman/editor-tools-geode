@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
+#include "EditorWorkBudget.hpp"
+#include <chrono>
 #if defined(_WIN32)
 #include <windows.h>
 #else
@@ -8,6 +10,21 @@
 #endif
 
 namespace picker::platform {
+inline bool memoryPressure() {
+#if defined(_WIN32)
+    static bool pressure=false;
+    static auto next=std::chrono::steady_clock::time_point{};
+    auto now=std::chrono::steady_clock::now();
+    if (now>=next) {
+        next=now+std::chrono::seconds(2);
+        MEMORYSTATUSEX status{};status.dwLength=sizeof(status);
+        pressure=GlobalMemoryStatusEx(&status) && picker::work::lowMemory(status.ullAvailPhys,status.dwMemoryLoad);
+    }
+    return pressure;
+#else
+    return false;
+#endif
+}
 enum class Key { Ctrl, Shift, Alt, LeftButton, MiddleButton, Left, Right, Down, Up };
 inline bool held(Key key) {
     using enum Key;

@@ -278,6 +278,7 @@ class $modify(EditorToolsNestedAlerts,FLAlertLayer) {
         auto l=level.lock();
         if (!l || l.data()!=LevelEditorLayer::get() || !raiseEditorAlert(this)) return;
         applyNativeBackdrop(this);
+        EditorMenuUndo::attach(this,l.data());
     }
 };
 

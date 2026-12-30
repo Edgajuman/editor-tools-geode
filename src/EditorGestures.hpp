@@ -48,24 +48,44 @@ class EditorGestures final : public CCNode, public CCTouchDelegate {
             if (auto spectrum=SpectrumCanvas::from(level.data())) spectrum->end();
         } else if (auto transport=Transport::from(level.data())) transport->endDrag();
     }
+    bool needsDelegate() {
+        auto level=active();
+        if (!level || ChildPopup::isOpen() || PickerPanel::isOpen() || level->m_editorUI->m_isPaused) return false;
+        auto transport=Transport::from(level.data());
+        auto stamp=CurveStampDraft::from(level.data());
+        auto bend=ObjectCurveDraft::from(level.data());
+        auto recorder=Recorder::from(level.data());
+        auto spectrum=SpectrumCanvas::from(level.data());
+        return (transport && transport->wantsCanvasInput()) || (stamp && stamp->isEditing()) ||
+            (bend && bend->active()) || (recorder && recorder->curveEditing) || (spectrum && spectrum->active());
+    }
+    bool exiting=false;
+    void refresh(float) {
+        if (exiting || captured) return;
+        if (needsDelegate()) {
+            if (!registered) {
+                CCDirector::get()->getTouchDispatcher()->addTargetedDelegate(this,-125,true);
+                registered=true;
+            }
+        } else dropDelegate();
+    }
     void onEnter() override {
-        CCNode::onEnter();
-        CCDirector::sharedDirector()->getTouchDispatcher()->addTargetedDelegate(this,-125,true);
-        registered=true;
+        CCNode::onEnter();exiting=false;
+        schedule(schedule_selector(EditorGestures::refresh),.055f);
     }
     void dropDelegate() {
         if (registered) {
             registered=false;
             CCDirector::sharedDirector()->getTouchDispatcher()->removeDelegate(this);
         }
-        finish(captured);
     }
     void onExitTransitionDidStart() override {
-        dropDelegate();
+        exiting=true;captured=nullptr;dropDelegate();
         CCNode::onExitTransitionDidStart();
     }
     void onExit() override {
-        dropDelegate();
+        exiting=true;captured=nullptr;dropDelegate();
+        unschedule(schedule_selector(EditorGestures::refresh));
         CCNode::onExit();
     }
     bool ccTouchBegan(CCTouch* touch,CCEvent*) override {

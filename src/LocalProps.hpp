@@ -332,6 +332,7 @@ class Overlay final : public CCNode {
     Ref<CCNode> m_referenceBack,m_referenceGrid;
     std::vector<Sprite> m_items;
     bool m_meter=false,m_isMusical=false;
+    bool m_thumbnailMode=false,m_entered=false;
     bool m_dirtyOpacity=false;
     float m_level=0.;
     double m_elapsed=0.;
@@ -619,8 +620,10 @@ public:
         }
     }
     void rebuild() {
+        if (m_game && m_game->m_isEditor && platform::memoryPressure()) m_thumbnailMode=true;
         std::unordered_map<std::string,std::shared_ptr<Media>> textures;
-        for (auto const& item:m_items) textures.try_emplace(item.preset.id,item.media);
+        for (auto const& item:m_items)
+            if (!m_thumbnailMode || !item.media->animated()) textures.try_emplace(item.preset.id,item.media);
         removeAllChildren();
         releaseReferenceLayers();
         m_items.clear();
@@ -657,7 +660,7 @@ public:
             concealCarrier(obj);
             if (preset.kind==Kind::Reference && !m_game->m_isEditor) continue;
             auto [it,inserted]=textures.try_emplace(preset.id);
-            if (inserted) it->second=library.spriteMedia(preset.id);
+            if (inserted) it->second=library.spriteMedia(preset.id,m_thumbnailMode?1u:0u);
             auto asset=it->second;
             if (!asset) continue;
             auto art=CCSprite::createWithTexture(asset->at(m_elapsed));
@@ -731,7 +734,19 @@ public:
             return true;
         });
     }
-    void onExit() override { flushOpacity(0);releaseMeter();CCNode::onExit(); }
+    void onEnter() override {
+        CCNode::onEnter();
+        if (std::exchange(m_entered,true)) queue();
+    }
+    void onExit() override {
+        flushOpacity(0);releaseMeter();unscheduleAllSelectors();
+        // The planes are siblings, not ours to remove from their parent's
+        // exit traversal. Empty them and release this editor's media instead.
+        if (m_referenceBack) m_referenceBack->removeAllChildrenWithCleanup(true);
+        if (m_referenceGrid) m_referenceGrid->removeAllChildrenWithCleanup(true);
+        removeAllChildrenWithCleanup(true);m_items.clear();
+        CCNode::onExit();
+    }
 };
 inline bool Library::place(LevelEditorLayer* layer,Preset preset,std::string& error) {
     if (!layer || !layer->m_editorUI || !layer->m_level || !layer->m_objectLayer ||

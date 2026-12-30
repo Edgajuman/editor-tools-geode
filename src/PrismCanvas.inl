@@ -342,10 +342,12 @@ private:
     void onEnter() override {
         CCNode::onEnter();CCDirector::get()->getTouchDispatcher()->addTargetedDelegate(this,-450,true);registered=true;
     }
-    void onExit() override {
+    void dropTouch() {
         if (std::exchange(registered,false)) CCDirector::get()->getTouchDispatcher()->removeDelegate(this);
-        gesture=nullptr;draggedMarker.reset();CCNode::onExit();
+        gesture=nullptr;draggedMarker.reset();
     }
+    void onExitTransitionDidStart() override {dropTouch();CCNode::onExitTransitionDidStart();}
+    void onExit() override {dropTouch();CCNode::onExit();}
     bool init(LevelEditorLayer* l,Source config) {
         if (!CCNode::init()) return false;
         owner=WeakRef<LevelEditorLayer>(l);source=std::move(config);

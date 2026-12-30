@@ -157,8 +157,11 @@ class TriggerValueTools final : public CCNode {
             values=snapshot(panel.data(),stock,fields);
         }
         if (values.empty()) {toast("No hay valores compatibles para aplicar.");return;}
+        applyValues(panel.data(),sel,values,level);
+    }
+    static void applyValues(SetupTriggerPopup* panel,Selection const& sel,Values const& values,LevelEditorLayer* level) {
         panel->closeInputNodes();
-        if (auto alpha=typeinfo_cast<SetupOpacityPopup*>(panel.data());alpha && sel.type==1007) {
+        if (auto alpha=typeinfo_cast<SetupOpacityPopup*>(panel);alpha && sel.type==1007) {
             for (auto obj:sel.objects) {
                 if (auto i=values.find(10);i!=values.end()) obj->m_duration=i->second;
                 if (auto i=values.find(35);i!=values.end()) obj->m_opacity=i->second;
@@ -189,7 +192,7 @@ class TriggerValueTools final : public CCNode {
                 if (panel->m_easingRateLabel) panel->updateEaseRateLabel();
                 if (panel->m_easingRateButton) panel->toggleEaseRateVisibility();
             }
-            refreshControls(panel.data(),sel.objects.front(),values);
+            refreshControls(panel,sel.objects.front(),values);
         }
         level->dirtifyTriggers();
         // The fields now show the result; avoid toasts covering them.
@@ -351,6 +354,38 @@ class TriggerValueTools final : public CCNode {
         for (auto child:node->getChildrenExt()) scanScene(child,level,depth-1);
     }
 public:
+    static std::vector<double> undoSnapshot(SetupTriggerPopup* panel) {
+        auto sel=selection(panel);
+        if (!sel.type || sel.objects.size()>64) return {};
+        auto fields=schema(panel,sel.type);
+        auto values=snapshot(panel,sel.objects.front(),fields);
+        for (auto object:sel.objects)
+            if (snapshot(panel,object,fields)!=values) return {};
+        std::vector<double> out;out.reserve(1+2*values.size());
+        if (!values.empty()) out.push_back(sel.type);
+        for (auto [tag,value]:values) {out.push_back(tag);out.push_back(value);}
+        return out;
+    }
+    static bool undoRestore(SetupTriggerPopup* panel,LevelEditorLayer* level,std::vector<double> const& data) {
+        auto sel=selection(panel);
+        if (!sel.type || data.empty() || int(data.front())!=sel.type || sel.objects.size()>64) return false;
+        auto fields=schema(panel,sel.type);
+        Values values;
+        for (std::size_t i=1;i+1<data.size();i+=2)
+            if (auto tag=int(data[i]); fields.tags.contains(tag) && picker::trigger_values::editable(tag,fields.references))
+                values[tag]=static_cast<float>(data[i+1]);
+        if (values.empty()) return false;
+        auto present=snapshot(panel,sel.objects.front(),fields);
+        std::erase_if(values,[&](auto const& value) {
+            return std::ranges::all_of(sel.objects,[&](auto obj) {
+                // Single-target windows can keep the unchanged native inputs
+                // intact. Multi-edit uses the dispatcher on all participants.
+                return obj==sel.objects.front() && present.contains(value.first) && present.at(value.first)==value.second;
+            });
+        });
+        if (!values.empty()) applyValues(panel,sel,values,level);
+        return true;
+    }
     static void install(SetupTriggerPopup* panel) {
         if (!panel || !panel->m_mainLayer || !panel->m_buttonMenu) return;
         if (auto existing=typeinfo_cast<TriggerValueTools*>(panel->m_mainLayer->getChildByID(id))) {existing->adjust();return;}
