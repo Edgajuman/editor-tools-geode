@@ -1,4 +1,3 @@
-namespace tools_ui {
 namespace sf=picker::selection_filter;
 
 class SelectionFilterState final : public CCNode {
@@ -174,4 +173,3 @@ public:
         node->autorelease();node->setID("akiomae.editor-tools/selection-filter-popup");node->activate();
     }
 };
-}

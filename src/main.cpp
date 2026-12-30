@@ -1296,7 +1296,7 @@ class $modify(EditorToolsLayer,LevelEditorLayer) {
             m_fields->startup.frame(std::isfinite(dt)?std::max(dt,1.f/120.f):1.f/120.f,ready);
             if (m_fields->startup.mayLoad()) {
                 m_fields->primeReferences=false;
-                picker::props::Overlay::sync(this,true);
+                picker::props::Overlay::sync(this,true,m_fields->startup.reduce());
             }
         }
         if (m_fields->primeLayer && this==LevelEditorLayer::get() && editorAlive(m_editorUI)) {

@@ -21,7 +21,7 @@ class EditorMenuUndo final : public CCNode {
         }
         return result?result:typeinfo_cast<FLAlertLayer*>(root);
     }
-    bool active() const {
+    bool active() {
         auto l=LevelEditorLayer::get();
         return l && l==editor && editorAlive(l->m_editorUI) && owner->m_mainLayer==getParent() &&
             owner->isRunning() && owner->isVisible() &&
@@ -179,6 +179,7 @@ class EditorMenuUndo final : public CCNode {
         } else if (auto group=typeinfo_cast<SetGroupIDLayer*>(panel)) {
             read=[group]{return groupSnapshot(group);};
             restore=[this,group](State const& state){return restoreGroups(group,state);};
+#if !defined(_WIN32)
         } else if (auto font=typeinfo_cast<SelectFontLayer*>(panel);font && font->m_editorLayer==editor) {
             read=[font]{return State{double(font->m_font)};};
             restore=[this,font](State const& v) {
@@ -186,6 +187,7 @@ class EditorMenuUndo final : public CCNode {
                 font->m_font=int(v[0]);editor->updateLevelFont(font->m_font);
                 return true;
             };
+#endif
         } else if (auto lvl=typeinfo_cast<LevelSettingsLayer*>(panel)) {
             using L=LevelSettingsObject;
             auto items=std::tuple{&L::m_startMode,&L::m_startSpeed,&L::m_startMini,&L::m_startDual,

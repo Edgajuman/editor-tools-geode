@@ -6,6 +6,7 @@
 #include "LocalMedia.hpp"
 #include "EditorLayers.hpp"
 #include "EditorGlyphs.hpp"
+#include "PlatformInput.hpp"
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
@@ -691,9 +692,10 @@ public:
         }
         if (!m_items.empty()) {tick(0);schedule(schedule_selector(Overlay::tick),1.f/40.f);}
     }
-    static void sync(GJBaseGameLayer* game,bool deferred=false) {
+    static void sync(GJBaseGameLayer* game,bool deferred=false,bool thumbnailMode=false) {
         if (!localScene(game) || !game->m_objectLayer) return;
         if (auto existing=get(game)) {
+            existing->m_thumbnailMode=existing->m_thumbnailMode || thumbnailMode;
             if (deferred) existing->queue();else existing->rebuild();
             return;
         }
@@ -701,6 +703,7 @@ public:
         auto node=new Overlay;
         if (!node->init()) {delete node;return;}
         node->m_game=game;
+        node->m_thumbnailMode=thumbnailMode;
         node->setID("akiomae.editor-tools/local-art");
         game->m_objectLayer->addChild(node,160);
         node->release();
