@@ -355,6 +355,7 @@ class TriggerValueTools final : public CCNode {
     }
 public:
     static std::vector<double> undoSnapshot(SetupTriggerPopup* panel) {
+        if (panel->m_gameObjects && panel->m_gameObjects->count()>64) return {};
         auto sel=selection(panel);
         if (!sel.type || sel.objects.size()>64) return {};
         auto fields=schema(panel,sel.type);
@@ -367,6 +368,7 @@ public:
         return out;
     }
     static bool undoRestore(SetupTriggerPopup* panel,LevelEditorLayer* level,std::vector<double> const& data) {
+        if (panel->m_gameObjects && panel->m_gameObjects->count()>64) return false;
         auto sel=selection(panel);
         if (!sel.type || data.empty() || int(data.front())!=sel.type || sel.objects.size()>64) return false;
         auto fields=schema(panel,sel.type);

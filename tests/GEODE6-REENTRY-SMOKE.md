@@ -19,6 +19,6 @@ The two supplied reports hit near the same Editor Touch API beta.12 pinch code f
 
 ## Undo in menus
 
-- Ctrl+Z steps back; Ctrl+Shift+Z or Ctrl+Y steps forward. Try Move, Rotate, Toggle, Alpha, a color panel, object HSV, Edit Group, and level settings. Scrub a slider and verify one undo restores the value from before the drag. Check the fields in the popup and the saved level after reopening.
+- Ctrl+Z steps back; Ctrl+Shift+Z or Ctrl+Y steps forward. Try Move, Rotate, Toggle, Alpha, Pulse, a color panel, object HSV, Edit Group, and level settings. Scrub a slider and verify one undo restores the value from before the drag. Check the fields in the popup and the saved level after reopening.
 - For Edit Group, try adding/removing a group, Editor Layer 1/2, Z layer and Z order. For level settings, change mode/speed and a background, ground or font; test from the parent settings panel after closing a nested picker.
 - Change a value in one menu, close it and open another. Ctrl+Z must not change the closed panel; on the canvas, native undo must still work. Heterogeneous trigger values, large group selections and menus without a supported state adapter are not recorded.

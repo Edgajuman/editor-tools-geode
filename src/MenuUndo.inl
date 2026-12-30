@@ -164,6 +164,31 @@ class EditorMenuUndo final : public CCNode {
                 if (color->m_opacitySlider) color->m_opacitySlider->setValue(std::clamp(color->m_opacity,0.f,1.f));
                 return true;
             };
+        } else if (auto pulse=typeinfo_cast<SetupPulsePopup*>(panel)) {
+            read=[pulse] {
+                auto c=pulse->m_currentColor;auto h=pulse->m_hsv;
+                return State{double(c.r),double(c.g),double(c.b),pulse->m_fadeInTime,pulse->m_holdTime,pulse->m_fadeOutTime,
+                    h.h,h.s,h.v,double(h.absoluteSaturation),double(h.absoluteBrightness)};
+            };
+            restore=[pulse](State const& state) {
+                if (state.size()!=11) return false;
+                auto value=ccc3(GLubyte(state[0]),GLubyte(state[1]),GLubyte(state[2]));
+                if (pulse->m_colorPicker) pulse->m_colorPicker->setColorValue(value);
+                pulse->colorValueChanged(value);
+                pulse->m_fadeInTime=float(state[3]);pulse->m_holdTime=float(state[4]);pulse->m_fadeOutTime=float(state[5]);
+                pulse->updateFadeInTime();pulse->updateHoldTime();pulse->updateFadeOutTime();
+                auto put=[](CCTextInputNode* field,float seconds) {
+                    if (field) field->setString(fmt::format("{:.2f}",seconds));
+                };
+                put(pulse->m_fadeInInput,pulse->m_fadeInTime);put(pulse->m_holdInput,pulse->m_holdTime);put(pulse->m_fadeOutInput,pulse->m_fadeOutTime);
+                pulse->m_hsv=readHSV(state,6);
+                if (pulse->m_hsvWidget) {
+                    pulse->m_hsvWidget->m_hsv=pulse->m_hsv;
+                    pulse->m_hsvWidget->updateSliders();pulse->m_hsvWidget->updateLabels();
+                }
+                pulse->updateHSVValue();
+                return true;
+            };
         } else if (auto hsv=typeinfo_cast<HSVWidgetPopup*>(panel);hsv && hsv->m_widget) {
             read=[hsv] {
                 auto h=hsv->m_widget->m_hsv;
@@ -222,6 +247,7 @@ public:
         static auto listener=KeyboardInputEvent().listen([](KeyboardInputData& key) {
             using K=enumKeyCodes;
             if (key.action!=KeyboardInputData::Action::Press || !picker::platform::held(picker::platform::Key::Ctrl) ||
+                picker::platform::held(picker::platform::Key::Alt) ||
                 (key.key!=K::KEY_Z && key.key!=K::KEY_Y)) return false;
             auto l=LevelEditorLayer::get();
             if (!l || !editorAlive(l->m_editorUI)) return false;

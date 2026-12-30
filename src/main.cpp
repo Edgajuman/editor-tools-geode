@@ -68,6 +68,7 @@
 #include <Geode/binding/ProfilePage.hpp>
 #include <Geode/binding/SimplePlayer.hpp>
 #include <Geode/binding/SetupMoveCommandPopup.hpp>
+#include <Geode/binding/SetupPulsePopup.hpp>
 #include <Geode/binding/SetupRotateCommandPopup.hpp>
 #include <Geode/binding/Slider.hpp>
 #include <Geode/ui/Popup.hpp>
@@ -336,7 +337,9 @@ protected:
         auto active=s_active==this;
         if (s_active==this) s_active=nullptr;
         Popup::onExit();
-        if (active && m_return) m_return();
+        // A return-to-tools callback belongs to a live scene, not the next
+        // editor or a scene being detached by Save/Exit.
+        if (active && m_return && !CCDirector::get()->getNextScene()) m_return();
     }
 public:
     static bool isOpen() { return s_active!=nullptr; }
