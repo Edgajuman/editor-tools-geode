@@ -14,7 +14,8 @@ int main() {
     assert(rule.valid() && rule.typeMatches(3) && !rule.typeMatches(2));
     assert(!parseIDs("4px") && !parseIDs("-20") && !parseIDs("0") && !parseIDs("5.2"));
     assert(parseRGB(" #A1EF02  ")==0xa1ef02u && !parseRGB("#A1EF0G") && !parseRGB("#FFF"));
-    assert(parseHSV("360, -0.5; 0.25",true,false) && !parseHSV("360 0.2") && !parseHSV("nan 1 1"));
+    assert(parseHSV("360, -0.5; 0.25",true,false) &&
+        !parseHSV("360 0.2",false,false) && !parseHSV("nan 1 1",false,false));
     assert(matches(*parseHSV("360 -0.5 0.25",true,false),Hsv{0,-.5f,.25f,true,false}));
     assert(!matches(Hsv{0,1,1,true,false},Hsv{0,1,1,false,false}));
 

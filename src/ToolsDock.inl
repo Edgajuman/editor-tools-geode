@@ -320,16 +320,19 @@ class EditorToolsDock final : public CCNode {
             picker::appearance::dockStyle("start-pos-preview").visible) {
             // Only selected Start Positions may receive controls. Never scan
             // every Start Pos (or allocate its WeakRef) on each rendered frame.
-            auto list=m_ui->getSelectedObjects();
-            std::vector<StartPosObject*> markers;
+            auto list=m_ui->m_selectedObjects;
+            auto starts=layer->m_startPosObjects;
+            if (list && starts && starts->count() && starts->count()<list->count()) list=starts;
+            std::array<StartPosObject*,48> markers{};
+            std::size_t count=0;
             auto collect=[&](GameObject* obj) {
                 if (!obj || obj->m_objectID!=31 || (!obj->m_isSelected && obj!=m_ui->m_selectedObject)) return;
-                if (auto p=typeinfo_cast<StartPosObject*>(obj)) markers.push_back(p);
+                if (auto p=typeinfo_cast<StartPosObject*>(obj);p && count<markers.size()) markers[count++]=p;
             };
-            if (list && list->count()) for (unsigned i=0;i<list->count() && markers.size()<48;++i) collect(static_cast<GameObject*>(list->objectAtIndex(i)));
-            else collect(m_ui->m_selectedObject);
-            for (auto pos:markers) {
-                if (visible>=48) break;
+            if (m_ui->m_selectedObject && (!list || !list->containsObject(m_ui->m_selectedObject))) collect(m_ui->m_selectedObject);
+            for (unsigned i=0;list && i<list->count() && count<markers.size();++i) collect(static_cast<GameObject*>(list->objectAtIndex(i)));
+            for (std::size_t i=0;i<count;++i) {
+                auto pos=markers[i];
                 if (!pos || !pos->m_startSettings || pos->m_isHide) continue;
                 auto p=convertToNodeSpace(layer->m_objectLayer->convertToWorldSpace(pos->getPosition()));
                 p=p+CCPoint{43.f,25.f};

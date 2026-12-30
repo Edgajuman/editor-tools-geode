@@ -348,7 +348,9 @@ class EditorToolsPauseButtons final : public CCNode {
         auto updateX=lane-(pos?credit.item->getScaledContentSize().width*.5f:railWidth*.5f)-15.f;
         auto updateTop=pos?pos->y+height*.5f+3.f:low;
         place(update,release_ui::state().available() && a::dockStyle(a::updateButton).visible,updateX,updateTop,1.f,true);
-        place(filter,true,lane,pos?pos->y-height*.5f:low,ratio);
+        const auto filterTop=pos?pos->y-height*.5f:low;
+        if (!place(filter,true,lane,filterTop,ratio))
+            place(filter,true,screen.width*.27f,low,ratio);
     }
     void visit() override {
         auto now=std::chrono::steady_clock::now();

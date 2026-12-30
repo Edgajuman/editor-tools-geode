@@ -969,7 +969,7 @@ class $modify(PickerMobileRender,CCDirector) {
 #endif
 
 class $modify(PickerEditorHook,EditorUI) {
-    struct Fields {int placingCustom=0;bool filterSelectAll=false;};
+    struct Fields {int placingCustom=0;bool filterSelectAll=false,skipSelectionFilter=false;};
     bool init(LevelEditorLayer* layer) {
         if (!EditorUI::init(layer)) return false;
         colorEdit().clear();
@@ -1018,22 +1018,33 @@ class $modify(PickerEditorHook,EditorUI) {
         if (auto memory=picker::studio::LayerMemory::from(this)) memory->notice(m_editorLayer);
     }
     bool canSelectObject(GameObject* object) {
-        return tools_ui::SelectionFilterState::allows(this,object) && EditorUI::canSelectObject(object);
+        return (m_fields->skipSelectionFilter || tools_ui::SelectionFilterState::allows(this,object)) &&
+            EditorUI::canSelectObject(object);
     }
     void selectObject(GameObject* object,bool ignoreFilter) {
-        if ((!ignoreFilter || m_fields->filterSelectAll) && !tools_ui::SelectionFilterState::allows(this,object)) return;
+        bool bypass=(ignoreFilter || m_fields->skipSelectionFilter) && !m_fields->filterSelectAll;
+        if (!bypass && !tools_ui::SelectionFilterState::allows(this,object)) return;
+        auto previous=std::exchange(m_fields->skipSelectionFilter,bypass);
         EditorUI::selectObject(object,ignoreFilter);
+        m_fields->skipSelectionFilter=previous;
     }
     void selectObjects(CCArray* objects,bool ignoreFilter) {
-        if (!objects || (!m_fields->filterSelectAll && ignoreFilter) || !tools_ui::SelectionFilterState::active(this)) {
-            EditorUI::selectObjects(objects,ignoreFilter);return;
+        bool bypass=(ignoreFilter || m_fields->skipSelectionFilter) && !m_fields->filterSelectAll;
+        if (!objects || bypass || !tools_ui::SelectionFilterState::active(this)) {
+            auto previous=std::exchange(m_fields->skipSelectionFilter,bypass);
+            EditorUI::selectObjects(objects,ignoreFilter);m_fields->skipSelectionFilter=previous;return;
         }
-        auto allowed=CCArray::create();
+        CCArray* allowed=nullptr;
         for (unsigned i=0;i<objects->count();++i) {
             auto object=static_cast<GameObject*>(objects->objectAtIndex(i));
-            if (tools_ui::SelectionFilterState::allows(this,object)) allowed->addObject(object);
+            if (!tools_ui::SelectionFilterState::allows(this,object)) {
+                if (!allowed) {
+                    allowed=CCArray::create();
+                    for (unsigned j=0;j<i;++j) allowed->addObject(objects->objectAtIndex(j));
+                }
+            } else if (allowed) allowed->addObject(object);
         }
-        if (allowed->count()) EditorUI::selectObjects(allowed,ignoreFilter);
+        if (!allowed || allowed->count()) EditorUI::selectObjects(allowed?allowed:objects,ignoreFilter);
     }
     void selectAll() {
         auto const previous=std::exchange(m_fields->filterSelectAll,true);
